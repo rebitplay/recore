@@ -207,8 +207,12 @@ export function gbTestRom(kind = 'gb') {
     const cartridge = GB_TEST_CARTRIDGES[kind];
     if (!cartridge) throw new Error(`unknown test cartridge ${kind}`);
     const rom = new Uint8Array(32 * 1024);
-    // entry point: nop; jp 0x0150 (the logo area stays blank; SameBoy's boot ROMs draw their own)
+    // entry point: nop; jp 0x0150
     rom.set([0x00, 0xc3, 0x50, 0x01], 0x100);
+    // the first four bytes of the header logo are the magic mGBA identifies Game Boy ROMs by (its
+    // _knownHeader; mgba_gb_link link rooms need it). The rest stays blank: SameBoy's boot ROMs
+    // draw their own logo and check nothing.
+    rom.set([0xce, 0xed, 0x66, 0x66], 0x104);
     for (let i = 0; i < cartridge.title.length; i += 1) rom[0x134 + i] = cartridge.title.charCodeAt(i);
     rom[0x143] = cartridge.color ? 0x80 : 0x00; // CGB flag: Game Boy Color, Game Boy compatible
     rom[0x146] = 0x00; // no Super Game Boy functions
