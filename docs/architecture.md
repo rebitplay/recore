@@ -251,7 +251,7 @@ converted in C.
   from the list rather than supported.
 - Changing a shader no longer relaunches the game.
 
-### 6.4 Hardware rendering (wave 5)
+### 6.4 Hardware rendering (waves 3 and 5)
 
 - The native layer accepts `SET_HW_RENDER` for `OPENGLES3` and `OPENGL_CORE` mapped to
   WebGL2 through Emscripten's GL layer on the Worker's OffscreenCanvas.
@@ -263,7 +263,8 @@ converted in C.
   hardware-rendering cores assume they own all GL state, so either the host saves and
   restores every piece of state it touches around presentation, or presentation runs
   inside the native layer on the same Emscripten GL context. This gets its own spike at
-  the start of wave 5 (mupen64plus first), before any API is fixed.
+  the start of wave 3 (melonDS's WebGL2 renderer), before any API is fixed; N64 in wave 5
+  reuses it.
 - Artifacts without hardware rendering are built without GL symbols.
 - Emulator cores with hardware rendering are not guaranteed deterministic in video, but
   their emulation state can be; netplay for them is judged by state hash, not video.
@@ -331,7 +332,7 @@ events, it calls `console.setPort(port, state)` with buttons and real analog val
 RetroArch its own gamepad binds, so RetroArch reads the Gamepad API directly for some of
 it: `input_player1_*_btn` / `*_axis`, `input_playerN_analog_dpad_mode`, and gamepad
 hotkeys (`input_gamepad_fast_forward_btn`, `input_gamepad_quick_save_btn`,
-`input_gamepad_quick_load_btn`, `input_gamepad_slow_motion_btn`). Before wave 1, list
+`input_gamepad_quick_load_btn`, `input_gamepad_slow_motion_btn`). In wave 0, list
 every bind RetroArch handles itself and move each one into `controls-manager`, or those
 controls stop working on Recore.
 
@@ -618,10 +619,10 @@ Test ROMs are homebrew or generated ROMs; no commercial content in the repositor
   under the emulator core's terms, and the exact source (recipe, commit, patches) is
   published with it, as the current manifests already do.
 - Recore's own code is written fresh. RetroArch (GPLv3) is a reference only.
-- **Review before wave 1:** snes9x and Genesis Plus GX have non-commercial clauses
+- **Review before wave 4:** snes9x and Genesis Plus GX have non-commercial clauses
   (`cores/libretro-snes9x/LICENSE`, `cores/libretro-genesis_plus_gx/LICENSE.txt`). Rebit
   already ships both, and this does not change with Recore, but the paid Pro tier makes it
-  worth a review, and both are wave 1 emulator cores.
+  worth a review before they migrate in wave 4.
 
 ## 22. Open questions
 

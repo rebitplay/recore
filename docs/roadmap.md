@@ -2,6 +2,29 @@
 
 Every wave ships behind a per-system flag with RetroArch as the fallback.
 
+**Feature freeze (2026-11-06):** no new features ship in rebit-client until every system
+runs on Recore. Bug fixes still ship; moving a system to Recore is migration work, not a
+feature.
+
+## Order by usage
+
+Waves follow production use (last 30 days, 2026-11-06), after a small foundation wave:
+
+| System (emulator core) | Share of play hours | Rooms (30 days) |
+| --- | ---: | ---: |
+| GBA (mgba) | ~88% | 12,169 link cable, 875 link rollback, 116 stream |
+| NDS (melonds) | 5.4% | 159 local wireless, 47 Download Play |
+| GBA (gpsp, user choice) | 1.8% | 15 |
+| SNES (snes9x) | 1.4% | 178 (lockstep, rollback, stream) |
+| PS1 (pcsx_rearmed) | 1.2% | 63 |
+| Genesis (genesis_plus_gx) | 0.8% | 116 |
+| GB / GBC (sameboy) | 0.7% | 101 link cable (mgba) |
+| NES (fceumm) | 0.5% | 98 |
+| N64 (mupen64plus) | 0.4% | 65 |
+| DOS, C64, CPC, ZX, Atari, SMS/GG, Amiga, Lynx | ~0% | 0 |
+
+Re-pull these numbers before changing the order.
+
 ## Wave 0: foundation
 
 1. **Spike first** (throwaway code, before anything is fixed): answer the open questions
@@ -25,48 +48,84 @@ The ABI stays `recore-abi-0` (unstable, may change freely) through wave 0.
 
 Exit: fceumm plays in rebit-client behind a flag on desktop, Android and iOS.
 
-## Wave 1: NES, SNES, Genesis/SMS/GG
+## Wave 1: GBA single player (mgba)
 
-- Single player on Recore.
-- Lockstep, rollback, spectator and replays move from `retro-lockstep-8` to Recore
-  artifacts (new netplay identity, all four repositories together).
-- One binary per emulator core from here on.
+GBA on mgba is about 88% of all play time, so it comes right after the foundation.
+
+- Audit mgba's environment calls; single player with SRAM, states (old RZIP and RASTATE
+  user states), cheats, fast-forward, shaders, autosave, cloud saves, RA.
+- gpsp (1.8% of play time, all user-picked) is not migrated; those users move to mgba
+  (decide before the gate whether gpsp is kept on RetroArch until wave 6 or dropped).
+- **Freeze `recore-abi-1`** at the end of wave 1, once NES and GBA run on it.
+
+## Wave 2: GBA link cable and link rollback
+
+About 13,000 rooms a month (`gba_link_cable` on `mgba_dual`, `gba_link_rollback`).
+
+- The `multi` and `link-mgba` extensions on the same mgba artifact (2–4 consoles in one
+  instance), replacing `mgba_dual`, `mgba_gb_link` and `mgba_link_rollback`.
+- New link identity across all four repositories together (Laravel, Signal, client,
+  manifest), following the GBA rollback release contract.
+- GB and GBC link cable come along, since they already run on mgba.
+
+## Wave 3: NDS (melonds)
+
+5.4% of play time; local wireless, Download Play and rollback rooms.
+
+- Starts with the hardware-rendering context-sharing spike
+  ([architecture.md §6.4](architecture.md#64-hardware-rendering-waves-3-and-5)) for melonDS's
+  WebGL2 renderer (the software renderer is the fallback).
+- Touch and layouts, `mic`, WFC networking, BIOS and personalized firmware.
+- `multi` + `wireless-melonds` replace the dual builds (cooperative, Download Play
+  replica, rollback). NDS rollback runs without SharedArrayBuffer, so it works on phones
+  too (today it needs cross-origin isolation).
+
+## Wave 4: SNES, PS1, Genesis/SMS/GG, NES netplay, GB/GBC
+
+0.5–1.4% of play time each, plus all retro lockstep and rollback rooms.
+
 - Before it starts: the snes9x and Genesis Plus GX licence review
   ([architecture.md §21](architecture.md#21-licensing)).
-- **Freeze `recore-abi-1`** at the end of wave 1, once NES and SNES run single player and
-  netplay on it.
+- Lockstep, rollback, spectator and replays move from `retro-lockstep-8` to Recore
+  artifacts (new netplay identity, all four repositories together).
+- PS1: multi-disc, BIOS, analog, rumble.
+- GB/GBC single player: run them on mgba instead of sameboy (0.7% of play time), so one
+  emulator core covers GB, GBC and GBA. Decide at the gate.
 
-## Wave 2: GB/GBC, GBA, Atari
+## Wave 5: N64
 
-Audit sameboy, mgba, gpsp first. Analog for paddles. Audio buffer status.
+0.4% of play time. mupen64plus needs GL hardware rendering (reusing wave 3's work) and
+libco under Emscripten.
 
-## Wave 3: C64, ZX Spectrum, Amstrad CPC, Amiga
+## Wave 6: rare systems
 
-Keyboard, mouse with Pointer Lock, disk control, VFS, real paths, save zips, LED.
-C64 lockstep moves with the `vice-trailer` extension.
+Near zero use in the last 90 days: MS-DOS, C64, Amstrad CPC, ZX Spectrum, Atari
+2600/5200/7800/Lynx, Amiga. Keyboard, mouse with Pointer Lock, disk control, VFS, save
+zips, LED, `vice-trailer` for C64 lockstep. First try a single-threaded dosbox_pure
+build; `worker-mt` only if that is not good enough. A system with no users may be
+retired instead of migrated; decide per system.
 
-## Wave 4: PS1, MS-DOS
+## Wave 7: retire RetroArch
 
-Multi-disc, BIOS, rumble, no-game boot. First try a single-threaded dosbox_pure build;
-`worker-mt` is added only if that is not good enough, and only where the page is
-cross-origin isolated.
+When every system has passed the gate (or been retired): remove Nostalgist, the
+RetroArch fork builds, the `retro_lockstep` runtime and the separate mGBA and melonDS
+runtimes. (The unused Android native NDS plugin, `NdsLocalWirelessPlugin`, can go any
+time; it is not part of this plan.) PSP and 3DS have no production use; they are retired
+or stay on a frozen RetroArch build, decided then.
 
-## Wave 5: NDS, N64, links
+## Client track (runs from wave 0)
 
-Starts with the hardware-rendering context-sharing spike
-([architecture.md §6.4](architecture.md#64-hardware-rendering-wave-5)), mupen64plus first.
-Then WebGL2 hardware rendering, `multi`, `link-mgba`, `wireless-melonds`, `mic`. GB/GBA
-link cable, GBA link rollback and all NDS modes move to Recore. NDS rollback runs without
-SharedArrayBuffer, so it works on phones too (today it needs cross-origin isolation). RA turned on for NDS and N64
-where the emulator cores allow.
+`rebit-client` gets one runtime-neutral console interface, so the UI stops caring which
+runtime runs a game:
 
-## Wave 6: retire RetroArch
-
-When every system has passed the gate: remove Nostalgist, the RetroArch fork builds, the
-`retro_lockstep` runtime and the separate mGBA and melonDS runtimes. (The unused Android
-native NDS plugin, `NdsLocalWirelessPlugin`, can go any time; it is not part of this
-plan.) PSP and 3DS either
-move or stay on a frozen RetroArch build, decided then.
+1. Widen `ConsoleRuntimeAdapter` (`src/console/lib/console-runtime-adapter.ts`) into the
+   full console API (start, pause, reset, states, SRAM, volume, speed, cheats, input,
+   screenshots, events), and move the call sites that reach into RetroArch (`fs()`,
+   `module()`, `cmd*()`, config writes) onto it. Pure refactor, no behaviour change.
+2. Add the `recore` kind; the play page picks the runtime per system behind the flag,
+   with automatic fallback to Nostalgist on load errors.
+3. Move RetroArch-only logic out of `use-emulator.ts` as each system migrates (config
+   file, shader file renames, multitap remap, core symlinks, gamepad binds).
 
 ## Gate per system
 

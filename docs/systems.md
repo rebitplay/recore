@@ -39,7 +39,7 @@ Threads and shared memory today:
 
 ## Audit gaps
 
-- **Not checked out:** mgba, sameboy, gpsp, ppsspp, azahar. Wave 2 starts with an
+- **Not checked out:** mgba, sameboy, gpsp, ppsspp, azahar. Waves 1 (mgba) and 4 (sameboy) start with an
   environment-call audit of these.
 - **RA off today:** melonDS and N64 builds have cheevos compiled out; fuse has no RA.
 - **ppsspp** still builds with `ASSERTIONS=1` and `STACK_OVERFLOW_CHECK=2`.
