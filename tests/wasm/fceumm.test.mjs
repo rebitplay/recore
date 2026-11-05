@@ -74,6 +74,12 @@ test('fceumm_recore_1 boots, renders, reads input, keeps SRAM and runs determini
     assert.equal(ram()[1], 0);
 
     assert.ok(core.call('recore_audio_available') > 1500, 'about two frames of audio queued');
+    // the cartridge's square wave is audible: real levels, not just samples
+    const frames = core.call('recore_audio_read', 4096);
+    const pcm = new Int16Array(core.module.HEAPU8.buffer, core.call('recore_audio_buffer'), frames * 2);
+    let peak = 0;
+    for (const sample of pcm) peak = Math.max(peak, Math.abs(sample));
+    assert.ok(peak > 1000, `audio peak ${peak}`);
 
     const options = core.options();
     assert.ok(options.options.length > 5, 'fceumm registered its options');
