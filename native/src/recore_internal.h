@@ -156,6 +156,8 @@ void recore_info_invalidate(void);
 bool recore_info_set_controllers(const struct retro_controller_info *info);
 bool recore_info_set_input_descriptors(const struct retro_input_descriptor *descriptors);
 void recore_info_free(void);
+/* RetroAchievements console id for the loaded content: content rules, extension rules, default */
+uint32_t recore_ra_game_console_id(void);
 
 /* recore_ra.c */
 void recore_ra_after_load(void);

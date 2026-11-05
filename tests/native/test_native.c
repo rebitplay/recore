@@ -272,6 +272,35 @@ static void test_memory_cheats_events(void) {
     CHECK(recore_event_next() == NULL);
 }
 
+/* tools/test-native.sh builds with RECORE_RA_CONSOLE_ID=4, the content rule "0x3&0x80:6" and the
+ * extension rule "color:7" */
+static void test_ra_console_by_content(void) {
+    CHECK(strstr(recore_info_json(), "\"raConsoleId\":4") != NULL);
+    CHECK(strstr(recore_info_json(), "\"raGameConsoleId\":4") != NULL); /* byte 3 is 0x01 */
+    recore_unload();
+    CHECK(strstr(recore_info_json(), "\"raGameConsoleId\":0") != NULL);
+
+    uint8_t *content = recore_alloc(16);
+    memset(content, 1, 16);
+    content[3] = 0x80;
+    CHECK(recore_load_game("/content/Color.stub", content, 16) == RECORE_OK);
+    CHECK(strstr(recore_info_json(), "\"raGameConsoleId\":6") != NULL);
+    recore_unload();
+
+    content = recore_alloc(16);
+    memset(content, 1, 16);
+    CHECK(recore_load_game("/content/Game.COLOR", content, 16) == RECORE_OK);
+    CHECK(strstr(recore_info_json(), "\"raGameConsoleId\":7") != NULL);
+    recore_unload();
+
+    content = recore_alloc(3); /* shorter than the rule's offset */
+    memset(content, 0x80, 3);
+    CHECK(recore_load_game("/content/Short.stub", content, 3) == RECORE_OK);
+    CHECK(strstr(recore_info_json(), "\"raGameConsoleId\":4") != NULL);
+    recore_unload();
+    load_stub();
+}
+
 static void test_reload_and_deinit(void) {
     recore_unload();
     CHECK(recore_is_loaded() == 0);
@@ -294,6 +323,7 @@ int main(void) {
     test_input();
     test_states_and_slots();
     test_memory_cheats_events();
+    test_ra_console_by_content();
     test_reload_and_deinit();
     if (g_failures) {
         fprintf(stderr, "%d of %d checks failed\n", g_failures, g_checks);

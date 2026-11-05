@@ -27,7 +27,7 @@ The client pins the ABI next to each artifact (`artifacts.json`) and refuses a m
 | --- | --- |
 | `const char *recore_abi_version(void)` | `"recore-abi-1"` |
 | `uint64_t recore_capabilities(void)` | Bitmask below |
-| `const char *recore_info_json(void)` | System info, AV info, controllers, input descriptors, extensions, RA console ID |
+| `const char *recore_info_json(void)` | System info, AV info, controllers, input descriptors, extensions, RA console ID (`raConsoleId`, the artifact's default; `raGameConsoleId`, the loaded content's console after the recipe's content and extension rules, 0 before load) |
 | `int recore_init(void)` | `retro_set_*`, `retro_init` |
 | `void *recore_alloc(uint32_t size)` / `void recore_free(void *p)` | For content, states, SRAM and strings |
 | `int recore_needs_file(const char *path)` | 1 if the emulator core reads this content from the file system (`need_fullpath` after its per-extension overrides); valid after `recore_init` |

@@ -20,11 +20,6 @@
 #define RECORE_RA_MAX_EVENTS 16u
 #define RECORE_RA_TEXT_MAX 256u
 
-/* Optional per-extension console ids, e.g. "sms:11,gg:15,md:1,gen:1" (genesis_plus_gx). */
-#ifndef RECORE_RA_EXTENSION_CONSOLES
-#define RECORE_RA_EXTENSION_CONSOLES ""
-#endif
-
 typedef struct recore_ra_request {
     uint32_t id;
     bool active;
@@ -172,32 +167,12 @@ static void RC_CCONV recore_ra_server_call(const rc_api_request_t *request, rc_c
     slot->active = true;
 }
 
-static uint32_t recore_ra_console_id(void) {
-    const char *cursor = RECORE_RA_EXTENSION_CONSOLES;
-    size_t ext_length = strlen(R.content_ext);
-    while (*cursor && ext_length > 0) {
-        const char *colon = strchr(cursor, ':');
-        if (!colon) {
-            break;
-        }
-        if ((size_t)(colon - cursor) == ext_length && strncmp(cursor, R.content_ext, ext_length) == 0) {
-            return (uint32_t)strtoul(colon + 1, NULL, 10);
-        }
-        const char *comma = strchr(colon, ',');
-        if (!comma) {
-            break;
-        }
-        cursor = comma + 1;
-    }
-    return (uint32_t)RECORE_RA_CONSOLE_ID;
-}
-
 static bool recore_ra_init_memory(void) {
     recore_ra_destroy_memory();
     if (!R.loaded) {
         return false;
     }
-    if (!rc_libretro_memory_init(&g_memory, &R.memory_map, recore_ra_core_memory, recore_ra_console_id())) {
+    if (!rc_libretro_memory_init(&g_memory, &R.memory_map, recore_ra_core_memory, recore_ra_game_console_id())) {
         recore_ra_set_result(RC_INVALID_STATE, "RetroAchievements could not map emulator memory.");
         return false;
     }
@@ -243,7 +218,7 @@ static void recore_ra_start_load_game(void) {
     g_game_load_pending = true;
     recore_copy_string(g_status, sizeof(g_status), "RetroAchievements loading game.");
     /* in-memory content is hashed directly; need_fullpath content is hashed from its file */
-    rc_client_begin_identify_and_load_game(g_client, recore_ra_console_id(), R.content_path, (const uint8_t *)R.content_data,
+    rc_client_begin_identify_and_load_game(g_client, recore_ra_game_console_id(), R.content_path, (const uint8_t *)R.content_data,
                                            R.content_size, recore_ra_load_game_callback, NULL);
 }
 
