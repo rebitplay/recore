@@ -1,0 +1,24 @@
+{
+    "emulatorCore": "snes9x",
+    "build": 1,
+    "system": "super-nintendo",
+    "source": {
+        "repository": "https://github.com/rebitplay/snes9x.git",
+        "commit": "5a40cd5514e63e691e39141d64267798357a1424",
+        "checkout": "../build-cores/cores/libretro-snes9x",
+        "note": "Same emulator core commit as the production RetroArch build (raw-video-2) and snes9x_lockstep, so states and SRAM stay compatible. GIT_VERSION is pinned to the source commit, as the production build reports it (the export has no .git, so the Makefile would otherwise read the Recore commit)."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": "libretro",
+        "archive": "snes9x_libretro_emscripten.bc",
+        "arguments": ["platform=emscripten", "STATIC_LINKING=1", "GIT_VERSION=\" 5a40cd5\""]
+    },
+    "cflags": ["-O2"],
+    "defines": [],
+    "raConsoleId": 3,
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}
