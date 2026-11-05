@@ -10,8 +10,8 @@
  *   game keeps running: the picture keeps changing, sound plays and the state advances. States
  *   saved before 2026-10-13 come from the ordinary Genesis Plus GX build, whose layout differs
  *   from Rebit's fork (the 68000 registers sit 8 bytes earlier), so each state is loaded twice:
- *   as stored (reported, not required to run) and through the client's own conversion,
- *   normalizeGenesisHandoffState from rebit-client (required to run);
+ *   as stored (reported, not required to run) and through the conversion the client's Recore
+ *   runner applies, toDeterministicGenesisState from rebit-client (required to run);
  * - reports ms per frame (video and audio on) and state save/load times.
  * REBIT_SCREENSHOT_DIR=<dir> writes the last frame of each run as a PNG, to look at.
  * Skips (exit 0) without the fixtures. Nothing here is copied anywhere.
@@ -45,7 +45,11 @@ if (!existsSync(handoffModule)) {
     process.exit(0);
 }
 // Node 22.18+ runs the TypeScript module directly (type stripping)
-const { normalizeGenesisHandoffState } = await import(handoffModule);
+const { toDeterministicGenesisState } = await import(handoffModule);
+if (!toDeterministicGenesisState) {
+    console.log(`skip: ${handoffModule} has no toDeterministicGenesisState`);
+    process.exit(0);
+}
 
 /** The client's state decoder (rebit-client runtime/recore/state.ts), in Node. */
 function decodeState(input) {
@@ -187,7 +191,7 @@ for (const gameId of readdirSync(fixtures).sort()) {
 
     for (const save of meta.saves.filter((entry) => entry.type === 'state')) {
         const decoded = decodeState(readFileSync(path.join(directory, save.file)));
-        const normalized = normalizeGenesisHandoffState(new Uint8Array(decoded.core));
+        const normalized = toDeterministicGenesisState(new Uint8Array(decoded.core));
         const label = `${save.file} (${save.created?.slice(0, 10)}, ${decoded.format} [${decoded.blocks.join(' ')}])`;
         for (const [variant, bytes] of [
             ['as stored', decoded.core],
