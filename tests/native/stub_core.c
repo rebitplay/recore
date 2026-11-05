@@ -224,3 +224,26 @@ void retro_unload_game(void) {}
 unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
 void *retro_get_memory_data(unsigned id) { return id == RETRO_MEMORY_SAVE_RAM ? g_sram : NULL; }
 size_t retro_get_memory_size(unsigned id) { return id == RETRO_MEMORY_SAVE_RAM ? sizeof(g_sram) : 0; }
+
+/* The stub's microphone (the `mic` extension; tools/test-native.sh names these in RECORE_MIC_*) */
+static int g_mic_active;
+static int g_mic_frames;
+static int16_t g_mic_last;
+
+void stub_mic_push(const int16_t *pcm, int frames) {
+    if (!g_mic_active) {
+        return;
+    }
+    g_mic_frames += frames;
+    g_mic_last = pcm[frames - 1];
+}
+
+void stub_mic_set_active(int active) {
+    g_mic_active = active;
+    if (!active) {
+        g_mic_frames = 0;
+    }
+}
+
+int stub_mic_frames(void) { return g_mic_frames; }
+int16_t stub_mic_last(void) { return g_mic_last; }

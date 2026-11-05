@@ -148,6 +148,8 @@ RECORE_API const char *recore_info_json(void) {
     recore_json_uint(&json, recore_capabilities());
     recore_json_key(&json, "extensions");
     recore_json_extensions(&json);
+    recore_json_key(&json, "micSampleRate");
+    recore_json_uint(&json, recore_ext_mic_sample_rate());
     recore_json_key(&json, "raConsoleId");
     recore_json_uint(&json, (uint64_t)RECORE_RA_CONSOLE_ID);
     recore_json_key(&json, "supportNoGame");
