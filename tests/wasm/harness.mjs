@@ -109,6 +109,11 @@ export async function loadArtifact(jsPath) {
             if (!pointer || !size) throw new Error(`memory ${id} is not available`);
             module.HEAPU8.set(bytes.subarray(0, size), pointer);
         },
+        /** Replaces the active cheats with these codes (core format), like a frontend's cheat list. */
+        cheats(codes) {
+            call('recore_cheat_reset');
+            codes.forEach((code, index) => withString(code, (pointer) => call('recore_cheat_set', index, 1, pointer)));
+        },
         audioPeak(maxFrames = 8192) {
             const frames = call('recore_audio_read', maxFrames);
             const pcm = new Int16Array(module.HEAPU8.buffer, call('recore_audio_buffer'), frames * 2);

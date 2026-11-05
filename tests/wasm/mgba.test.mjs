@@ -59,6 +59,14 @@ test('mgba_recore_1 boots a GBA cartridge with picture, sound, input, SRAM and d
     core.runFrame();
     assert.equal(sram()[1], 0);
 
+    // cheats: a CodeBreaker 8-bit write to work RAM, which the cartridge copies to SRAM byte 2
+    assert.equal(sram()[2], 0);
+    core.cheats(['32000000 005A']);
+    core.runFrame();
+    core.runFrame();
+    assert.equal(sram()[2], 0x5a, 'cheat applied');
+    core.cheats([]);
+
     core.call('recore_audio_clear');
     for (let i = 0; i < 10; i += 1) core.runFrame();
     assert.ok(core.audioPeak() > 1000, 'the square wave is audible');

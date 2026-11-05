@@ -4,7 +4,8 @@
  * - restores a frame counter from battery SRAM byte 0, like a game loading its save;
  * - shows a solid light-blue picture (mode 3 bitmap, colour GBA_TEST_COLOR);
  * - plays a steady square wave on sound channel 1;
- * - every frame (at VCOUNT 160): counts in SRAM byte 0 and copies the A button to SRAM byte 1.
+ * - every frame (at VCOUNT 160): counts in SRAM byte 0, copies the A button to SRAM byte 1 and
+ *   copies work RAM byte 0x02000000 (a cheat target) to SRAM byte 2.
  * The "SRAM_V113" tag makes the emulator core give it 32 KiB of battery SRAM.
  */
 export const GBA_TEST_COLOR = 0x7e88; // BGR555: red 8, green 20, blue 31
@@ -127,6 +128,10 @@ function program() {
         a.and(1, 1, 1);
         a.eor(1, 1, 1);
         a.strb(1, 5, 1);
+        // work RAM byte 0 into SRAM byte 2, so cheats that write memory show up in the save
+        a.mov(2, 0x02000000);
+        a.ldrb(1, 2, 0);
+        a.strb(1, 5, 2);
         // wait for the line to change before the next frame
         a.label('waitLine');
         a.ldrh(1, 0, 0x06);
