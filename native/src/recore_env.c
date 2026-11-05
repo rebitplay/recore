@@ -371,6 +371,15 @@ bool RETRO_CALLCONV recore_environment(unsigned cmd, void *data) {
         }
         *(const struct retro_game_info_ext **)data = &R.game_info_ext;
         return true;
+    case RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION:
+        if (data) {
+            *(unsigned *)data = 1u;
+        }
+        return true;
+    case RETRO_ENVIRONMENT_SET_DISK_CONTROL_INTERFACE:
+        return recore_disk_set_interface((const struct retro_disk_control_callback *)data);
+    case RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE:
+        return recore_disk_set_ext_interface((const struct retro_disk_control_ext_callback *)data);
     case RETRO_ENVIRONMENT_SET_CONTENT_INFO_OVERRIDE:
         return recore_store_content_overrides((const struct retro_system_content_info_override *)data);
     case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
@@ -427,4 +436,5 @@ void recore_env_reset(void) {
     R.memory_map.descriptors = NULL;
     R.memory_map.num_descriptors = 0;
     recore_free_content_overrides();
+    recore_disk_reset();
 }

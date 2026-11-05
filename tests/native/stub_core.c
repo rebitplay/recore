@@ -68,11 +68,69 @@ void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_batch_c
 void retro_set_input_poll(retro_input_poll_t cb) { (void)cb; }
 void retro_set_input_state(retro_input_state_t cb) { input_cb = cb; }
 
+/* disk control like pcsx_rearmed's: a fixed table of images, the ext interface when offered */
+#define STUB_DISKS 4u
+static char g_disk_paths[STUB_DISKS][64];
+static unsigned g_disk_count;
+static unsigned g_disk_index;
+static bool g_disk_ejected;
+
+static bool stub_disk_set_eject(bool ejected) {
+    g_disk_ejected = ejected;
+    return true;
+}
+static bool stub_disk_get_eject(void) { return g_disk_ejected; }
+static unsigned stub_disk_get_index(void) { return g_disk_index; }
+static bool stub_disk_set_index(unsigned index) {
+    if (index > g_disk_count) {
+        return false;
+    }
+    g_disk_index = index;
+    return true;
+}
+static unsigned stub_disk_get_count(void) { return g_disk_count; }
+static bool stub_disk_replace(unsigned index, const struct retro_game_info *info) {
+    if (index >= STUB_DISKS) {
+        return false;
+    }
+    snprintf(g_disk_paths[index], sizeof(g_disk_paths[index]), "%s", info && info->path ? info->path : "");
+    return true;
+}
+static bool stub_disk_add(void) {
+    if (g_disk_count >= STUB_DISKS) {
+        return false;
+    }
+    g_disk_paths[g_disk_count++][0] = '\0';
+    return true;
+}
+static bool stub_disk_label(unsigned index, char *label, size_t length) {
+    if (index >= g_disk_count || !g_disk_paths[index][0]) {
+        return false;
+    }
+    const char *slash = strrchr(g_disk_paths[index], '/');
+    snprintf(label, length, "%s", slash ? slash + 1 : g_disk_paths[index]);
+    return true;
+}
+const char *stub_disk_path(unsigned index) { return index < STUB_DISKS ? g_disk_paths[index] : ""; }
+
 void retro_init(void) {
     struct retro_log_callback log;
     if (environ_cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log)) {
         log_cb = log.log;
     }
+    static struct retro_disk_control_ext_callback disk = {
+        stub_disk_set_eject, stub_disk_get_eject, stub_disk_get_index, stub_disk_set_index, stub_disk_get_count,
+        stub_disk_replace, stub_disk_add, NULL, NULL, stub_disk_label,
+    };
+    unsigned version = 0;
+    if (environ_cb(RETRO_ENVIRONMENT_GET_DISK_CONTROL_INTERFACE_VERSION, &version) && version >= 1u) {
+        environ_cb(RETRO_ENVIRONMENT_SET_DISK_CONTROL_EXT_INTERFACE, &disk);
+    }
+    g_disk_count = 2;
+    g_disk_index = 0;
+    g_disk_ejected = false;
+    snprintf(g_disk_paths[0], sizeof(g_disk_paths[0]), "/content/disc-a.bin");
+    snprintf(g_disk_paths[1], sizeof(g_disk_paths[1]), "/content/disc-b.bin");
 }
 void retro_deinit(void) {}
 unsigned retro_api_version(void) { return RETRO_API_VERSION; }

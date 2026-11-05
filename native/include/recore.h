@@ -116,6 +116,23 @@ RECORE_API void recore_set_frame(uint64_t frame);
 RECORE_API void *recore_memory_data(uint32_t id);
 RECORE_API uint32_t recore_memory_size(uint32_t id);
 
+/* ---- Disk control (cores that set SET_DISK_CONTROL_[EXT_]INTERFACE, RECORE_CAP_DISK_CONTROL) ---- */
+/* Images in the core's list (an M3U playlist, a multi-disc PBP...); 0 without disk control. */
+RECORE_API uint32_t recore_disk_count(void);
+/* The inserted image; count means "no disk". */
+RECORE_API uint32_t recore_disk_index(void);
+/* 1 = tray open, 0 = closed, RECORE_E_UNSUPPORTED without disk control. */
+RECORE_API int recore_disk_ejected(void);
+RECORE_API int recore_disk_eject(uint32_t ejected);
+/* Like RetroArch, only while the tray is open (RECORE_E_STATE otherwise); index <= count. */
+RECORE_API int recore_disk_set_index(uint32_t index);
+/* Appends an empty slot; fill it with recore_disk_replace. */
+RECORE_API int recore_disk_add(void);
+/* Points slot `index` at an image in the file system; NULL or "" removes the image. */
+RECORE_API int recore_disk_replace(uint32_t index, const char *path);
+/* The core's label for an image (cores with the ext interface), "" when it has none. */
+RECORE_API const char *recore_disk_label(uint32_t index);
+
 /* ---- Options ---- */
 RECORE_API const char *recore_options_json(void);
 RECORE_API int recore_option_set(const char *key, const char *value);

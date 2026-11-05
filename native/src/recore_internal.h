@@ -149,6 +149,11 @@ void recore_events_clear(void);
 bool RETRO_CALLCONV recore_rumble_set(unsigned port, enum retro_rumble_effect effect, uint16_t strength);
 void RETRO_CALLCONV recore_led_set(int led, int state);
 
+/* recore_disk.c */
+bool recore_disk_set_interface(const struct retro_disk_control_callback *callback);
+bool recore_disk_set_ext_interface(const struct retro_disk_control_ext_callback *callback);
+void recore_disk_reset(void);
+
 /* recore_info.c */
 void recore_info_invalidate(void);
 bool recore_info_set_controllers(const struct retro_controller_info *info);
