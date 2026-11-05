@@ -132,6 +132,23 @@ About 13,000 rooms a month (`gba_link_cable` on `mgba_dual`, `gba_link_rollback`
   manifest), following the GBA rollback release contract.
 - GB and GBC link cable come along, since they already run on mgba.
 
+### Wave 2 status (2026-11-06)
+
+Decided in [waves-2-5-plan.md](waves-2-5-plan.md): the GBA room runtimes (`mgba_dual`, `mgba_gb_link`,
+`gba-link-rollback-13`) already run on Rebit's own WASM modules without RetroArch, so they keep
+their identities. Wave 2 makes every room start from and return to a Recore single-player game.
+
+- [x] Hand-off API on Recore (`start`, `suspendForExternalRuntime`, `resumeFromExternalRuntime`,
+      `captureStateBeforeExternalRuntimeTakeover`) replayed in E2E exactly as the link cable, link
+      rollback and lockstep/rollback hooks call it, for NES and GBA.
+- [x] Fixed: a room that took over while the game was still launching left it frozen afterwards.
+- [x] Fixed: reloading with an in-game save (exit + prepare on the same canvas) left the page
+      canvas hidden after Recore.
+- [x] A real two-browser rollback room (local Signal, host, guest, spectator, reconnect, epoch
+      recovery, leave) from Recore single player: passes, and the host is back on Recore, running.
+      The same spec passes on RetroArch (two stale selectors fixed).
+- [ ] GBA link rooms from `/play` on a real device pair (the room code is unchanged; manual check).
+
 ## Wave 3: NDS (melonds)
 
 5.4% of play time; local wireless, Download Play and rollback rooms.
