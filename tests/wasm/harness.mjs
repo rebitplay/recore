@@ -44,6 +44,18 @@ export async function loadArtifact(jsPath) {
             const result = withString(path, (pathPointer) => call('recore_load_game', pathPointer, pointer, bytes.length));
             if (result !== 0) throw new Error(`recore_load_game failed: ${result}\n${logs.join('\n')}`);
         },
+        /** Writes a file into the module's file system (content the core reads by path, BIOS files). */
+        writeFile(path, bytes) {
+            module.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')) || '/');
+            module.FS.writeFile(path, bytes);
+        },
+        /** Loads content the core reads from the file system (need_fullpath), already written there. */
+        loadPath(path) {
+            const result = withString(path, (pathPointer) => call('recore_load_game', pathPointer, 0, 0));
+            if (result !== 0) throw new Error(`recore_load_game failed: ${result}\n${logs.join('\n')}`);
+        },
+        withString,
+        text,
         runFrame(flags = 7) {
             const result = call('recore_run_frame', flags);
             if (result !== 0) throw new Error(`recore_run_frame failed: ${result}`);

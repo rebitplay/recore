@@ -1,0 +1,25 @@
+{
+    "emulatorCore": "pcsx_rearmed",
+    "build": 1,
+    "system": "playstation",
+    "source": {
+        "repository": "https://github.com/rebitplay/pcsx_rearmed.git",
+        "commit": "8d91fbdff8f4db6e256370f030a9f6ac8c7f2c62",
+        "checkout": "../build-cores/cores/libretro-pcsx_rearmed",
+        "note": "Same commit and make flags as the production RetroArch build (raw-video-2): Makefile.libretro platform=emscripten, which builds the interpreter (no dynarec), no threads, no async CD-ROM, CHD with libchdr and Emscripten's zlib."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile.libretro",
+        "directory": ".",
+        "archive": "pcsx_rearmed_libretro_emscripten.bc",
+        "arguments": ["platform=emscripten", "STATIC_LINKING=1"],
+        "gitFromCheckout": true
+    },
+    "cflags": ["-O2"],
+    "defines": [],
+    "raConsoleId": 12,
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}
