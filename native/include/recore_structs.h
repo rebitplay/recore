@@ -62,7 +62,7 @@ typedef struct recore_frame_info {
     uint32_t pitch;           /* bytes per row of `data` (tight: width * bytes per pixel) */
     uint32_t pixel_format;    /* RETRO_PIXEL_FORMAT_* */
     uint32_t serial;          /* increases each time a new (non-dupe) frame is copied */
-    uint32_t hw_rendered;     /* 1 = the frame is in the hardware-render target (wave 3) */
+    uint32_t hw_rendered;     /* 1 = the frame is in the hardware-render target (recore_hw); data is 0 */
     uint64_t frame;           /* frames run since load (retro_run calls) */
 } recore_frame_info;
 
@@ -81,6 +81,31 @@ typedef struct recore_av_info {
     float aspect;             /* display aspect ratio; 0 = width / height */
     uint32_t rotation;        /* SET_ROTATION: 0..3, counter-clockwise quarter turns */
 } recore_av_info;
+
+/* recore_hw_info.state */
+#define RECORE_HW_NONE 0u      /* the emulator core renders in software */
+#define RECORE_HW_REQUESTED 1u /* SET_HW_RENDER accepted; the render target comes after load */
+#define RECORE_HW_READY 2u     /* render target allocated and context_reset delivered */
+#define RECORE_HW_LOST 3u      /* the WebGL context is lost; context_destroy delivered */
+
+/*
+ * Hardware rendering (artifacts with RECORE_CAP_HW_RENDER). The emulator core draws with WebGL2
+ * into a framebuffer object Recore owns, in the host's own WebGL2 context (docs/architecture.md
+ * §6.4). A frame drawn there is reported in recore_frame_info with hw_rendered = 1; its picture is
+ * the width x height rectangle at the origin of `texture`.
+ */
+typedef struct recore_hw_info {
+    uint32_t struct_size;
+    uint32_t state;              /* RECORE_HW_* */
+    uint32_t context_type;       /* retro_hw_context_type the emulator core asked for */
+    uint32_t version_major, version_minor;
+    uint32_t framebuffer;        /* GL name of the render target, as returned by get_current_framebuffer */
+    uint32_t texture;            /* GL name of its RGBA8 color texture (the host samples it) */
+    uint32_t texture_width, texture_height; /* allocated size */
+    uint32_t bottom_left_origin; /* 1 = the picture's first row is at the bottom (OpenGL convention) */
+    uint32_t depth, stencil;     /* attachments the emulator core asked for */
+    uint32_t context_resets;     /* context_reset calls delivered so far */
+} recore_hw_info;
 
 /* Event types returned by recore_event_next */
 #define RECORE_EVENT_LOG 1u          /* a = retro_log_level; text = message */

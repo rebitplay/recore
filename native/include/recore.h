@@ -90,6 +90,28 @@ RECORE_API void recore_set_target_refresh_rate(double hz);
 RECORE_API void recore_set_target_sample_rate(uint32_t rate);
 RECORE_API void recore_set_fast_forward_ratio(float ratio);
 
+/*
+ * ---- Hardware rendering (RECORE_CAP_HW_RENDER; other artifacts return RECORE_E_UNSUPPORTED) ----
+ *
+ * The host shares its WebGL2 context with the emulator core: it sets `Module.recoreWebGL` to its
+ * WebGL2RenderingContext and calls recore_hw_attach before recore_load_game. Recore registers the
+ * context with Emscripten's GL layer, answers SET_HW_RENDER, allocates the render target after
+ * load and calls the core's context_reset. Artifacts also add `Module.recoreGlTexture(name)`, which
+ * returns the WebGLTexture for a GL name (recore_hw()->texture).
+ */
+RECORE_API recore_hw_info *recore_hw(void);
+RECORE_API int recore_hw_attach(void);
+/* The WebGL context was lost: calls the core's context_destroy; GL names become invalid. */
+RECORE_API int recore_hw_context_lost(void);
+/* The WebGL context was restored: re-attaches it, recreates the render target, calls context_reset. */
+RECORE_API int recore_hw_context_restored(void);
+/*
+ * Reads the latest hardware-rendered frame back into memory as XRGB8888, top row first, and
+ * returns a frame description of that copy (for screenshots, thumbnails and stream capture), or
+ * NULL when there is no hardware frame. Valid until the next call.
+ */
+RECORE_API recore_frame_info *recore_hw_capture(void);
+
 /* ---- Audio ---- */
 RECORE_API uint32_t recore_audio_available(void);
 /* Moves up to max_frames stereo frames into the buffer at recore_audio_buffer(); returns the count. */

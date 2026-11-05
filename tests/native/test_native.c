@@ -248,6 +248,28 @@ static void test_memory_cheats_events(void) {
     CHECK(recore_event_next() == NULL);
 }
 
+bool recore_environment(unsigned cmd, void *data);
+
+/* Software artifacts (built without RECORE_HW_RENDER) refuse hardware rendering and link no GL. */
+static void test_no_hw_render(void) {
+    CHECK((recore_capabilities() & RECORE_CAP_HW_RENDER) == 0);
+    CHECK(recore_hw_attach() == RECORE_E_UNSUPPORTED);
+    CHECK(recore_hw_context_lost() == RECORE_E_UNSUPPORTED);
+    CHECK(recore_hw_context_restored() == RECORE_E_UNSUPPORTED);
+    CHECK(recore_hw_capture() == NULL);
+    CHECK(recore_hw()->struct_size == sizeof(recore_hw_info));
+    CHECK(recore_hw()->state == RECORE_HW_NONE);
+    struct retro_hw_render_callback hw;
+    memset(&hw, 0, sizeof(hw));
+    hw.context_type = RETRO_HW_CONTEXT_OPENGLES3;
+    CHECK(!recore_environment(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw));
+    CHECK(hw.get_current_framebuffer == NULL);
+    unsigned preferred = 0;
+    CHECK(!recore_environment(RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER, &preferred));
+    CHECK(!recore_environment(RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT, NULL));
+    CHECK(recore_frame()->hw_rendered == 0);
+}
+
 static void test_reload_and_deinit(void) {
     recore_unload();
     CHECK(recore_is_loaded() == 0);
@@ -270,6 +292,7 @@ int main(void) {
     test_input();
     test_states_and_slots();
     test_memory_cheats_events();
+    test_no_hw_render();
     test_reload_and_deinit();
     if (g_failures) {
         fprintf(stderr, "%d of %d checks failed\n", g_failures, g_checks);

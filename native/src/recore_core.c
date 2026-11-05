@@ -138,19 +138,27 @@ RECORE_API int recore_init(void) {
     return RECORE_OK;
 }
 
-static void recore_after_load(void) {
+static int recore_after_load(void) {
     struct retro_system_av_info av;
     memset(&av, 0, sizeof(av));
     retro_get_system_av_info(&av);
     recore_av_from_core(&av, 0);
     R.av.changed = 0;
     recore_input_apply_controllers();
+    /* hardware-rendering cores get their render target and context_reset now, before the first
+       frame, as RetroArch does when its video driver starts after retro_load_game */
+    int hw = recore_hw_after_load();
+    if (hw != RECORE_OK) {
+        recore_unload();
+        return hw;
+    }
     R.frame.frame = 0;
     recore_audio_reset();
     recore_state_reset();
 #ifdef RECORE_ENABLE_RCHEEVOS
     recore_ra_after_load();
 #endif
+    return RECORE_OK;
 }
 
 RECORE_API int recore_load_game(const char *path, void *data, uint32_t size) {
@@ -202,8 +210,7 @@ RECORE_API int recore_load_game(const char *path, void *data, uint32_t size) {
     }
     R.loaded = true;
     R.no_game = false;
-    recore_after_load();
-    return RECORE_OK;
+    return recore_after_load();
 }
 
 RECORE_API int recore_needs_file(const char *path) {
@@ -235,8 +242,7 @@ RECORE_API int recore_load_no_game(void) {
     }
     R.loaded = true;
     R.no_game = true;
-    recore_after_load();
-    return RECORE_OK;
+    return recore_after_load();
 }
 
 RECORE_API void recore_reset(void) {
@@ -282,6 +288,8 @@ RECORE_API void recore_unload(void) {
 #ifdef RECORE_ENABLE_RCHEEVOS
     recore_ra_unload();
 #endif
+    /* as RetroArch: the hardware context goes (context_destroy) before retro_unload_game */
+    recore_hw_before_unload();
     retro_unload_game();
     R.loaded = false;
     R.no_game = false;
@@ -305,6 +313,7 @@ RECORE_API void recore_deinit(void) {
     recore_state_free();
     recore_env_reset();
     recore_events_clear();
+    recore_hw_free();
     memset(&R, 0, sizeof(R));
 }
 

@@ -187,6 +187,13 @@ bool RETRO_CALLCONV recore_environment(unsigned cmd, void *data) {
         R.av.changed |= RECORE_AV_CHANGED_ROTATION;
         recore_event_push(RECORE_EVENT_AV_CHANGED, (int32_t)RECORE_AV_CHANGED_ROTATION, 0, 0, NULL);
         return true;
+    case RETRO_ENVIRONMENT_SET_HW_RENDER:
+        return recore_hw_set_render((struct retro_hw_render_callback *)data);
+    case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
+        return recore_hw_preferred((unsigned *)data);
+    case RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT:
+        /* there is one context, and the host restores its state around presentation anyway */
+        return recore_hw_available();
     case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
         if (data) {
             int value = 0;

@@ -33,6 +33,9 @@ void RETRO_CALLCONV recore_video_refresh(const void *data, unsigned width, unsig
         return;
     }
     if (data == RETRO_HW_FRAME_BUFFER_VALID) {
+        /* the picture is in the hardware render target (recore_hw.c); nothing is copied */
+        R.frame.data = 0u;
+        R.frame.pitch = 0u;
         R.frame.hw_rendered = 1u;
         R.frame.width = width;
         R.frame.height = height;
@@ -80,6 +83,7 @@ void recore_av_set_geometry(const struct retro_game_geometry *geometry) {
         R.av.max_height = geometry->max_height;
     }
     R.av.aspect = geometry->aspect_ratio > 0.0f ? geometry->aspect_ratio : 0.0f;
+    recore_hw_fit(R.av.max_width, R.av.max_height);
 }
 
 void recore_av_from_core(const struct retro_system_av_info *info, uint32_t changed) {
@@ -93,6 +97,7 @@ void recore_av_from_core(const struct retro_system_av_info *info, uint32_t chang
     R.av.max_height = info->geometry.max_height ? info->geometry.max_height : info->geometry.base_height;
     R.av.fps = info->timing.fps > 0.0 ? info->timing.fps : 60.0;
     R.av.sample_rate = info->timing.sample_rate > 0.0 ? info->timing.sample_rate : 48000.0;
+    recore_hw_fit(R.av.max_width, R.av.max_height);
     if (fps != R.av.fps || rate != R.av.sample_rate) {
         changed |= RECORE_AV_CHANGED_TIMING;
     }
