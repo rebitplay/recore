@@ -48,6 +48,35 @@ The ABI stays `recore-abi-0` (unstable, may change freely) through wave 0.
 
 Exit: fceumm plays in rebit-client behind a flag on desktop, Android and iOS.
 
+### Wave 0 status (2026-11-06)
+
+Done and verified in rebit-client E2E (headless Chromium, both host profiles):
+
+- [x] Native layer, recipes, build tool, manifest; `fceumm_recore_1` (997 KB WASM, 350 KB gzip, against
+  4.1 MB / 1.29 MB for the RetroArch fceumm). Builds are byte-reproducible from a clean commit.
+- [x] Host: Worker profile with main-thread fallback, WebGL2 renderer, AudioWorklet with rate control,
+  pacing, input, RASTATE codec, verified loader, compile once per session.
+- [x] Spike: Worker rAF works in Chromium and Firefox; WebGL2 on OffscreenCanvas works in Chromium
+  (headless needs SwiftShader flags). WebKit could not run on this workstation (missing system
+  libraries); iOS relies on the probe and the `main` fallback until checked on a device.
+- [x] Inventory: [inventory.md](inventory.md).
+
+NES gate on Recore:
+
+- [x] Boots .nes (fceumm's own in-memory override); same core commit as RetroArch
+- [x] Keyboard and gamepad through the console's controls
+- [x] In-game saves round-trip with RetroArch, both directions
+- [x] States: RetroArch RASTATE, RZIP and raw load in Recore; Recore states load in RetroArch and in
+      `fceumm_lockstep` (room handoff), and room states come back. The fceumm audio-state patch is
+      compatible both ways.
+- [x] RetroAchievements softcore through the RA proxy by token (unlock checked against a mocked set)
+- [x] Cheats, fast-forward, slow motion, pause, quick save, quick load
+- [x] All 35 shader presets; thumbnails and screenshots from the frame
+- [x] Stream-room video and audio
+- [x] Download size and warm relaunch on par or better (relaunch ~0.5 s, RetroArch 0.4–0.5 s)
+- [ ] Firefox and Safari desktop, iOS WebView and a physical Android phone (not runnable here)
+- [ ] Production: artifact on R2 `cores/recore/`, and the staff flag in a deployed client
+
 ## Wave 1: GBA single player (mgba)
 
 GBA on mgba is about 88% of all play time, so it comes right after the foundation.

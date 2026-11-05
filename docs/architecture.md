@@ -405,7 +405,8 @@ An artifact lists its extensions in `recore_capabilities()` and its manifest:
   and `WAVE` chunks, and `build-cores.sh` applies it only to the lockstep build today.
   While RetroArch is the fallback, each patched emulator core must either get the same
   patches in its RetroArch build, or prove both ways that its state loader skips chunks it
-  does not know. The gate checks this per system.
+  does not know. The gate checks this per system. fceumm: proved both ways (rebit-client
+  `e2e/recore-compat.spec.ts`).
 
 See [ADR 0005](decisions/0005-retroarch-state-format.md).
 
