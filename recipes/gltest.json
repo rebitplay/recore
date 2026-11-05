@@ -1,0 +1,19 @@
+{
+    "emulatorCore": "gltest",
+    "build": 1,
+    "system": "test",
+    "source": {
+        "local": "tests/fixtures/gltest",
+        "files": ["gl_test_core.c"],
+        "note": "A test-only hardware-rendering core for host tests (tests/fixtures/gltest/gl_test_core.c). Never published."
+    },
+    "patches": [],
+    "cflags": ["-O2", "-std=c11", "-Wall", "-Wextra", "-Werror"],
+    "defines": [],
+    "hwRender": true,
+    "link": ["-sFULL_ES2=1"],
+    "raConsoleId": 0,
+    "achievements": false,
+    "profile": "st",
+    "extensions": []
+}
