@@ -1,0 +1,30 @@
+{
+    "emulatorCore": "sameboy",
+    "build": 1,
+    "system": "game-boy",
+    "source": {
+        "repository": "https://github.com/rebitplay/SameBoy.git",
+        "commit": "be2c3529c775d670d9575623fae9e2f135048aa2",
+        "checkout": "../build-cores/cores/recore-sameboy",
+        "note": "Head of rebitplay/SameBoy#libretro (SameBoy v1.0.2). Production's RetroArch build (f.rebit.cc/cores/20251230/sameboy_libretro.wasm) reports library_version \"1.0.2 be2c352\", and its seven embedded boot ROMs are byte-identical to this commit's BootROMs/prebuilt. State and save compatibility is proved in rebit-client e2e/recore-gb-compat."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": "libretro",
+        "archive": "sameboy_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1",
+            "GIT_VERSION=\" be2c352\"",
+            "BOOTROMS_DIR=../BootROMs/prebuilt"
+        ]
+    },
+    "cflags": ["-O2"],
+    "defines": [],
+    "raConsoleId": 4,
+    "raContentConsoles": "0x143&0x80:6",
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}
