@@ -5,11 +5,14 @@
  * - shows a solid light-blue picture (the backdrop colour SNES_TEST_COLOR, no layers);
  * - uploads a small SPC700 program through the IPL boot protocol that plays a steady 1 kHz square
  *   wave (a looping BRR sample) on DSP voice 0;
- * - on every NMI (start of vblank): counts in SRAM byte 0, copies the A button to SRAM byte 1,
- *   work RAM byte $7E0010 (a cheat target) to SRAM byte 2, the B button to SRAM byte 3 and the
- *   ROM byte at $00FF00 (a Game Genie target) to SRAM byte 4, the A button of controller 2 to
- *   SRAM byte 5 and the A button on the second data line of port 2 to SRAM byte 6, which only a
- *   multitap fills (player 3).
+ * - on every NMI (start of vblank) writes battery SRAM:
+ *   0: the frame counter
+ *   1: the A button of controller 1
+ *   2: work RAM byte $7E0010 (a Pro Action Replay cheat target)
+ *   3: the B button of controller 1
+ *   4: the ROM byte at $00FF00 (a Game Genie cheat target)
+ *   5: the A button of controller 2
+ *   6: the A button on port 2's second data line, which only a multitap fills (player 3)
  */
 export const SNES_TEST_COLOR = 0x7e88; // BGR555: red 8, green 20, blue 31
 /** The work RAM byte the cartridge copies to SRAM byte 2 (a Pro Action Replay target). */
@@ -21,7 +24,7 @@ export const SNES_TEST_SRAM_SIZE = 8 * 1024;
 const ROM_SIZE = 128 * 1024;
 
 /** A tiny 65816 assembler: 8-bit accumulator and 16-bit index registers throughout (after setup). */
-function assemble65816(origin, build) {
+function createAssembler(origin) {
     const bytes = [];
     const labels = {};
     const fixups = [];
@@ -46,7 +49,6 @@ function assemble65816(origin, build) {
         txa: () => emit(0x8a),
         inx: () => emit(0xe8),
         ldaImm: (value) => emit(0xa9, value),
-        andImm: (value) => emit(0x29, value),
         cmpImm: (value) => emit(0xc9, value),
         lda: (address) => (emit(0xad), word(address)),
         sta: (address) => (emit(0x8d), word(address)),
@@ -66,14 +68,16 @@ function assemble65816(origin, build) {
         bra: (name) => branch(0x80, name),
         rti: () => emit(0x40),
     };
-    build(asm);
-    for (const { index, name } of fixups) {
-        if (!(name in labels)) throw new Error(`unknown label ${name}`);
-        const offset = labels[name] - (origin + index + 1);
-        if (offset < -128 || offset > 127) throw new Error(`branch to ${name} is out of range`);
-        bytes[index] = offset & 0xff;
-    }
-    return { bytes, labels };
+    const finish = () => {
+        for (const { index, name } of fixups) {
+            if (!(name in labels)) throw new Error(`unknown label ${name}`);
+            const offset = labels[name] - (origin + index + 1);
+            if (offset < -128 || offset > 127) throw new Error(`branch to ${name} is out of range`);
+            bytes[index] = offset & 0xff;
+        }
+        return { bytes, labels };
+    };
+    return { asm, finish };
 }
 
 // SPC700 side: the BRR sample directory at $0200 (DIR = 2), the sample at $0204, code after it.
@@ -118,122 +122,122 @@ const SRAM = 0x700000;
 const COUNTER = 0x00; // direct page = work RAM $0000
 
 function program(spc, imageAddress) {
-    return assemble65816(0x8000, (a) => {
-        a.label('reset');
-        a.sei();
-        a.clc();
-        a.xce(); // native mode
-        a.rep(0x10); // 16-bit X/Y
-        a.sep(0x20); // 8-bit A
-        a.ldxImm16(0x1fff);
-        a.txs();
-        a.ldaImm(0x8f);
-        a.sta(0x2100); // forced blank
-        a.stz(0x4200); // no NMI yet
-        // the saved counter, and a clear cheat target
-        a.ldaLong(SRAM);
-        a.staDp(COUNTER);
-        a.stz(SNES_TEST_WRAM_CHEAT_ADDRESS & 0xffff);
-        // backdrop colour, no layers on the main screen
-        a.stz(0x2121);
-        a.ldaImm(SNES_TEST_COLOR & 0xff);
-        a.sta(0x2122);
-        a.ldaImm(SNES_TEST_COLOR >> 8);
-        a.sta(0x2122);
-        a.stz(0x212c);
-        a.stz(0x212d);
+    const { asm: a, finish } = createAssembler(0x8000);
+    a.label('reset');
+    a.sei();
+    a.clc();
+    a.xce(); // native mode
+    a.rep(0x10); // 16-bit X/Y
+    a.sep(0x20); // 8-bit A
+    a.ldxImm16(0x1fff);
+    a.txs();
+    a.ldaImm(0x8f);
+    a.sta(0x2100); // forced blank
+    a.stz(0x4200); // no NMI yet
+    // the saved counter, and a clear cheat target
+    a.ldaLong(SRAM);
+    a.staDp(COUNTER);
+    a.stz(SNES_TEST_WRAM_CHEAT_ADDRESS & 0xffff);
+    // backdrop colour, no layers on the main screen
+    a.stz(0x2121);
+    a.ldaImm(SNES_TEST_COLOR & 0xff);
+    a.sta(0x2122);
+    a.ldaImm(SNES_TEST_COLOR >> 8);
+    a.sta(0x2122);
+    a.stz(0x212c);
+    a.stz(0x212d);
 
-        // SPC700 upload through the IPL: wait for $BBAA, send the image to SPC_BASE, run the entry
-        a.label('apuReady');
-        a.lda(0x2140);
-        a.cmpImm(0xaa);
-        a.bne('apuReady');
-        a.lda(0x2141);
-        a.cmpImm(0xbb);
-        a.bne('apuReady');
-        a.ldaImm(SPC_BASE & 0xff);
-        a.sta(0x2142);
-        a.ldaImm(SPC_BASE >> 8);
-        a.sta(0x2143);
-        a.ldaImm(0x01);
-        a.sta(0x2141);
-        a.ldaImm(0xcc);
-        a.sta(0x2140);
-        a.label('apuStart');
-        a.cmp(0x2140);
-        a.bne('apuStart');
-        a.ldxImm16(0);
-        a.label('apuByte');
-        a.ldaX(imageAddress);
-        a.sta(0x2141);
-        a.txa();
-        a.sta(0x2140);
-        a.label('apuEcho');
-        a.cmp(0x2140);
-        a.bne('apuEcho');
-        a.inx();
-        a.cpxImm16(spc.image.length);
-        a.bne('apuByte');
-        a.ldaImm(spc.entry & 0xff);
-        a.sta(0x2142);
-        a.ldaImm(spc.entry >> 8);
-        a.sta(0x2143);
-        a.stz(0x2141);
-        const kick = (spc.image.length + 2) & 0xff;
-        a.ldaImm(kick);
-        a.sta(0x2140);
-        a.label('apuRun');
-        a.cmp(0x2140);
-        a.bne('apuRun');
+    // SPC700 upload through the IPL: wait for $BBAA, send the image to SPC_BASE, run the entry
+    a.label('apuReady');
+    a.lda(0x2140);
+    a.cmpImm(0xaa);
+    a.bne('apuReady');
+    a.lda(0x2141);
+    a.cmpImm(0xbb);
+    a.bne('apuReady');
+    a.ldaImm(SPC_BASE & 0xff);
+    a.sta(0x2142);
+    a.ldaImm(SPC_BASE >> 8);
+    a.sta(0x2143);
+    a.ldaImm(0x01);
+    a.sta(0x2141);
+    a.ldaImm(0xcc);
+    a.sta(0x2140);
+    a.label('apuStart');
+    a.cmp(0x2140);
+    a.bne('apuStart');
+    a.ldxImm16(0);
+    a.label('apuByte');
+    a.ldaX(imageAddress);
+    a.sta(0x2141);
+    a.txa();
+    a.sta(0x2140);
+    a.label('apuEcho');
+    a.cmp(0x2140);
+    a.bne('apuEcho');
+    a.inx();
+    a.cpxImm16(spc.image.length);
+    a.bne('apuByte');
+    a.ldaImm(spc.entry & 0xff);
+    a.sta(0x2142);
+    a.ldaImm(spc.entry >> 8);
+    a.sta(0x2143);
+    a.stz(0x2141);
+    const kick = (spc.image.length + 2) & 0xff;
+    a.ldaImm(kick);
+    a.sta(0x2140);
+    a.label('apuRun');
+    a.cmp(0x2140);
+    a.bne('apuRun');
 
-        // display on, NMI and automatic joypad reading on
-        a.ldaImm(0x0f);
-        a.sta(0x2100);
-        a.ldaImm(0x81);
-        a.sta(0x4200);
-        a.label('idle');
-        a.bra('idle');
+    // display on, NMI and automatic joypad reading on
+    a.ldaImm(0x0f);
+    a.sta(0x2100);
+    a.ldaImm(0x81);
+    a.sta(0x4200);
+    a.label('idle');
+    a.bra('idle');
 
-        a.label('nmi');
-        a.lda(0x4210); // acknowledge
-        a.incDp(COUNTER);
-        a.ldaDp(COUNTER);
-        a.staLong(SRAM);
-        a.label('joypadBusy');
-        a.lda(0x4212);
-        a.lsr();
-        a.bcs('joypadBusy');
-        // A is bit 7 of $4218, B bit 7 of $4219: shift it into carry, then into a clear byte
-        a.lda(0x4218);
-        a.asl();
-        a.ldaImm(0);
-        a.rol();
-        a.staLong(SRAM + 1);
-        a.ldaLong(SNES_TEST_WRAM_CHEAT_ADDRESS);
-        a.staLong(SRAM + 2);
-        a.lda(0x4219);
-        a.asl();
-        a.ldaImm(0);
-        a.rol();
-        a.staLong(SRAM + 3);
-        a.ldaLong(SNES_TEST_ROM_CHEAT_ADDRESS);
-        a.staLong(SRAM + 4);
-        // controller 2 ($421A) and port 2's second data line ($421E, multitap player 3)
-        a.lda(0x421a);
-        a.asl();
-        a.ldaImm(0);
-        a.rol();
-        a.staLong(SRAM + 5);
-        a.lda(0x421e);
-        a.asl();
-        a.ldaImm(0);
-        a.rol();
-        a.staLong(SRAM + 6);
-        a.rti();
+    a.label('nmi');
+    a.lda(0x4210); // acknowledge
+    a.incDp(COUNTER);
+    a.ldaDp(COUNTER);
+    a.staLong(SRAM);
+    a.label('joypadBusy');
+    a.lda(0x4212);
+    a.lsr();
+    a.bcs('joypadBusy');
+    // A is bit 7 of $4218, B bit 7 of $4219: shift it into carry, then into a clear byte
+    a.lda(0x4218);
+    a.asl();
+    a.ldaImm(0);
+    a.rol();
+    a.staLong(SRAM + 1);
+    a.ldaLong(SNES_TEST_WRAM_CHEAT_ADDRESS);
+    a.staLong(SRAM + 2);
+    a.lda(0x4219);
+    a.asl();
+    a.ldaImm(0);
+    a.rol();
+    a.staLong(SRAM + 3);
+    a.ldaLong(SNES_TEST_ROM_CHEAT_ADDRESS);
+    a.staLong(SRAM + 4);
+    // controller 2 ($421A) and port 2's second data line ($421E, multitap player 3)
+    a.lda(0x421a);
+    a.asl();
+    a.ldaImm(0);
+    a.rol();
+    a.staLong(SRAM + 5);
+    a.lda(0x421e);
+    a.asl();
+    a.ldaImm(0);
+    a.rol();
+    a.staLong(SRAM + 6);
+    a.rti();
 
-        a.label('irq');
-        a.rti();
-    });
+    a.label('irq');
+    a.rti();
+    return finish();
 }
 
 export function snesTestRom() {
