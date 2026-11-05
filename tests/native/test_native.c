@@ -14,6 +14,7 @@ int16_t stub_last_pointer_x(void);
 int16_t stub_last_mouse_dx(void);
 int16_t stub_last_key_a(void);
 void stub_set_dupe_next(bool dupe);
+void stub_set_audio(double sample_rate, unsigned frames_per_run);
 int stub_cheats_set(void);
 extern unsigned stub_last_port_device[8];
 extern int stub_keyboard_events;
@@ -143,6 +144,29 @@ static void test_audio(void) {
     buffer = recore_audio_buffer();
     int16_t first = buffer[0];
     CHECK(first == (int16_t)((60 * 735 - 32768) % 735));
+    recore_audio_clear();
+
+    /* a core at half the Game Boy clock (SameBoy) outputs more than the default ring per frame:
+     * the ring grows to two video frames of audio, keeping what was queued, and loses nothing */
+    CHECK(recore_run_frame(RECORE_RUN_ALL) == RECORE_OK);
+    CHECK(recore_audio_read(5) == 5);
+    stub_set_audio(2097152.0, 35112u);
+    CHECK(recore_run_frame(RECORE_RUN_ALL) == RECORE_OK);
+    CHECK(recore_audio_available() == 730u + 35112u);
+    CHECK(recore_audio_read(8192) == 8192);
+    buffer = recore_audio_buffer();
+    CHECK(buffer[0] == 5 && buffer[1] == -5);
+    CHECK(recore_run_frame(RECORE_RUN_ALL) == RECORE_OK);
+    CHECK(recore_audio_available() == 730u + 2u * 35112u - 8192u);
+    uint32_t total = 0;
+    int16_t last = 0;
+    for (uint32_t read = recore_audio_read(8192); read; read = recore_audio_read(8192)) {
+        total += read;
+        last = recore_audio_buffer()[(read - 1u) * 2u];
+    }
+    CHECK(total == 730u + 2u * 35112u - 8192u);
+    CHECK(last == (int16_t)35111);
+    stub_set_audio(44100.0, 735u);
     recore_audio_clear();
 }
 

@@ -272,7 +272,9 @@ converted in C.
 ## 7. Audio
 
 1. The emulator core writes int16 stereo into a native ring (`audio_sample` and
-   `audio_sample_batch`).
+   `audio_sample_batch`). The ring holds at least two video frames of audio at the core's
+   rate, so cores with very high output rates (SameBoy outputs at half the Game Boy clock,
+   about 2.1 MHz) lose nothing between reads.
 2. After each frame, the Worker reads new frames and resamples them from the emulator
    core rate (AV info) to the device rate.
 3. **Dynamic rate control:** the resampling ratio is adjusted by up to ±0.5% based on how

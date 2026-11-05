@@ -20,6 +20,8 @@
 #endif
 
 #define RECORE_AUDIO_RING_FRAMES 32768u
+/* upper bound for cores with very high output rates (see recore_audio.c) */
+#define RECORE_AUDIO_RING_MAX_FRAMES (1u << 20)
 #define RECORE_AUDIO_READ_MAX_FRAMES 8192u
 #define RECORE_MAX_SLOTS 64u
 #define RECORE_EVENT_QUEUE 64u

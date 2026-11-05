@@ -85,6 +85,11 @@ void retro_get_system_info(struct retro_system_info *info) {
     info->need_fullpath = false;
 }
 
+static double g_sample_rate = 44100.0;
+static unsigned g_audio_frames = 735u;
+#define STUB_AUDIO_MAX 40000u
+static int16_t g_audio[2u * STUB_AUDIO_MAX];
+
 void retro_get_system_av_info(struct retro_system_av_info *info) {
     memset(info, 0, sizeof(*info));
     info->geometry.base_width = STUB_W;
@@ -93,7 +98,16 @@ void retro_get_system_av_info(struct retro_system_av_info *info) {
     info->geometry.max_height = STUB_H;
     info->geometry.aspect_ratio = 4.0f / 3.0f;
     info->timing.fps = 60.0988;
-    info->timing.sample_rate = 44100.0;
+    info->timing.sample_rate = g_sample_rate;
+}
+
+/* Switches the output rate the way a core does at run time (SET_SYSTEM_AV_INFO). */
+void stub_set_audio(double sample_rate, unsigned frames_per_run) {
+    g_sample_rate = sample_rate;
+    g_audio_frames = frames_per_run;
+    struct retro_system_av_info info;
+    retro_get_system_av_info(&info);
+    environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &info);
 }
 
 void retro_set_controller_port_device(unsigned port, unsigned device) {
@@ -134,12 +148,12 @@ void retro_run(void) {
         video_cb(g_pixels, STUB_W, STUB_H, STUB_PITCH);
     }
 
-    int16_t audio[2 * 735];
-    for (unsigned i = 0; i < 735u; i += 1u) {
-        audio[i * 2u] = (int16_t)i;
-        audio[i * 2u + 1u] = (int16_t)-i;
+    unsigned frames = g_audio_frames < STUB_AUDIO_MAX ? g_audio_frames : STUB_AUDIO_MAX;
+    for (unsigned i = 0; i < frames; i += 1u) {
+        g_audio[i * 2u] = (int16_t)i;
+        g_audio[i * 2u + 1u] = (int16_t)-i;
     }
-    audio_batch_cb(audio, 735u);
+    audio_batch_cb(g_audio, frames);
 
     if (g_state.counter == 2u) {
         struct retro_message_ext message = {"hello", 2000, 1, RETRO_LOG_INFO, RETRO_MESSAGE_TARGET_OSD, RETRO_MESSAGE_TYPE_NOTIFICATION, -1};
