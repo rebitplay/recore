@@ -24,7 +24,7 @@ function isLightBlue(r, g, b) {
 
 test('fceumm_recore_1 boots, renders, reads input, keeps SRAM and runs deterministically', { skip: !existsSync(artifact) }, async () => {
     const core = await loadArtifact(artifact);
-    assert.equal(core.abi(), 'recore-abi-0');
+    assert.equal(core.abi(), 'recore-abi-1');
     assert.equal(core.call('recore_init'), 0);
 
     const info = core.info();

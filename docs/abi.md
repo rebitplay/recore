@@ -1,14 +1,25 @@
-# ABI (draft)
+# ABI
 
-Identity: `recore-abi-1`. All exports are C functions prefixed `recore_`, called from the
-host through WASM exports (no `cwrap` in the hot path). Structs live in WASM memory; the
-host gets their addresses once and reads or writes them directly.
+Identity: `recore-abi-1`, frozen at the end of wave 1 (NES and GBA run on it). All exports are C
+functions prefixed `recore_`, declared in `native/include/recore.h` and called from the host
+through WASM exports (no `cwrap` in the hot path). Structs live in WASM memory
+(`native/include/recore_structs.h`); the host gets their addresses once and reads or writes them
+directly.
 
-Return codes: `0` = OK, negative = error (`RECORE_E_*`). Pointers are WASM addresses.
+Return codes: `0` = OK, negative = error: `RECORE_E_STATE` (-1, wrong lifecycle state),
+`RECORE_E_ARGUMENT` (-2), `RECORE_E_MEMORY` (-3), `RECORE_E_CORE` (-4, the emulator core
+refused), `RECORE_E_UNSUPPORTED` (-5). Pointers are 32-bit WASM addresses; 64-bit values are
+BigInt on the JavaScript side (`WASM_BIGINT`).
 
-Every shared struct starts with `uint32_t struct_size`, set by the native layer. The host
-reads only the fields that fit, so fields can be appended without an ABI bump; removing or
-reordering fields still needs one.
+**Compatibility rules.** Within `recore-abi-1`:
+
+- new exports may be added, and hosts check for an export before calling it;
+- fields may be appended to a struct (every shared struct starts with `uint32_t struct_size`, set
+  by the native layer, and the host reads only the fields that fit);
+- new event types, capability bits and run flags may be added; hosts ignore unknown ones.
+
+Removing or changing an export, or removing or reordering struct fields, needs `recore-abi-2`.
+The client pins the ABI next to each artifact (`artifacts.json`) and refuses a mismatch.
 
 ## Lifecycle
 
@@ -16,125 +27,142 @@ reordering fields still needs one.
 | --- | --- |
 | `const char *recore_abi_version(void)` | `"recore-abi-1"` |
 | `uint64_t recore_capabilities(void)` | Bitmask below |
-| `const char *recore_info_json(void)` | `retro_system_info`, extensions, RA console ID, controller info, input descriptors |
+| `const char *recore_info_json(void)` | System info, AV info, controllers, input descriptors, extensions, RA console ID |
 | `int recore_init(void)` | `retro_set_*`, `retro_init` |
-| `void *recore_alloc(uint32_t size)` / `void recore_free(void *p)` | For content, states, SRAM |
-| `int recore_load_game(const char *path, const void *data, uint32_t size, const char *meta_json)` | `data` may be NULL for `need_fullpath` emulator cores |
-| `int recore_load_no_game(void)` | `SET_SUPPORT_NO_GAME` only |
+| `void *recore_alloc(uint32_t size)` / `void recore_free(void *p)` | For content, states, SRAM and strings |
+| `int recore_needs_file(const char *path)` | 1 if the emulator core reads this content from the file system (`need_fullpath` after its per-extension overrides); valid after `recore_init` |
+| `int recore_load_game(const char *path, void *data, uint32_t size)` | `path` is always given; `data` may be NULL for `need_fullpath` content, otherwise it comes from `recore_alloc` and Recore owns it (freed on unload) |
+| `int recore_load_no_game(void)` | `SET_SUPPORT_NO_GAME` emulator cores only |
+| `int recore_is_loaded(void)` | |
 | `void recore_reset(void)` | |
-| `int recore_run_frame(uint32_t flags)` | One `retro_run`. Flags: `VIDEO`, `AUDIO`, `ACHIEVEMENTS`, `FAST_FORWARD` |
+| `int recore_run_frame(uint32_t flags)` | One `retro_run`. Flags: `VIDEO` (1), `AUDIO` (2), `ACHIEVEMENTS` (4), `FAST_FORWARD` (8) |
 | `void recore_unload(void)` / `void recore_deinit(void)` | |
 
-## Shared structs
+## Video, AV and input
 
 ```c
-typedef struct recore_port_input {   /* 44 bytes, one per port, 8 ports */
+typedef struct recore_port_input {      /* 44 bytes, one per port, 8 ports */
     uint32_t struct_size;
-    uint32_t device;                 /* RETRO_DEVICE_* incl. subclass */
-    uint32_t buttons;                /* bit n = RETRO_DEVICE_ID_JOYPAD_n (16 used) */
-    int16_t  analog[6];              /* LX, LY, RX, RY, L2, R2 */
-    int16_t  pointer_x, pointer_y;   /* -0x7fff..0x7fff */
+    uint32_t buttons;                   /* bit n = RETRO_DEVICE_ID_JOYPAD_n (16 used) */
+    int16_t  analog[6];                 /* LX, LY, RX, RY (-0x8000..0x7fff), L2, R2 (0..0x7fff) */
+    int16_t  pointer_x, pointer_y;      /* -0x7fff..0x7fff over the content area */
     uint16_t pointer_pressed;
-    int16_t  mouse_dx, mouse_dy;
-    uint16_t mouse_buttons;
-    int16_t  mouse_wheel;
+    uint16_t mouse_buttons;             /* RECORE_MOUSE_* */
+    int16_t  mouse_dx, mouse_dy;        /* since the previous frame */
+    int16_t  mouse_wheel, mouse_hwheel;
     int16_t  lightgun_x, lightgun_y;
-    uint16_t lightgun_buttons;
+    uint16_t lightgun_buttons;          /* RECORE_LIGHTGUN_* */
+    uint16_t reserved;
 } recore_port_input;
 
 typedef struct recore_frame_info {
     uint32_t struct_size;
-    uint32_t data;                   /* framebuffer address, 0 = dupe */
-    uint32_t width, height, pitch;
-    uint32_t pixel_format;           /* RETRO_PIXEL_FORMAT_* */
-    uint32_t hw_rendered;            /* 1 = present the FBO instead */
-    uint64_t frame;                  /* frames run since load */
+    uint32_t data;                      /* copied frame, 0 before the first frame */
+    uint32_t width, height, pitch;      /* pitch is tight: width * bytes per pixel */
+    uint32_t pixel_format;              /* RETRO_PIXEL_FORMAT_*, never converted */
+    uint32_t serial;                    /* increases with each new (non-dupe) frame */
+    uint32_t hw_rendered;               /* 1 = the frame is in the hardware-render target */
+    uint64_t frame;                     /* retro_run calls since load */
 } recore_frame_info;
 
 typedef struct recore_av_info {
     uint32_t struct_size;
-    uint32_t reserved;
+    uint32_t changed;                   /* RECORE_AV_CHANGED_GEOMETRY | _TIMING | _ROTATION; host clears */
     double   fps, sample_rate;
     uint32_t base_width, base_height, max_width, max_height;
-    float    aspect;
-    uint32_t rotation;               /* SET_ROTATION, 0..3 */
-    uint32_t changed;                /* bit 0 geometry, bit 1 timing; host clears */
+    float    aspect;                    /* 0 = width / height */
+    uint32_t rotation;                  /* SET_ROTATION, counter-clockwise quarter turns */
 } recore_av_info;
 ```
 
-| Export | Returns |
+| Export | Notes |
 | --- | --- |
-| `recore_port_input *recore_input_block(void)` | 8 ports |
+| `recore_port_input *recore_input_block(void)` | 8 ports, written by the host before each frame |
 | `recore_frame_info *recore_frame(void)` | Latest frame |
 | `recore_av_info *recore_av(void)` | Current AV info |
 | `int recore_controller_set(uint32_t port, uint32_t device)` | `retro_set_controller_port_device` |
-| `int recore_key_event(uint32_t down, uint32_t keycode, uint32_t character, uint32_t modifiers)` | Queued, applied at frame start |
+| `int recore_key_event(uint32_t down, uint32_t keycode, uint32_t character, uint32_t modifiers)` | Queued, applied in order at frame start |
+| `void recore_set_target_refresh_rate(double hz)` | Answers `GET_TARGET_REFRESH_RATE` |
+| `void recore_set_target_sample_rate(uint32_t rate)` | Answers `GET_TARGET_SAMPLE_RATE` (default 48000); set before loading |
+| `void recore_set_fast_forward_ratio(float ratio)` | The rate reported by `GET_THROTTLE_STATE` while fast-forwarding |
 
 ## Audio
 
 | Export | Notes |
 | --- | --- |
 | `uint32_t recore_audio_available(void)` | Stereo frames waiting |
-| `uint32_t recore_audio_read(int16_t *out, uint32_t max_frames)` | Copies into a host buffer in WASM memory |
+| `uint32_t recore_audio_read(uint32_t max_frames)` | Moves up to `max_frames` into `recore_audio_buffer()`; returns the count |
+| `int16_t *recore_audio_buffer(void)` | Interleaved stereo S16 |
 | `void recore_audio_clear(void)` | |
-| `void recore_audio_status(uint32_t occupancy_percent, uint32_t underrun)` | For `SET_AUDIO_BUFFER_STATUS_CALLBACK` |
+| `void recore_audio_status(uint32_t active, uint32_t occupancy_percent, uint32_t underrun_likely)` | For `SET_AUDIO_BUFFER_STATUS_CALLBACK` |
 
 ## States and rollback slots
+
+States are raw emulator core data, zero-filled to `retro_serialize_size` before serializing (as
+RetroArch does), so states and hashes are stable. RetroArch containers (RASTATE, RZIP) are
+handled by the host.
 
 | Export | Notes |
 | --- | --- |
 | `uint32_t recore_state_size(void)` | `retro_serialize_size` |
-| `uint32_t recore_state_save(void *out, uint32_t size)` | Raw emulator core data |
-| `int recore_state_load(const void *in, uint32_t size)` | Raw emulator core data |
-| `uint64_t recore_state_hash(uint64_t seed)` | XXH3-64 (proposed) |
-| `int recore_slots_configure(uint32_t count)` | ≤ 64 |
-| `int recore_slot_save(uint32_t slot)` / `int recore_slot_load(uint32_t slot)` | |
-| `uint64_t recore_slot_hash(uint32_t slot, uint64_t seed)` | |
-| `uint32_t recore_slot_data(uint32_t slot)` / `uint64_t recore_slot_frame(uint32_t slot)` | |
+| `uint32_t recore_state_save(void *out, uint32_t size)` | Returns bytes written, 0 on failure |
+| `int recore_state_load(const void *in, uint32_t size)` | Clears queued audio and the rollback slots |
+| `uint64_t recore_state_hash(uint64_t seed)` | XXH3-64 of the current state (fceumm hashes its audio-filter blocks as zeros) |
+| `int recore_slots_configure(uint32_t count)` | ≤ 64 slots of `recore_slot_size()` bytes |
+| `int recore_slot_save(uint32_t slot)` / `int recore_slot_load(uint32_t slot)` | `RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY` |
+| `uint64_t recore_slot_hash(uint32_t slot, uint64_t seed)` | State and frame number |
+| `void *recore_slot_data(uint32_t slot)` / `uint64_t recore_slot_frame(uint32_t slot)` / `uint32_t recore_slot_size(void)` | |
+| `void recore_set_frame(uint64_t frame)` | Sets `recore_frame()->frame` (rollback bookkeeping) |
 
-## Memory and saves
-
-| Export | Notes |
-| --- | --- |
-| `uint32_t recore_memory_data(uint32_t id)` / `uint32_t recore_memory_size(uint32_t id)` | `RETRO_MEMORY_*` (SAVE_RAM, RTC, SYSTEM_RAM, VIDEO_RAM) |
-| `int recore_saves_flush(void)` | Emulator-core-specific flush before packing `/saves/` |
-
-## Options
+## Memory
 
 | Export | Notes |
 | --- | --- |
-| `const char *recore_options_json(void)` | Definitions (v0/v1/v2 normalized), categories, visibility |
+| `void *recore_memory_data(uint32_t id)` / `uint32_t recore_memory_size(uint32_t id)` | `RETRO_MEMORY_*` (SAVE_RAM, RTC, SYSTEM_RAM, VIDEO_RAM) |
+
+## Options and frontend values
+
+| Export | Notes |
+| --- | --- |
+| `const char *recore_options_json(void)` | Definitions (v0/v1/v2 normalized), categories, visibility, values |
 | `int recore_option_set(const char *key, const char *value)` | Marks `GET_VARIABLE_UPDATE` |
+| `const char *recore_option_get(const char *key)` | Current value |
 | `uint64_t recore_options_hash(void)` | Part of the netplay identity |
-
-## Disk control
-
-`recore_disk_count`, `recore_disk_index`, `recore_disk_set_index`, `recore_disk_eject(bool)`,
-`recore_disk_add`, `recore_disk_replace(index, path)`, `recore_disk_label(index)`.
+| `void recore_set_username(const char *name)` / `void recore_set_language(uint32_t language)` | `GET_USERNAME`, `GET_LANGUAGE` |
 
 ## Cheats
 
-`recore_cheat_set(index, enabled, code)`, `recore_cheat_reset()`.
-
-## RetroAchievements
-
-Carried over from `rl_ra_*`: `enable`, `encore`, `login_token`, `next_request`,
-`request_url`, `request_post`, `request_content_type`, `http_response`, `next_event`,
-`status`. Added: `recore_ra_progress_size`, `recore_ra_progress_save`,
-`recore_ra_progress_load` (the `ACHV` block).
-
-## Microphone extension (`mic`)
-
-| Export | Notes |
-| --- | --- |
-| `int recore_ext_mic_push(const int16_t *pcm, uint32_t frames)` | Mono PCM at the rate the emulator core requested |
-| `void recore_ext_mic_set_active(uint32_t active)` | Open or close the virtual microphone |
+`int recore_cheat_set(uint32_t index, uint32_t enabled, const char *code)` (the emulator core's own
+code format) and `int recore_cheat_reset(void)`.
 
 ## Output events
 
-`recore_event_next(void *out)` drains a queue of typed events: log, message, rumble
-(port, motor, strength), LED (index, state), shutdown, RA event, AV changed. One read
-loop per frame.
+`const recore_event *recore_event_next(void)` returns the oldest queued event (or NULL), valid
+until `void recore_event_pop(void)`. One read loop per frame.
+
+```c
+typedef struct recore_event {
+    uint32_t struct_size;
+    uint32_t type;   /* LOG 1, MESSAGE 2, RUMBLE 3, LED 4, SHUTDOWN 5, AV_CHANGED 6, OPTIONS_CHANGED 7 */
+    int32_t  a, b, c;
+    char     text[256];
+} recore_event;
+```
+
+## RetroAchievements
+
+In artifacts built with rcheevos (`RECORE_CAP_ACHIEVEMENTS`). The host carries the HTTP requests
+(through the RA proxy) and shows the events.
+
+| Export | Notes |
+| --- | --- |
+| `recore_ra_set_enabled(int)`, `recore_ra_set_encore(int)` | |
+| `recore_ra_login_token(const char *username, const char *token)` | Token login only, never a password |
+| `recore_ra_next_request()` → id; `recore_ra_request_url/post/content_type(id)`; `recore_ra_http_response(id, body, size, status)` | Request pump |
+| `recore_ra_event_type/achievement_id/points/title/description/badge_url()`, `recore_ra_event_pop()` | Unlock and progress events |
+| `recore_ra_flags()` | Bit 0 enabled, 1 logged in, 2 login pending, 3 game loaded, 4 game load pending |
+| `recore_ra_last_result()`, `recore_ra_status()` | Diagnostics |
+| `recore_ra_progress_size/save/load` | The RASTATE `ACHV` block |
 
 ## Capabilities
 
@@ -151,6 +179,19 @@ loop per frame.
 | 8 | `NO_GAME` |
 | 9 | `RUMBLE` |
 | 32+ | Extensions: `multi`, `mic`, `link-mgba`, `wireless-melonds`, `vice-trailer` (names in `recore_info_json`) |
+
+## Planned additions (additive within `recore-abi-1`)
+
+Not built yet; they arrive with the waves that need them, as new exports:
+
+- **Disk control** (PS1, wave 4): `recore_disk_count`, `recore_disk_index`,
+  `recore_disk_set_index`, `recore_disk_eject(bool)`, `recore_disk_add`,
+  `recore_disk_replace(index, path)`, `recore_disk_label(index)`.
+- **Save flush** (wave 6 computer cores): `int recore_saves_flush(void)`, an emulator-core-specific
+  flush before packing `/saves/`.
+- **Microphone extension `mic`** (NDS, wave 3): `int recore_ext_mic_push(const int16_t *pcm,
+  uint32_t frames)` (mono PCM at the rate the emulator core asked for) and
+  `void recore_ext_mic_set_active(uint32_t active)`.
 
 ## Migration from `retro_lockstep`
 

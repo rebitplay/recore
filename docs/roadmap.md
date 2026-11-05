@@ -44,7 +44,7 @@ Re-pull these numbers before changing the order.
 5. **Inventory:** every RetroArch config key and gamepad bind rebit-client relies on
    today (see the gate), with the Recore owner for each.
 
-The ABI stays `recore-abi-0` (unstable, may change freely) through wave 0.
+The ABI was `recore-abi-0` (unstable, changed freely) through wave 0.
 
 Exit: fceumm plays in rebit-client behind a flag on desktop, Android and iOS.
 
@@ -86,6 +86,41 @@ GBA on mgba is about 88% of all play time, so it comes right after the foundatio
 - gpsp (1.8% of play time, all user-picked) is not migrated; those users move to mgba
   (decide before the gate whether gpsp is kept on RetroArch until wave 6 or dropped).
 - **Freeze `recore-abi-1`** at the end of wave 1, once NES and GBA run on it.
+
+### Wave 1 status (2026-11-06)
+
+Done and verified (headless wasm tests, rebit-client E2E in headless Chromium, both host profiles):
+
+- [x] `mgba_recore_1` from `rebitplay/mgba` c758314 (the commit production's mgba is built from):
+      1.09 MB WASM against 3.39 MB for RetroArch's mgba. About 0.95 ms per frame on a desktop for a
+      large ROM hack (Pokémon Quetzal); states save in about 0.5 ms.
+- [x] Environment audit: mgba asks for `GET_TARGET_SAMPLE_RATE`, which Recore answers with the audio
+      device rate, so mgba skips its own resampler. No rumble, sensors or BIOS in production
+      (RetroArch gets none from the client either), so mgba runs its built-in BIOS on both.
+- [x] Generated GBA test cartridge (SRAM tag, mode 3 picture, square wave, A button, a work RAM byte
+      for cheats) and `tests/wasm/mgba.test.mjs`.
+- [x] /play E2E runs every scenario for NES and GBA: picture, keyboard, gamepad, cheats (CodeBreaker),
+      states, quick save/load, speed, shader preset, RetroAchievements (rcheevos GBA map), stream
+      capture. Host E2E: both profiles, 3:2 letterbox, sound level, all 35 shader presets,
+      240x160 thumbnails, fast-forward.
+- [x] Compatibility with production RetroArch mgba, both ways: SRAM, states (production writes RZIP
+      around RASTATE; RZIP, RASTATE and raw all load), cheats.
+- [x] Real games from a staff library on the NetBird preview, read-only (uploads blocked): Quetzal,
+      Unbound, Emerald, FireRed, Minish Cap, Mario Kart, Kirby, Goodboy Galaxy, Castlevania, Fire
+      Emblem, FF6, Golden Sun, Sonic Battle. All boot at about 60 fps with sound, and every production
+      state loads and runs, including one from mgba 1.21.0.
+- [x] `recore-abi-1` frozen: [abi.md](abi.md) now matches `recore.h` exactly; disk control, save
+      flush and the mic extension are listed as additive exports for later waves.
+- [x] gpsp (1.8% of play time, user-picked) stays on RetroArch until wave 6.
+
+mGBA behaviour kept as-is (same on RetroArch): states carry the save data, and after a state load
+mGBA keeps in-game saves in a temporary copy, so the battery SRAM the console persists and exports
+does not change until the game is restarted. When the console resumes from a cloud state it
+passes no SRAM, so that battery is blank. Changing this means patching the core (the save data
+would follow the state); that is a product decision, not part of the port.
+
+Open (same as wave 0): Firefox/Safari desktop, iOS WebView and a physical Android phone; artifacts on
+R2 and the staff flag in a deployed client.
 
 ## Wave 2: GBA link cable and link rollback
 

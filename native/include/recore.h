@@ -2,7 +2,8 @@
  * Recore public ABI: the functions the TypeScript host calls through WASM exports.
  *
  * Identity: RECORE_ABI_VERSION. Bump it on any breaking change to these exports or to the
- * structs in recore_structs.h. While it is "recore-abi-0" the ABI may change freely.
+ * structs in recore_structs.h. "recore-abi-1" is frozen: add exports and append struct fields
+ * only (docs/abi.md, "Compatibility rules").
  *
  * Conventions: 0 = OK / false, non-zero = OK / true for int returns unless noted; pointers are
  * WASM addresses; 64-bit values use BigInt on the JavaScript side (WASM_BIGINT).
@@ -22,7 +23,7 @@
 #define RECORE_API
 #endif
 
-#define RECORE_ABI_VERSION "recore-abi-0"
+#define RECORE_ABI_VERSION "recore-abi-1"
 
 /* Capability bits returned by recore_capabilities */
 #define RECORE_CAP_SERIALIZE (1ull << 0)

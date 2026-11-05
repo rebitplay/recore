@@ -37,7 +37,7 @@ static void load_stub(void) {
 }
 
 static void test_lifecycle_and_info(void) {
-    CHECK(strcmp(recore_abi_version(), "recore-abi-0") == 0);
+    CHECK(strcmp(recore_abi_version(), "recore-abi-1") == 0);
     CHECK(recore_init() == RECORE_OK);
     CHECK(recore_init() == RECORE_OK); /* idempotent */
     CHECK(recore_needs_file("/content/game.stub") == 0);
@@ -66,7 +66,7 @@ static void test_lifecycle_and_info(void) {
     CHECK(av->changed == 0);
 
     const char *info = recore_info_json();
-    CHECK(strstr(info, "\"abi\":\"recore-abi-0\"") != NULL);
+    CHECK(strstr(info, "\"abi\":\"recore-abi-1\"") != NULL);
     CHECK(strstr(info, "\"libraryName\":\"Stub\"") != NULL);
     CHECK(strstr(info, "\"needFullpath\":false") != NULL);
     CHECK(strstr(info, "\"keyboard\":true") != NULL);
