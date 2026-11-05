@@ -3,6 +3,9 @@
 Status: draft for review. Names, struct layouts and numbers are proposals; the wave 0
 spike confirms or changes them.
 
+Scope: WASM and web APIs only. The same code runs in desktop browsers and in the Android
+and iOS app WebViews. There are no native emulation runtimes.
+
 ## 1. Overview
 
 ```
@@ -172,11 +175,17 @@ From the audit of the 16 checked-out emulator cores (see [systems.md](systems.md
 
 | Profile | Requires | Used for |
 | --- | --- | --- |
-| `worker` (default) | Worker, OffscreenCanvas with WebGL2 | Everything on modern browsers |
-| `worker-mt` | `worker` + cross-origin isolation + SharedArrayBuffer | Emulator cores with threads (dosbox_pure; optional for pcsx_rearmed, melonDS) |
+| `worker` (default) | Worker, OffscreenCanvas with WebGL2 | Everything, single-threaded |
+| `worker-mt` | `worker` + cross-origin isolation + SharedArrayBuffer | dosbox_pure only (the one threaded emulator core today) |
 | `main` | Nothing extra | Fallback for browsers without WebGL2 on OffscreenCanvas (older iOS) |
 
 The same host code runs in every profile; only where the run loop lives changes.
+
+**Single-threaded by default.** Every emulator core except dosbox_pure is built and run
+without threads (the published melonDS, pcsx_rearmed and mupen64plus builds are already
+single-threaded). Nothing may require SharedArrayBuffer or cross-origin isolation: the web
+site is isolated (COOP + COEP `credentialless`), but the app WebViews may not be, and
+phones must not depend on it. Shared memory is only an optimization (§5.3).
 
 ### 5.2 Worker model
 
@@ -186,16 +195,24 @@ The same host code runs in every profile; only where the run loop lives changes.
 - The main thread keeps the `AudioContext` and AudioWorklet, the Gamepad API and keyboard
   listeners (not available in Workers), and the React UI.
 - Messages are typed commands with request IDs. The per-frame hot path (input, audio,
-  frame events) avoids messages where SharedArrayBuffer is available.
+  frame events) uses one batched message each way per frame, or shared memory where
+  SharedArrayBuffer happens to be available (§5.3).
 
 ### 5.3 Data paths
 
-| Data | With SharedArrayBuffer | Without |
+The message path is the baseline that every device must run well; shared memory is an
+optional speed-up where the page happens to be cross-origin isolated.
+
+| Data | Baseline (messages) | Optional (SharedArrayBuffer) |
 | --- | --- | --- |
-| Input | Main thread writes a shared input block; Worker copies it into WASM memory at frame start | `postMessage` on change; Worker keeps the latest |
-| Audio | Worker resamples into a shared ring; AudioWorklet reads it | Worker posts PCM chunks to the AudioWorklet through a `MessagePort` |
+| Input | `postMessage` on change; Worker keeps the latest and applies it at frame start | Main thread writes a shared input block |
+| Audio | Worker posts PCM chunks to the AudioWorklet through a `MessagePort` | Shared ring read by the AudioWorklet |
 | Video | Rendered in the Worker to the OffscreenCanvas | Same |
-| Frame events (RA, rumble, messages) | Event ring | `postMessage` batch per frame |
+| Frame events (RA, rumble, messages) | `postMessage` batch per frame | Event ring |
+
+Latency budget for the baseline: input reaches the Worker before the next frame starts
+(one message, well under a frame), and the audio chunk size keeps total latency inside the
+40–60 ms target.
 
 ## 6. Video
 
@@ -241,6 +258,12 @@ converted in C.
 - `get_current_framebuffer` returns an FBO owned by Recore; the host then presents
   that FBO's texture through the same presentation pass (layouts, shaders).
 - `context_reset` and `context_destroy` are called on context loss.
+- **One context, two users.** The emulator core (through Emscripten's GL layer) and the
+  host's presentation pass share the OffscreenCanvas's single WebGL2 context. Libretro
+  hardware-rendering cores assume they own all GL state, so either the host saves and
+  restores every piece of state it touches around presentation, or presentation runs
+  inside the native layer on the same Emscripten GL context. This gets its own spike at
+  the start of wave 5 (mupen64plus first), before any API is fixed.
 - Artifacts without hardware rendering are built without GL symbols.
 - Emulator cores with hardware rendering are not guaranteed deterministic in video, but
   their emulation state can be; netplay for them is judged by state hash, not video.
@@ -304,6 +327,14 @@ stick, L2, R2), pointer, mouse, lightgun. Eight ports.
 mapping, profiles, layouts). The change is the last step: instead of synthetic keyboard
 events, it calls `console.setPort(port, state)` with buttons and real analog values.
 
+**Not all input goes through `controls-manager` today.** The launch config also gives
+RetroArch its own gamepad binds, so RetroArch reads the Gamepad API directly for some of
+it: `input_player1_*_btn` / `*_axis`, `input_playerN_analog_dpad_mode`, and gamepad
+hotkeys (`input_gamepad_fast_forward_btn`, `input_gamepad_quick_save_btn`,
+`input_gamepad_quick_load_btn`, `input_gamepad_slow_motion_btn`). Before wave 1, list
+every bind RetroArch handles itself and move each one into `controls-manager`, or those
+controls stop working on Recore.
+
 New things this enables:
 
 - Real analog sticks and triggers, with a configurable deadzone.
@@ -312,7 +343,15 @@ New things this enables:
 - NDS touch as absolute pointer coordinates per layout region.
 - Rumble back to the gamepad.
 
-### 9.3 Netplay input
+### 9.3 Microphone
+
+The main thread captures the microphone (`getUserMedia` + an AudioWorklet), resamples to
+the rate the emulator core asks for, and sends PCM chunks to the Worker (message path, or
+a shared ring when available). The Worker pushes them through the `mic` extension
+(`recore_ext_mic_push`, `recore_ext_mic_set_active`) at frame start. This replaces the
+`_rebit_mic_*` patches in the RetroArch fork.
+
+### 9.4 Netplay input
 
 For netplay, a port's input is encoded as a compact frame record (buttons, plus analog
 and pointer if the system uses them). Mode controllers send records over their transport
@@ -359,6 +398,13 @@ An artifact lists its extensions in `recore_capabilities()` and its manifest:
   exports and restores too. Achievement progress therefore survives both directions.
 - `RPLY` blocks are skipped.
 - Thumbnails are separate files, as today.
+- **Patched emulator cores and the fallback.** Determinism patches go into the single
+  artifact ([ADR 0004](decisions/0004-one-artifact-every-mode.md)), and some add state
+  data: `build-cores/patches/fceumm-rollback-audio-state.patch` adds the `FAC3`, `MRIX`
+  and `WAVE` chunks, and `build-cores.sh` applies it only to the lockstep build today.
+  While RetroArch is the fallback, each patched emulator core must either get the same
+  patches in its RetroArch build, or prove both ways that its state loader skips chunks it
+  does not know. The gate checks this per system.
 
 See [ADR 0005](decisions/0005-retroarch-state-format.md).
 
@@ -366,8 +412,9 @@ See [ADR 0005](decisions/0005-retroarch-state-format.md).
 
 - Slots live in WASM memory (`recore_slot_save`, `recore_slot_load`, `recore_slot_hash`), so a
   rollback does no JavaScript copy. Maximum 64 slots, as in `retro_lockstep.c`.
-- Rewind (not available today) reuses the slot ring with a larger count; delta
-  compression comes later.
+- Rewind reuses the slot ring with a larger count; delta compression comes later. (The
+  launch config binds `input_rewind` today; check whether rewind is reachable for users
+  before calling it new.)
 
 ### 11.3 Hashing
 
@@ -390,6 +437,13 @@ See [ADR 0005](decisions/0005-retroarch-state-format.md).
   §4.2 is implemented on top of it, so emulator cores using VFS or plain `fopen` see the
   same files.
 - Artifacts whose emulator core never touches files link a minimal file system.
+
+### 11.6 Network (NDS WFC)
+
+melonDS Wi-Fi Connection opens sockets. Under Emscripten these become WebSockets to
+Rebit's WFC proxy (today `rebitWfcSocketProxy` in the module config). In the Worker the
+same proxy is used: Emscripten's socket layer runs inside the Worker, which can open
+WebSockets itself. Offline boots need the personalized firmware, as today.
 
 ## 12. RetroAchievements
 
@@ -517,7 +571,10 @@ CORS, content type, size and SHA-256 after upload.
 - **Netplay identity** = ABI version + emulator core + artifact SHA-256 + option set hash.
   Two peers can play only if all four match.
 - **Catalog:** a reviewed `catalog.json` lists the current artifact per emulator core and
-  its manifest hash. Laravel, Signal and the client read the identity from the catalog
+  its manifest hash. It is **served at runtime** (through Laravel's play config), never
+  bundled into the client: app users get client updates through OTA later than the web
+  does, and a bundled artifact reference would let web and app peers disagree on the
+  netplay identity. Laravel, Signal and the client read the identity from the catalog
   instead of hand-copied constants. Until then, changing an identity follows the existing
   multi-repo rule (Laravel config, Signal capability, client references, reviewed manifest
   together).
@@ -561,20 +618,25 @@ Test ROMs are homebrew or generated ROMs; no commercial content in the repositor
   under the emulator core's terms, and the exact source (recipe, commit, patches) is
   published with it, as the current manifests already do.
 - Recore's own code is written fresh. RetroArch (GPLv3) is a reference only.
-- **To review:** snes9x and Genesis Plus GX have non-commercial clauses
+- **Review before wave 1:** snes9x and Genesis Plus GX have non-commercial clauses
   (`cores/libretro-snes9x/LICENSE`, `cores/libretro-genesis_plus_gx/LICENSE.txt`). Rebit
   already ships both, and this does not change with Recore, but the paid Pro tier makes it
-  worth a review.
+  worth a review, and both are wave 1 emulator cores.
 
 ## 22. Open questions
 
 1. Worker `requestAnimationFrame` and WebGL2 on OffscreenCanvas in the iOS versions Rebit
-   supports. Decides how often the `main` profile is used.
+   supports, in Safari and in the app WebViews. Decides how often the `main` profile is used.
 2. mupen64plus uses libco; how it runs under Emscripten today (fibers or Asyncify), and
    the cost.
-3. dosbox_pure: whether a single-threaded build is good enough, or `worker-mt` is required.
-4. Exact shader preset list worth supporting with the `.glslp` loader.
-5. Distribution of the host package: private npm (GitHub Packages) or a git dependency.
-6. Whether the netplay engines move into the host package, and when.
-7. RA hardcore: what RA requires to approve Rebit as an emulator.
-8. Hash function change (FNV-1a 32 → XXH3-64) and its effect on recorded replays.
+3. dosbox_pure: whether a single-threaded build is good enough, which would remove
+   `worker-mt` entirely; and whether DOS needs to run in the app WebViews at all.
+4. Audio latency and stutter on the message path (no SharedArrayBuffer) on a mid-range
+   Android phone and an iPhone, since that is the path phones may use.
+5. Exact shader preset list worth supporting with the `.glslp` loader.
+6. Distribution of the host package: private npm (GitHub Packages) or a git dependency.
+7. Whether the netplay engines move into the host package, and when.
+8. RA hardcore: what RA requires to approve Rebit as an emulator.
+9. Hash function change (FNV-1a 32 → XXH3-64): recorded replays keep verifying with
+   FNV-1a, because each protocol records its hash; confirm no replay format assumes one.
+10. Hardware-rendering context sharing (§6.4).

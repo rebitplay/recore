@@ -5,6 +5,10 @@
 One lean, fast libretro frontend built for Rebit, so every game on every system runs on the
 same runtime whether you play alone, with friends, over a link cable or as a spectator.
 
+Rebit stops depending on RetroArch's WASM build and owns everything around the emulator
+cores, so it can fix and optimize every part itself. Recore is **WASM and web technology
+only**: it runs in browsers and in the Android and iOS apps' WebViews.
+
 ## Why
 
 Rebit uses a small part of RetroArch and pays for all of it.
@@ -19,7 +23,8 @@ Rebit uses a small part of RetroArch and pays for all of it.
 - **Two binaries per netplay emulator core.** The same source is built into RetroArch and
   into `retro_lockstep`, and every netplay session converts states between them
   (`wrapRastateMemoryBlock` / `unwrapRastateMemoryBlock`).
-- **Weight.** RetroArch adds about 3 MB per emulator core:
+- **Weight.** RetroArch adds about 3 MB per emulator core (uncompressed; the goal below
+  is measured on the compressed download):
 
   | Emulator core | With RetroArch | Without (`retro_lockstep`) |
   | --- | --- | --- |
@@ -34,7 +39,9 @@ Rebit uses a small part of RetroArch and pays for all of it.
   lacks them.
 - **Workarounds.** RetroAchievements unlocks are detected by patching `XMLHttpRequest`;
   the RA password is stored in settings and sent to the client; the Emscripten version is
-  pinned to 3.1.74 because of Nostalgist's module loader.
+  pinned to 3.1.74 because the loader (Nostalgist, now owned by Rebit in
+  `rebit-client/src/console/runtime/nostalgist/`) patches Emscripten's generated JS by
+  string replacement.
 - **Identities copied by hand** across four repositories (`retro-lockstep-8`,
   `gba-link-rollback-13`, `mgba-multiplayer-6`, NDS identities three times).
 
@@ -53,6 +60,8 @@ Rebit uses a small part of RetroArch and pays for all of it.
 
 - Not a RetroArch port or fork. It learns from RetroArch; it does not copy it.
 - Not a general frontend for other projects. It serves Rebit's systems and features.
+- No native runtimes. Nothing is written in Kotlin, Java or Swift for emulation; the apps
+  run the same WASM as the web. (The unused Android native NDS plugin is removed.)
 - No menu, config files, hotkeys, playlists, updater, lobby, overlays or RetroArch netplay.
   Rebit's React UI and netplay own those.
 - Not a new emulator API. Emulator cores remain libretro cores (see
@@ -64,7 +73,7 @@ Targets to confirm during the wave 0 spike.
 
 | Goal | Target |
 | --- | --- |
-| Download size, software emulator cores | At least 50% smaller than the RetroArch artifact |
+| Download size, software emulator cores | At least 50% smaller than the RetroArch artifact, compressed (as served) |
 | Time to first frame (files cached) | Under 300 ms after WASM compile |
 | Host overhead per frame | Under 1 ms on a mid-range Android phone |
 | Smoothness | No dropped frames caused by the host at 60 Hz, 120 Hz and odd refresh rates |
@@ -92,6 +101,10 @@ Targets to confirm during the wave 0 spike.
    commits, toolchain, flags, sizes and SHA-256; the client verifies before running it.
 9. **Gradual migration.** System by system, behind a flag, with RetroArch as the fallback
    until the gate passes.
+10. **Web only, single-threaded by default.** Everything is WASM and web APIs. Emulator
+    cores run single-threaded; SharedArrayBuffer and cross-origin isolation are
+    optimizations, never requirements. DOSBox Pure, the only threaded emulator core, is
+    the one exception.
 
 ## End state
 

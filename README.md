@@ -7,6 +7,11 @@ wireless, spectating and replays.
 It replaces RetroArch + Nostalgist. Emulator cores stay standard **libretro cores**; only
 the frontend changes.
 
+Recore is **WASM and web technology only**: the same code runs in browsers and in the
+Android and iOS app WebViews, single-threaded by default, with SharedArrayBuffer as an
+optional optimization. Rebit owns everything except the emulator cores, so it can fix and
+optimize every part itself.
+
 > Status: **design**. This repository holds the vision and architecture first. No code
 > yet. RetroArch keeps running production until each system passes the migration gate.
 

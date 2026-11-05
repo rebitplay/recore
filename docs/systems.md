@@ -18,12 +18,24 @@ rcheevos.
 | Amstrad CPC | cap32 | 37 | RetroArch | Keyboard, mouse, disk control | SW | – | 3 |
 | ZX Spectrum | fuse | 59 (off) | RetroArch | Keyboard, tape/disk control | SW | – | 3 |
 | Amiga | puae | 35 | RetroArch | Keyboard + mouse, disk control, user Kickstart, save zip, flush hook; 20 MB WASM | SW | – | 3 |
-| PS1 | pcsx_rearmed | 12 | RetroArch | Multi-disc (M3U), analog, BIOS, rumble | SW | optional | 4 |
-| MS-DOS | dosbox_pure | 26 | RetroArch | Keyboard, mouse, VFS v3, save zip, no-game boot | SW (GL optional) | **required** | 4 |
-| NDS | melonds / melondsds | 18 (off today) | RetroArch; 4 dual builds for wireless/rollback/Download Play; cloud stream | Touch, layouts, mic, WFC, BIOS/firmware, `multi`, `wireless-melonds` | **WebGL2** (SW possible) | yes | 5 |
+| PS1 | pcsx_rearmed | 12 | RetroArch | Multi-disc (M3U), analog, BIOS, rumble | SW | – | 4 |
+| MS-DOS | dosbox_pure | 26 | RetroArch | Keyboard, mouse, VFS v3, save zip, no-game boot | SW (GL optional) | **required today** (the only threaded emulator core) | 4 |
+| NDS | melonds / melondsds | 18 (off today) | RetroArch; WASM dual builds for wireless (cooperative), Download Play (replicated) and rollback; cloud stream | Touch, layouts, mic, WFC, BIOS/firmware, `multi`, `wireless-melonds` | **WebGL2** (SW possible) | – | 5 |
 | N64 | mupen64plus | 2 (off today) | RetroArch | Analog, rumble, libco | **GL required** | libco | 5 |
 | PSP | ppsspp | 41 | RetroArch | Not audited (source not checked out) | GL | yes | later |
 | 3DS | azahar | 62 | RetroArch | Not audited (source not checked out) | GL | yes | later |
+
+Threads and shared memory today:
+
+- Only dosbox_pure is built with threads. The published single-player melonDS,
+  pcsx_rearmed and mupen64plus builds are single-threaded.
+- NDS local wireless (`cooperative-v1`) and Download Play (`download-replicated-v1`)
+  need no SharedArrayBuffer.
+- **NDS rollback (`rollback-v1`) and the deterministic profile need SharedArrayBuffer**
+  and cross-origin isolation. The multiplayer menus offer NDS rollback and show "rollback
+  unavailable" where the page is not isolated, so on phones it works only if the WebView
+  happens to be isolated. Recore's NDS rollback must run without shared memory.
+- `parallel-v1` also needs SharedArrayBuffer; the app no longer starts it.
 
 ## Audit gaps
 

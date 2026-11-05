@@ -6,6 +6,10 @@ host gets their addresses once and reads or writes them directly.
 
 Return codes: `0` = OK, negative = error (`RECORE_E_*`). Pointers are WASM addresses.
 
+Every shared struct starts with `uint32_t struct_size`, set by the native layer. The host
+reads only the fields that fit, so fields can be appended without an ABI bump; removing or
+reordering fields still needs one.
+
 ## Lifecycle
 
 | Export | Notes |
@@ -24,7 +28,8 @@ Return codes: `0` = OK, negative = error (`RECORE_E_*`). Pointers are WASM addre
 ## Shared structs
 
 ```c
-typedef struct recore_port_input {   /* 40 bytes, one per port, 8 ports */
+typedef struct recore_port_input {   /* 44 bytes, one per port, 8 ports */
+    uint32_t struct_size;
     uint32_t device;                 /* RETRO_DEVICE_* incl. subclass */
     uint32_t buttons;                /* bit n = RETRO_DEVICE_ID_JOYPAD_n (16 used) */
     int16_t  analog[6];              /* LX, LY, RX, RY, L2, R2 */
@@ -38,6 +43,7 @@ typedef struct recore_port_input {   /* 40 bytes, one per port, 8 ports */
 } recore_port_input;
 
 typedef struct recore_frame_info {
+    uint32_t struct_size;
     uint32_t data;                   /* framebuffer address, 0 = dupe */
     uint32_t width, height, pitch;
     uint32_t pixel_format;           /* RETRO_PIXEL_FORMAT_* */
@@ -46,6 +52,8 @@ typedef struct recore_frame_info {
 } recore_frame_info;
 
 typedef struct recore_av_info {
+    uint32_t struct_size;
+    uint32_t reserved;
     double   fps, sample_rate;
     uint32_t base_width, base_height, max_width, max_height;
     float    aspect;
@@ -115,6 +123,13 @@ Carried over from `rl_ra_*`: `enable`, `encore`, `login_token`, `next_request`,
 `status`. Added: `recore_ra_progress_size`, `recore_ra_progress_save`,
 `recore_ra_progress_load` (the `ACHV` block).
 
+## Microphone extension (`mic`)
+
+| Export | Notes |
+| --- | --- |
+| `int recore_ext_mic_push(const int16_t *pcm, uint32_t frames)` | Mono PCM at the rate the emulator core requested |
+| `void recore_ext_mic_set_active(uint32_t active)` | Open or close the virtual microphone |
+
 ## Output events
 
 `recore_event_next(void *out)` drains a queue of typed events: log, message, rumble
@@ -126,12 +141,12 @@ loop per frame.
 | Bit | Name |
 | --- | --- |
 | 0 | `SERIALIZE` |
-| 1 | `DETERMINISTIC` (passes the determinism proof) |
+| 1 | Reserved. Determinism is a proof result recorded in the manifest, not something the binary can report |
 | 2 | `ACHIEVEMENTS` |
 | 3 | `DISK_CONTROL` |
 | 4 | `KEYBOARD` |
 | 5 | `HW_RENDER` |
-| 6 | `THREADS` |
+| 6 | `THREADS` (dosbox_pure only; needs the `worker-mt` profile) |
 | 7 | `NEED_FULLPATH` |
 | 8 | `NO_GAME` |
 | 9 | `RUMBLE` |

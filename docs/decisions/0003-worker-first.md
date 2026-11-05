@@ -17,5 +17,7 @@ WebGL2 on OffscreenCanvas.
 ## Consequences
 
 - Smoother frame pacing independent of the page.
-- Input and audio need shared buffers (or messages without SharedArrayBuffer).
+- Input and audio cross threads by messages, which must work on every device;
+  SharedArrayBuffer is an optional speed-up, never required (phones may not be
+  cross-origin isolated).
 - Netplay engines talk to the console through an async API.
