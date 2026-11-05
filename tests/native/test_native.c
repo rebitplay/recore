@@ -181,6 +181,14 @@ static void test_states_and_slots(void) {
     CHECK(recore_state_save(state, size - 1u) == 0);
     uint64_t hash = recore_state_hash(0);
     CHECK(hash != 0);
+    /* the slack the core leaves unwritten never changes the hash or the state bytes */
+    uint8_t *dirty = (uint8_t *)malloc(size);
+    memset(dirty, 0xab, size);
+    CHECK(recore_state_save(dirty, size) == size);
+    CHECK(dirty[size - 1] == 0);
+    CHECK(memcmp(dirty, state, size) == 0);
+    free(dirty);
+    CHECK(recore_state_hash(0) == hash);
     CHECK(recore_state_hash(1) != hash); /* seeded */
     uint32_t counter = stub_counter();
     recore_run_frame(RECORE_RUN_ALL);

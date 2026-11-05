@@ -1,0 +1,25 @@
+{
+    "emulatorCore": "mgba",
+    "build": 1,
+    "system": "game-boy-advance",
+    "source": {
+        "repository": "https://github.com/rebitplay/mgba.git",
+        "commit": "c758314a639aa0066e7b65a8341448181b73c804",
+        "checkout": "../build-cores/cores/libretro-mgba",
+        "note": "Head of rebitplay/mgba, the last commit before the production 20251230 RetroArch build; save and state compatibility is proved in rebit-client e2e/recore-compat."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile.libretro",
+        "directory": ".",
+        "archive": "mgba_libretro_emscripten.bc",
+        "arguments": ["platform=emscripten"]
+    },
+    "cflags": ["-O2"],
+    "defines": [],
+    "raConsoleId": 5,
+    "raExtensionConsoles": "gb:4,gbc:6,sgb:4",
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}

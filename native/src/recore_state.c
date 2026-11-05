@@ -136,6 +136,9 @@ RECORE_API uint32_t recore_state_save(void *out, uint32_t size) {
     if (needed == 0 || size < needed) {
         return 0;
     }
+    /* some cores (mgba) write less than they ask for; zeroing keeps states and hashes stable, as
+     * RetroArch's content_export_state does with calloc */
+    memset(out, 0, needed);
     return retro_serialize(out, needed) ? (uint32_t)needed : 0u;
 }
 
@@ -159,7 +162,11 @@ RECORE_API uint64_t recore_state_hash(uint64_t seed) {
         return 0;
     }
     size_t size = retro_serialize_size();
-    if (size == 0 || !recore_scratch_reserve(size) || !retro_serialize(g_scratch, size)) {
+    if (size == 0 || !recore_scratch_reserve(size)) {
+        return 0;
+    }
+    memset(g_scratch, 0, size);
+    if (!retro_serialize(g_scratch, size)) {
         return 0;
     }
     return recore_hash_state(seed, g_scratch, size);
@@ -199,6 +206,7 @@ RECORE_API int recore_slot_save(uint32_t slot) {
         return RECORE_E_ARGUMENT;
     }
     R.savestate_context = RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY;
+    memset(g_slot_states + (size_t)slot * g_slot_size, 0, g_slot_size);
     bool saved = retro_serialize(g_slot_states + (size_t)slot * g_slot_size, g_slot_size);
     R.savestate_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
     g_slots[slot].valid = saved;

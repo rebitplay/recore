@@ -159,7 +159,9 @@ int16_t stub_last_pointer_x(void) { return g_state.last_pointer_x; }
 int16_t stub_last_mouse_dx(void) { return g_state.last_mouse_dx; }
 int16_t stub_last_key_a(void) { return g_state.last_key_a; }
 
-size_t retro_serialize_size(void) { return sizeof(g_state); }
+/* like mgba, ask for more than is written, so frontends must not hash uninitialized bytes */
+#define STUB_STATE_SLACK 64u
+size_t retro_serialize_size(void) { return sizeof(g_state) + STUB_STATE_SLACK; }
 bool retro_serialize(void *data, size_t size) {
     if (size < sizeof(g_state)) {
         return false;
@@ -168,7 +170,7 @@ bool retro_serialize(void *data, size_t size) {
     return true;
 }
 bool retro_unserialize(const void *data, size_t size) {
-    if (size != sizeof(g_state)) {
+    if (size != sizeof(g_state) + STUB_STATE_SLACK) {
         return false;
     }
     memcpy(&g_state, data, sizeof(g_state));

@@ -127,6 +127,7 @@ const nativeFlags = [
     `-DRECORE_RA_CONSOLE_ID=${recipe.raConsoleId ?? 0}`,
     `-DRECORE_EXTENSIONS="${(recipe.extensions ?? []).join(',')}"`,
     ...(recipe.defines ?? []).map((define) => `-D${define}`),
+    ...(recipe.raExtensionConsoles ? [`-DRECORE_RA_EXTENSION_CONSOLES="${recipe.raExtensionConsoles}"`] : []),
 ];
 let rcheevos = null;
 if (recipe.achievements) {

@@ -85,6 +85,8 @@ RECORE_API recore_port_input *recore_input_block(void);
 RECORE_API int recore_controller_set(uint32_t port, uint32_t device);
 RECORE_API int recore_key_event(uint32_t down, uint32_t keycode, uint32_t character, uint32_t modifiers);
 RECORE_API void recore_set_target_refresh_rate(double hz);
+/* The audio device's rate, answered to GET_TARGET_SAMPLE_RATE (default 48000). Set before loading. */
+RECORE_API void recore_set_target_sample_rate(uint32_t rate);
 RECORE_API void recore_set_fast_forward_ratio(float ratio);
 
 /* ---- Audio ---- */

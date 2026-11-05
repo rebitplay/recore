@@ -274,6 +274,12 @@ bool RETRO_CALLCONV recore_environment(unsigned cmd, void *data) {
             throttle->rate = (float)(fast ? R.av.fps * ratio : R.av.fps);
         }
         return true;
+    case RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE:
+        /* the device rate, so cores like mgba skip their own resampler (the AudioWorklet runs at it) */
+        if (data) {
+            *(unsigned *)data = R.target_sample_rate ? R.target_sample_rate : 48000u;
+        }
+        return true;
     case RETRO_ENVIRONMENT_GET_TARGET_REFRESH_RATE:
         if (data) {
             *(float *)data = (float)(R.target_refresh_rate > 0.0 ? R.target_refresh_rate : 60.0);

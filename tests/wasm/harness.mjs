@@ -102,6 +102,20 @@ export async function loadArtifact(jsPath) {
             const size = call('recore_memory_size', id);
             return pointer ? module.HEAPU8.slice(pointer, pointer + size) : new Uint8Array();
         },
+        /** Writes bytes into a core memory region (e.g. SAVE_RAM before the first frame). */
+        writeMemory(id, bytes) {
+            const pointer = call('recore_memory_data', id);
+            const size = call('recore_memory_size', id);
+            if (!pointer || !size) throw new Error(`memory ${id} is not available`);
+            module.HEAPU8.set(bytes.subarray(0, size), pointer);
+        },
+        audioPeak(maxFrames = 8192) {
+            const frames = call('recore_audio_read', maxFrames);
+            const pcm = new Int16Array(module.HEAPU8.buffer, call('recore_audio_buffer'), frames * 2);
+            let peak = 0;
+            for (const sample of pcm) peak = Math.max(peak, Math.abs(sample));
+            return peak;
+        },
         saveState() {
             const size = call('recore_state_size');
             const pointer = call('recore_alloc', size);

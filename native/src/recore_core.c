@@ -316,6 +316,10 @@ RECORE_API void recore_set_target_refresh_rate(double hz) {
     R.target_refresh_rate = hz;
 }
 
+RECORE_API void recore_set_target_sample_rate(uint32_t rate) {
+    R.target_sample_rate = rate;
+}
+
 RECORE_API void recore_set_fast_forward_ratio(float ratio) {
     R.fast_forward_ratio = ratio;
 }

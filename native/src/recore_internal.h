@@ -10,6 +10,11 @@
 #include "libretro.h"
 #include "recore.h"
 
+/* Newer than the frozen libretro.h: the frontend's output rate, so the core can skip resampling. */
+#ifndef RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE
+#define RETRO_ENVIRONMENT_GET_TARGET_SAMPLE_RATE (81 | RETRO_ENVIRONMENT_EXPERIMENTAL)
+#endif
+
 #ifndef RECORE_RA_CONSOLE_ID
 #define RECORE_RA_CONSOLE_ID 0
 #endif
@@ -66,6 +71,7 @@ typedef struct recore_context {
     /* run */
     uint32_t run_flags;
     double target_refresh_rate;
+    unsigned target_sample_rate;
     float fast_forward_ratio;
     retro_frame_time_callback_t frame_time_callback;
     retro_usec_t frame_time_reference;
