@@ -1,0 +1,36 @@
+{
+    "emulatorCore": "mupen64plus",
+    "build": 1,
+    "system": "nintendo-64",
+    "source": {
+        "repository": "https://github.com/rebitplay/mupen64plus-libretro.git",
+        "commit": "6b77e9b9a8ec29d38d0a1c28945e4b0d78f3a61a",
+        "checkout": "../build-cores/cores/libretro-mupen64plus",
+        "note": "The production build (cache key mupen64plus-6b77e9b): build-cores.sh builds it with `platform=emscripten STATIC_LINKING=1 WITH_DYNAREC=none` and no extra CFLAGS (the Makefile's -O2): GLideN64 on OpenGL ES 2 (GLES=1), HLE and cxd4 RSP, pure interpreter. GIT_VERSION is the checkout's short hash, as in production (\"2.5 6b77e9b9\"). The core defines a few globals in several files (libretro_swap_buffer, DMEM, IMEM, work), which production links with --allow-multiple-definition too. The fork runs the interpreter until each VI and returns, so libco is not used under Emscripten."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "mupen64plus_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1",
+            "WITH_DYNAREC=none",
+            "GIT_VERSION=\" 6b77e9b9\""
+        ]
+    },
+    "cflags": [],
+    "defines": [],
+    "hwRender": true,
+    "link": [
+        "-sFULL_ES2=1",
+        "-sSTACK_SIZE=8388608",
+        "-sINITIAL_MEMORY=134217728",
+        "-Wl,--allow-multiple-definition"
+    ],
+    "raConsoleId": 2,
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}
