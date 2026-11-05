@@ -4,7 +4,8 @@
  * /system) and, at 0x80100000 in RAM (RETRO_MEMORY_SYSTEM_RAM offset 0x100000), reports:
  *
  *   +0x00 'RCOR' once it runs           +0x04 its disc id (0 for the bare EXE)
- *   +0x08 memory card: 1 = it read its save file "bu00:RECORETEST", 2 = it created it
+ *   +0x08 memory card: 1 = it read its save file "bu00:RECORETEST", 2 = it created it, 3 = real
+ *         BIOS (card not used)
  *   +0x0c a loop counter                +0x10 the pad's buttons (active low, from the BIOS pad driver)
  *   +0x20 the 128 bytes it read from its save file
  *
@@ -194,9 +195,61 @@ function program(discId) {
     asm.li('t0', discId);
     asm.sw('t0', PS1_MARKER.disc, 's0');
 
-    // memory card: InitCARD(0), then read the save file, or create and write it
-    asm.move('a0', 'zero');
+
+    // GPU: reset, 320x240 NTSC 15-bit, display on, drawing area = whole screen
+    gp(asm, GP1, 0x00000000);
+    gp(asm, GP1, 0x08000001);
+    gp(asm, GP1, 0x06c60260);
+    gp(asm, GP1, 0x07040010);
+    gp(asm, GP1, 0x05000000);
+    gp(asm, GP1, 0x03000000);
+    gp(asm, GP0, 0xe1000400);
+    gp(asm, GP0, 0xe3000000);
+    gp(asm, GP0, 0xe4000000 | (239 << 10) | 319);
+    gp(asm, GP0, 0xe5000000);
+    fill(asm, ps1IdleColor(discId));
+
+    // SPU: a one-block looping ADPCM square wave at 0x1000, on voice 0
+    asm.store16(0x1f801daa, 0x0000);
+    asm.store16(0x1f801dac, 0x0004);
+    asm.store16(0x1f801da6, 0x1000 >> 3);
+    for (const half of [0x0700, 0x7777, 0x7777, 0x7777, 0x8877, 0x8888, 0x8888, 0x8888]) asm.store16(0x1f801da8, half);
+    asm.store16(0x1f801daa, 0xc000);
+    asm.store16(0x1f801d80, 0x3fff);
+    asm.store16(0x1f801d82, 0x3fff);
+    asm.store16(SPU + 0x0, 0x3fff);
+    asm.store16(SPU + 0x2, 0x3fff);
+    asm.store16(SPU + 0x4, 0x1000);
+    asm.store16(SPU + 0x6, 0x1000 >> 3);
+    asm.store16(SPU + 0x8, 0x000f);
+    asm.store16(SPU + 0xa, 0x0000);
+    asm.store16(SPU + 0xe, 0x1000 >> 3);
+    asm.store16(0x1f801d88, 0x0001);
+    asm.store16(0x1f801d8a, 0x0000);
+
+    // memory card, on the HLE BIOS only (a real BIOS's card driver needs a full kernel boot this
+    // program does not do; real games cover it): InitCARD(1), StartCARD(), _bu_init(),
+    // ChangeClearPad(0), then read the save file, or create and write it. 3 = skipped (real BIOS).
+    // pcsx_rearmed's HLE BIOS names itself "CEX-3000 PCSX HLE" at 0xbfc0012c.
+    asm.lui('t0', 0xbfc0);
+    asm.lbu('t1', 0x135, 't0');
+    asm.li('t2', 0x50); // 'P'
+    asm.beq('t1', 't2', 'hle_card');
+    asm.nop();
+    asm.li('t0', 3);
+    asm.sw('t0', PS1_MARKER.card, 's0');
+    asm.j('card_done');
+    asm.nop();
+    asm.label('hle_card');
+    asm.li('a0', 1);
     asm.bios(0xb0, 0x4a);
+    asm.nop();
+    asm.bios(0xb0, 0x4b);
+    asm.nop();
+    asm.bios(0xa0, 0x55);
+    asm.nop();
+    asm.move('a0', 'zero');
+    asm.bios(0xb0, 0x5b);
     asm.nop();
     asm.li('a0', NAME);
     asm.li('a1', 0x0001); // FREAD
@@ -247,37 +300,6 @@ function program(discId) {
     asm.nop();
     asm.bios(0xb0, 0x13);
     asm.nop();
-
-    // GPU: reset, 320x240 NTSC 15-bit, display on, drawing area = whole screen
-    gp(asm, GP1, 0x00000000);
-    gp(asm, GP1, 0x08000001);
-    gp(asm, GP1, 0x06c60260);
-    gp(asm, GP1, 0x07040010);
-    gp(asm, GP1, 0x05000000);
-    gp(asm, GP1, 0x03000000);
-    gp(asm, GP0, 0xe1000400);
-    gp(asm, GP0, 0xe3000000);
-    gp(asm, GP0, 0xe4000000 | (239 << 10) | 319);
-    gp(asm, GP0, 0xe5000000);
-    fill(asm, ps1IdleColor(discId));
-
-    // SPU: a one-block looping ADPCM square wave at 0x1000, on voice 0
-    asm.store16(0x1f801daa, 0x0000);
-    asm.store16(0x1f801dac, 0x0004);
-    asm.store16(0x1f801da6, 0x1000 >> 3);
-    for (const half of [0x0700, 0x7777, 0x7777, 0x7777, 0x8877, 0x8888, 0x8888, 0x8888]) asm.store16(0x1f801da8, half);
-    asm.store16(0x1f801daa, 0xc000);
-    asm.store16(0x1f801d80, 0x3fff);
-    asm.store16(0x1f801d82, 0x3fff);
-    asm.store16(SPU + 0x0, 0x3fff);
-    asm.store16(SPU + 0x2, 0x3fff);
-    asm.store16(SPU + 0x4, 0x1000);
-    asm.store16(SPU + 0x6, 0x1000 >> 3);
-    asm.store16(SPU + 0x8, 0x000f);
-    asm.store16(SPU + 0xa, 0x0000);
-    asm.store16(SPU + 0xe, 0x1000 >> 3);
-    asm.store16(0x1f801d88, 0x0001);
-    asm.store16(0x1f801d8a, 0x0000);
 
     // main loop: count, publish the buttons, repaint when they change
     asm.li('s3', PAD1);
@@ -403,6 +425,9 @@ function iso(discId) {
     const total = 300; // a little padding after the files
     const image = new Uint8Array(total * SECTOR);
     const sector = (index) => new DataView(image.buffer, index * SECTOR, SECTOR);
+
+    // the licence text a real BIOS looks for in the system area before it boots a disc
+    image.set(new TextEncoder().encode('          Licensed  by          Sony Computer Entertainment Amer  ica '), 4 * SECTOR);
 
     const pvd = sector(16);
     const pvdBytes = new Uint8Array(image.buffer, 16 * SECTOR, SECTOR);
