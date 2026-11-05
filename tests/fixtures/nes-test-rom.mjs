@@ -1,5 +1,6 @@
 /*
  * A generated NROM test cartridge (no commercial content). The program:
+ * - restores its frame counter (RAM $00) from battery RAM $6000, like a game loading its save;
  * - waits for the PPU, sets the backdrop colour to $21 (light blue) and enables background
  *   rendering and NMI;
  * - on every NMI: increments RAM $00 and copies it to battery RAM $6000, then reads controller 1
@@ -16,6 +17,8 @@ const program = [
     0x8e, 0x17, 0x40, // STX $4017
     0xa2, 0xff, //       LDX #$FF
     0x9a, //             TXS
+    0xad, 0x00, 0x60, // LDA $6000 (the saved counter)
+    0x85, 0x00, //       STA $00
     0xe8, //             INX
     0x8e, 0x00, 0x20, // STX $2000
     0x8e, 0x01, 0x20, // STX $2001
@@ -37,8 +40,8 @@ const program = [
     0x8d, 0x01, 0x20, // STA $2001
     0xa9, 0x80, //       LDA #$80 (NMI on)
     0x8d, 0x00, 0x20, // STA $2000
-    0x4c, 0x3e, 0xc0, // loop: JMP $C03E
-    // nmi at $C041
+    0x4c, 0x43, 0xc0, // loop: JMP $C043
+    // nmi at $C046
     0xe6, 0x00, //       INC $00
     0xa5, 0x00, //       LDA $00
     0x8d, 0x00, 0x60, // STA $6000
@@ -50,7 +53,7 @@ const program = [
     0x29, 0x01, //       AND #1
     0x85, 0x01, //       STA $01
     0x8d, 0x01, 0x60, // STA $6001
-    0x40, //             RTI ($C05C, also the IRQ handler)
+    0x40, //             RTI ($C061, also the IRQ handler)
 ];
 
 export function nesTestRom() {
@@ -60,15 +63,15 @@ export function nesTestRom() {
     rom.set([0x4e, 0x45, 0x53, 0x1a, 1, 1, 0x02, 0x00], 0);
     const prg = rom.subarray(16, 16 + prgSize);
     prg.set(program, 0);
-    if (program.length !== 0x5d) {
-        throw new Error(`NES test program is ${program.length} bytes; the vectors assume 0x5d`);
+    if (program.length !== 0x62) {
+        throw new Error(`NES test program is ${program.length} bytes; the vectors assume 0x62`);
     }
     const vector = (offset, address) => {
         prg[offset] = address & 0xff;
         prg[offset + 1] = address >> 8;
     };
-    vector(0x3ffa, 0xc041); // NMI
+    vector(0x3ffa, 0xc046); // NMI
     vector(0x3ffc, 0xc000); // RESET
-    vector(0x3ffe, 0xc05c); // IRQ → RTI
+    vector(0x3ffe, 0xc061); // IRQ → RTI
     return rom;
 }
