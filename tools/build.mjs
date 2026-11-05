@@ -87,7 +87,10 @@ const makeDir = path.join(sourceDir, recipe.make.directory ?? '.');
 // Makefiles that stamp `git describe` into the build (pcsx_rearmed writes it into every state header)
 // read it from the checkout, which is at the recipe's commit, as the production build does; without
 // this, git would describe whatever repository the build directory sits in.
-const makeEnv = { ...process.env, CFLAGS: cflags, CXXFLAGS: cflags };
+// __DATE__ and __TIME__ (pcsx_rearmed logs its build time) come from the emulator core commit, so
+// rebuilding the same commits gives the same bytes
+const sourceDateEpoch = run('git', ['-C', checkout, 'log', '-1', '--format=%ct', recipe.source.commit], { capture: true }).trim();
+const makeEnv = { ...process.env, CFLAGS: cflags, CXXFLAGS: cflags, SOURCE_DATE_EPOCH: sourceDateEpoch };
 if (recipe.make.gitFromCheckout) {
     makeEnv.GIT_DIR = run('git', ['-C', checkout, 'rev-parse', '--absolute-git-dir'], { capture: true }).trim();
 }
