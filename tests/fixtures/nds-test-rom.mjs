@@ -1,0 +1,340 @@
+/*
+ * A generated Nintendo DS test cartridge (no commercial content), assembled here from ARM
+ * instructions. melonDS boots it directly (its default), with or without real BIOS files.
+ *
+ * ARM9 (main RAM 0x02000000):
+ * - powers both 2D engines with engine A on the upper screen and shows a solid backdrop colour on
+ *   each screen: NDS_TEST_TOP (blue) above, NDS_TEST_BOTTOM (orange) below; the upper screen turns
+ *   NDS_TEST_PRESSED (green) while A is held;
+ * - reads the first two bytes of its save memory (EEPROM, 8 KiB) at power-on;
+ * - every frame (VCOUNT 192): counts frames and copies KEYINPUT;
+ * - when START is pressed, writes 'R' and the low byte of the frame counter to save bytes 0 and 1.
+ * ARM7 (WRAM 0x03800000):
+ * - plays a steady square wave on sound channel 8;
+ * - in a loop, reads EXTKEYIN (pen down), the touch screen X and Y and the microphone through the
+ *   touch screen controller, and keeps the largest microphone deviation from silence.
+ *
+ * Results live in main RAM at NDS_TEST_SHARED (RETRO_MEMORY_SYSTEM_RAM offset NDS_TEST_SHARED_OFFSET):
+ *   +0x00 u32 frame counter      +0x04 u16 KEYINPUT        +0x08 u8 save byte 0 at power-on
+ *   +0x09 u8 save byte 1         +0x0a u8 saves written    +0x10 u16 EXTKEYIN
+ *   +0x12 u16 touch X (12-bit, screen X * 16)  +0x14 u16 touch Y (screen Y * 16)
+ *   +0x16 u16 last microphone sample (12-bit, 0x800 = silence)
+ *   +0x18 u16 largest |sample - 0x800| seen    +0x1c u32 ARM7 loop counter
+ */
+export const NDS_TEST_TOP = 0x7c00 | (12 << 5) | 4; // BGR555: blue 31, green 12, red 4
+export const NDS_TEST_BOTTOM = (4 << 10) | (16 << 5) | 31; // red 31, green 16, blue 4
+export const NDS_TEST_PRESSED = (4 << 10) | (31 << 5) | 6; // green
+export const NDS_TEST_SHARED = 0x02300000;
+export const NDS_TEST_SHARED_OFFSET = NDS_TEST_SHARED - 0x02000000;
+export const NDS_TEST_SAVE_BYTES = 8192;
+export const NDS_TEST_GAME_CODE = 'RCRT';
+
+const AL = 0xe;
+const EQ = 0x0;
+const NE = 0x1;
+const GT = 0xc;
+const LT = 0xb;
+
+const OP = { and: 0x0, eor: 0x1, sub: 0x2, rsb: 0x3, add: 0x4, tst: 0x8, cmp: 0xa, orr: 0xc, mov: 0xd };
+const SHIFT = { lsl: 0, lsr: 1 };
+const PC = 15;
+const LR = 14;
+
+function rotatedImmediate(value) {
+    for (let rotate = 0; rotate < 16; rotate += 1) {
+        const imm = ((value << (rotate * 2)) | (value >>> (32 - rotate * 2))) >>> 0;
+        if (imm <= 0xff) return (rotate << 8) | imm;
+    }
+    return null;
+}
+
+/** A tiny ARM (ARMv4/v5) assembler: data processing, word/byte/halfword loads and stores,
+ * literal-pool constants and branches, with condition codes. */
+function assemble(build) {
+    const words = [];
+    const labels = {};
+    const branches = [];
+    const literals = [];
+    const at = () => words.length * 4;
+    const emit = (word) => words.push(word >>> 0);
+    /** Operand 2: a number is an immediate, [rm, 'lsl'|'lsr', amount] a shifted register. */
+    const operand = (value) => {
+        if (Array.isArray(value)) {
+            const [rm, shift = 'lsl', amount = 0] = value;
+            return (amount << 7) | (SHIFT[shift] << 5) | rm;
+        }
+        const encoded = rotatedImmediate(value >>> 0);
+        if (encoded === null) throw new Error(`no ARM immediate for ${value}`);
+        return (1 << 25) | encoded;
+    };
+    const dp = (op, s, rn, rd, value, cond = AL) => emit((cond << 28) | (op << 21) | (s << 20) | (rn << 16) | (rd << 12) | operand(value));
+    const word = (load, byte, rd, rn, offset, cond = AL) => {
+        if (offset < 0 || offset > 0xfff) throw new Error(`offset ${offset}`);
+        emit((cond << 28) | (1 << 26) | (1 << 24) | (1 << 23) | (byte << 22) | (load << 20) | (rn << 16) | (rd << 12) | offset);
+    };
+    const half = (load, rd, rn, offset, cond = AL) => {
+        if (offset < 0 || offset > 0xff) throw new Error(`halfword offset ${offset}`);
+        emit((cond << 28) | (1 << 24) | (1 << 23) | (1 << 22) | (load << 20) | (rn << 16) | (rd << 12) | ((offset >> 4) << 8) | 0xb0 | (offset & 0xf));
+    };
+    const a = {
+        label: (name) => (labels[name] = at()),
+        mov: (rd, value, cond) => dp(OP.mov, 0, 0, rd, value, cond),
+        add: (rd, rn, value) => dp(OP.add, 0, rn, rd, value),
+        subs: (rd, rn, value) => dp(OP.sub, 1, rn, rd, value),
+        rsb: (rd, rn, value, cond) => dp(OP.rsb, 0, rn, rd, value, cond),
+        and: (rd, rn, value) => dp(OP.and, 0, rn, rd, value),
+        orr: (rd, rn, value) => dp(OP.orr, 0, rn, rd, value),
+        cmp: (rn, value) => dp(OP.cmp, 1, rn, 0, value),
+        tst: (rn, value) => dp(OP.tst, 1, rn, 0, value),
+        ldr: (rd, rn, offset = 0) => word(1, 0, rd, rn, offset),
+        str: (rd, rn, offset = 0) => word(0, 0, rd, rn, offset),
+        ldrb: (rd, rn, offset = 0) => word(1, 1, rd, rn, offset),
+        strb: (rd, rn, offset = 0) => word(0, 1, rd, rn, offset),
+        ldrh: (rd, rn, offset = 0) => half(1, rd, rn, offset),
+        strh: (rd, rn, offset = 0, cond) => half(0, rd, rn, offset, cond),
+        /** LDR rd, =value (from the literal pool after the code) */
+        const: (rd, value, cond = AL) => {
+            literals.push({ index: words.length, value: value >>> 0 });
+            emit((cond << 28) | (1 << 26) | (1 << 24) | (1 << 23) | (1 << 20) | (PC << 16) | (rd << 12));
+        },
+        b: (name, cond = AL) => {
+            branches.push({ index: words.length, name });
+            emit((cond << 28) | (0b101 << 25));
+        },
+        bl: (name) => {
+            branches.push({ index: words.length, name });
+            emit((AL << 28) | (0b101 << 25) | (1 << 24));
+        },
+        ret: () => dp(OP.mov, 0, 0, PC, [LR]),
+    };
+    build(a);
+    for (const { index, name } of branches) {
+        if (labels[name] === undefined) throw new Error(`no label ${name}`);
+        const offset = (labels[name] - (index * 4 + 8)) >> 2;
+        words[index] = (words[index] | (offset & 0xffffff)) >>> 0;
+    }
+    for (const { index, value } of literals) {
+        const literal = words.length;
+        words.push(value);
+        words[index] = (words[index] | (literal * 4 - (index * 4 + 8))) >>> 0;
+    }
+    return words;
+}
+
+/** ARM9: picture, keys, save memory over AUXSPI. */
+function arm9Program() {
+    return assemble((a) => {
+        const io = 10, io100 = 9, io300 = 8, palette = 7, shared = 11, startHeld = 5, counter = 1;
+        a.const(io, 0x04000000);
+        a.const(io100, 0x04000100);
+        a.const(io300, 0x04000300);
+        a.const(0, 0x8203); // POWCNT1: LCDs, engines A and B, engine A on the upper screen
+        a.strh(0, io300, 4);
+        a.const(0, 0x00010000); // DISPCNT: graphics display, no layers: the backdrop fills the screen
+        a.str(0, io);
+        a.const(2, 0x04001000);
+        a.str(0, 2);
+        a.const(palette, 0x05000000);
+        a.const(0, NDS_TEST_TOP);
+        a.strh(0, palette);
+        a.const(2, 0x05000400);
+        a.const(0, NDS_TEST_BOTTOM);
+        a.strh(0, 2);
+        a.const(shared, NDS_TEST_SHARED);
+
+        // read save bytes 0 and 1: READ (03), address 0000, two data bytes
+        a.const(0, 0xa040); // AUXSPICNT: slot enabled, SPI mode, chip select held
+        a.strh(0, io100, 0xa0);
+        a.mov(0, 0x03);
+        a.bl('spi');
+        a.mov(0, 0);
+        a.bl('spi');
+        a.mov(0, 0);
+        a.bl('spi');
+        a.mov(0, 0);
+        a.bl('spi');
+        a.strb(0, shared, 8);
+        a.const(0, 0xa000); // release chip select after the last byte
+        a.strh(0, io100, 0xa0);
+        a.mov(0, 0);
+        a.bl('spi');
+        a.strb(0, shared, 9);
+        a.mov(startHeld, 0);
+
+        a.label('loop');
+        a.label('wait_vblank');
+        a.ldrh(0, io, 6); // VCOUNT
+        a.cmp(0, 192);
+        a.b('wait_vblank', NE);
+        a.ldr(counter, shared, 0);
+        a.add(counter, counter, 1);
+        a.str(counter, shared, 0);
+        a.ldrh(2, io100, 0x30); // KEYINPUT (0 = pressed)
+        a.strh(2, shared, 4);
+        a.tst(2, 1); // A
+        a.const(0, NDS_TEST_PRESSED, EQ);
+        a.const(0, NDS_TEST_TOP, NE);
+        a.strh(0, palette);
+        a.tst(2, 8); // START
+        a.mov(startHeld, 0, NE);
+        a.b('after_save', NE);
+        a.cmp(startHeld, 0);
+        a.b('after_save', NE);
+        a.mov(startHeld, 1);
+        // WREN (06), then WRITE (02) address 0000: 'R', frame counter
+        a.const(0, 0xa000);
+        a.strh(0, io100, 0xa0);
+        a.mov(0, 0x06);
+        a.bl('spi');
+        a.const(0, 0xa040);
+        a.strh(0, io100, 0xa0);
+        a.mov(0, 0x02);
+        a.bl('spi');
+        a.mov(0, 0);
+        a.bl('spi');
+        a.mov(0, 0);
+        a.bl('spi');
+        a.mov(0, 0x52);
+        a.bl('spi');
+        a.const(0, 0xa000);
+        a.strh(0, io100, 0xa0);
+        a.and(0, counter, 0xff);
+        a.bl('spi');
+        a.ldrb(0, shared, 0x0a);
+        a.add(0, 0, 1);
+        a.strb(0, shared, 0x0a);
+        a.label('after_save');
+        a.label('wait_end');
+        a.ldrh(0, io, 6);
+        a.cmp(0, 192);
+        a.b('wait_end', EQ);
+        a.b('loop');
+
+        // spi: sends r0 on AUXSPI, waits, returns the byte read in r0
+        a.label('spi');
+        a.strh(0, io100, 0xa2);
+        a.label('spi_wait');
+        a.ldrh(3, io100, 0xa0);
+        a.tst(3, 0x80);
+        a.b('spi_wait', NE);
+        a.ldrh(0, io100, 0xa2);
+        a.ret();
+    });
+}
+
+/** ARM7: sound, touch screen and microphone through the touch screen controller (SPI). */
+function arm7Program() {
+    return assemble((a) => {
+        const io100 = 9, sound = 8, shared = 11;
+        a.const(io100, 0x04000100);
+        a.const(sound, 0x04000400);
+        a.const(shared, NDS_TEST_SHARED);
+        a.const(7, 0x04000300);
+        a.mov(0, 1); // POWCNT2: speakers on
+        a.strh(0, 7, 4);
+        a.const(6, 0x04000500);
+        a.const(0, 0x807f); // SOUNDCNT: master enable, volume 127
+        a.strh(0, 6);
+        a.const(0, 0x10000 - 4760); // channel 8 timer: about 440 Hz
+        a.strh(0, sound, 0x88);
+        a.const(0, 0xe340007f); // channel 8: start, PSG, duty 4/8, centre, volume 127
+        a.str(0, sound, 0x80);
+
+        a.label('loop');
+        a.ldrh(0, io100, 0x36); // EXTKEYIN (bit 6 = 0 while the pen is down)
+        a.strh(0, shared, 0x10);
+        a.mov(0, 0xd0); // TSC: X position
+        a.bl('tsc');
+        a.strh(0, shared, 0x12);
+        a.mov(0, 0x90); // Y position
+        a.bl('tsc');
+        a.strh(0, shared, 0x14);
+        a.mov(0, 0xe0); // microphone (AUX, 12-bit)
+        a.bl('tsc');
+        // keep 12 bits: melonDS's conversion sets the bits above them for samples above zero
+        a.mov(0, [0, 'lsl', 20]);
+        a.mov(0, [0, 'lsr', 20]);
+        a.strh(0, shared, 0x16);
+        a.subs(1, 0, 0x800);
+        a.rsb(1, 1, 0, LT);
+        a.ldrh(2, shared, 0x18);
+        a.cmp(1, [2]);
+        a.strh(1, shared, 0x18, GT);
+        a.ldr(2, shared, 0x1c);
+        a.add(2, 2, 1);
+        a.str(2, shared, 0x1c);
+        a.b('loop');
+
+        // tsc: control byte in r0, returns the 12-bit conversion in r0
+        a.label('tsc');
+        a.mov(4, [LR]);
+        a.const(1, 0x8a01); // SPICNT: enabled, touch screen, chip select held
+        a.strh(1, io100, 0xc0);
+        a.strh(0, io100, 0xc2);
+        a.bl('spi_wait');
+        a.mov(0, 0);
+        a.strh(0, io100, 0xc2);
+        a.bl('spi_wait');
+        a.ldrh(2, io100, 0xc2); // high bits
+        a.const(1, 0x8201); // last byte: release chip select
+        a.strh(1, io100, 0xc0);
+        a.mov(0, 0);
+        a.strh(0, io100, 0xc2);
+        a.bl('spi_wait');
+        a.ldrh(3, io100, 0xc2); // low bits
+        a.mov(0, [2, 'lsl', 5]);
+        a.orr(0, 0, [3, 'lsr', 3]);
+        a.mov(PC, [4]);
+
+        a.label('spi_wait');
+        a.ldrh(1, io100, 0xc0);
+        a.tst(1, 0x80);
+        a.b('spi_wait', NE);
+        a.ret();
+    });
+}
+
+/** CRC-16/MODBUS, as the DS header uses. */
+function crc16(bytes) {
+    let crc = 0xffff;
+    for (const byte of bytes) {
+        crc ^= byte;
+        for (let bit = 0; bit < 8; bit += 1) crc = crc & 1 ? (crc >>> 1) ^ 0xa001 : crc >>> 1;
+    }
+    return crc & 0xffff;
+}
+
+const ARM9_OFFSET = 0x8000; // outside the secure area, so melonDS treats it as a retail cartridge with save memory
+const ARM7_OFFSET = 0x9000;
+const ARM9_ADDRESS = 0x02000000;
+const ARM7_ADDRESS = 0x03800000;
+const ROM_SIZE = 0x10000;
+
+/** The cartridge as bytes. */
+export function ndsTestRom() {
+    const rom = new Uint8Array(ROM_SIZE);
+    const view = new DataView(rom.buffer);
+    const arm9 = arm9Program();
+    const arm7 = arm7Program();
+    const text = (offset, value) => [...value].forEach((char, i) => (rom[offset + i] = char.charCodeAt(0)));
+    text(0x000, 'RECORE TEST');
+    text(0x00c, NDS_TEST_GAME_CODE);
+    text(0x010, '01');
+    view.setUint32(0x020, ARM9_OFFSET, true);
+    view.setUint32(0x024, ARM9_ADDRESS, true);
+    view.setUint32(0x028, ARM9_ADDRESS, true);
+    view.setUint32(0x02c, arm9.length * 4, true);
+    view.setUint32(0x030, ARM7_OFFSET, true);
+    view.setUint32(0x034, ARM7_ADDRESS, true);
+    view.setUint32(0x038, ARM7_ADDRESS, true);
+    view.setUint32(0x03c, arm7.length * 4, true);
+    view.setUint32(0x060, 0x00586000, true); // ROM control, as retail headers have
+    view.setUint32(0x064, 0x001808f8, true);
+    view.setUint32(0x080, ROM_SIZE, true);
+    view.setUint32(0x084, 0x4000, true);
+    view.setUint16(0x15c, 0xcf56, true); // logo checksum
+    view.setUint16(0x15e, crc16(rom.subarray(0, 0x15e)), true);
+    arm9.forEach((word, i) => view.setUint32(ARM9_OFFSET + i * 4, word, true));
+    arm7.forEach((word, i) => view.setUint32(ARM7_OFFSET + i * 4, word, true));
+    return rom;
+}
