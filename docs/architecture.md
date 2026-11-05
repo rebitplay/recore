@@ -75,7 +75,7 @@ native/
     recore_cheats.c     retro_cheat_set / retro_cheat_reset
     recore_msg.c        log, messages, LED, rumble, shutdown
     ext/                recore_ext_mic.c, recore_ext_multi.c, emulator-core specific glue
-host/
+host/            (lives in rebit-client/src/console/runtime/recore/, see ADR 0006)
   src/
     console.ts      public Console API (main thread)
     loader/         manifest, integrity, compile cache

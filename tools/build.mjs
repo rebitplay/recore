@@ -1,0 +1,239 @@
+#!/usr/bin/env node
+/*
+ * Builds one Recore artifact from a recipe: node tools/build.mjs recipes/<emulator-core>.json
+ *
+ * 1. Checks the emulator core checkout is clean and at the recipe's exact commit.
+ * 2. Exports that commit into a fresh build directory and applies the recipe's patches
+ *    (verified by SHA-256), so the checkout itself is never modified.
+ * 3. Builds the emulator core as a static archive, plus its libretro-common objects.
+ * 4. Builds rcheevos (when the recipe enables achievements) and the Recore native layer.
+ * 5. Links <emulator-core>_recore_<build>.{js,wasm} and writes the manifest next to them.
+ *
+ * Needs Emscripten on the PATH (source emsdk_env.sh first).
+ */
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const recipePath = process.argv[2];
+if (!recipePath) {
+    console.error('usage: node tools/build.mjs recipes/<emulator-core>.json');
+    process.exit(2);
+}
+
+const recipe = JSON.parse(readFileSync(recipePath, 'utf8'));
+const resolveFromRoot = (relative) => path.resolve(root, relative);
+const name = `${recipe.emulatorCore}_recore_${recipe.build}`;
+const buildDir = path.join(root, 'build', name);
+const outDir = path.join(root, 'build', 'out');
+const jobs = String(os.availableParallelism?.() ?? os.cpus().length);
+
+function run(command, args, options = {}) {
+    return execFileSync(command, args, { stdio: options.capture ? 'pipe' : 'inherit', encoding: 'utf8', ...options });
+}
+
+function sha256(file) {
+    return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
+function fail(message) {
+    console.error(`build: ${message}`);
+    process.exit(1);
+}
+
+try {
+    run('emcc', ['--version'], { capture: true });
+} catch {
+    fail('emcc not found; run `source /path/to/emsdk/emsdk_env.sh` first');
+}
+const toolchain = run('emcc', ['--version'], { capture: true }).split('\n')[0].trim();
+
+// 1. the checkout must be clean and at the exact commit
+const checkout = resolveFromRoot(recipe.source.checkout);
+const head = run('git', ['-C', checkout, 'rev-parse', 'HEAD'], { capture: true }).trim();
+if (head !== recipe.source.commit) {
+    fail(`${checkout} is at ${head}, the recipe needs ${recipe.source.commit}`);
+}
+const dirty = run('git', ['-C', checkout, 'status', '--porcelain', '--untracked-files=no'], { capture: true }).trim();
+if (dirty) {
+    fail(`${checkout} has local changes; the artifact must come from the exact commit:\n${dirty}`);
+}
+
+// 2. fresh export at that commit, then patches
+rmSync(buildDir, { force: true, recursive: true });
+const sourceDir = path.join(buildDir, 'source');
+mkdirSync(sourceDir, { recursive: true });
+execFileSync('bash', ['-c', `git -C "$0" archive --format=tar "$1" | tar -x -C "$2"`, checkout, recipe.source.commit, sourceDir], {
+    stdio: 'inherit',
+});
+const patches = [];
+for (const patch of recipe.patches ?? []) {
+    const file = resolveFromRoot(patch.file);
+    const actual = sha256(file);
+    if (actual !== patch.sha256) {
+        fail(`${patch.file} has SHA-256 ${actual}, the recipe pins ${patch.sha256}`);
+    }
+    run('patch', ['-p1', '--forward', '--batch', '-d', sourceDir, '-i', file]);
+    patches.push({ file: path.basename(file), sha256: actual });
+}
+
+// 3. the emulator core as a static archive
+const cflags = (recipe.cflags ?? ['-O2']).join(' ');
+const makeDir = path.join(sourceDir, recipe.make.directory ?? '.');
+run('emmake', ['make', `-j${jobs}`, '-f', recipe.make.makefile, ...recipe.make.arguments, 'AR=emar', 'RANLIB=emranlib'], {
+    cwd: makeDir,
+    env: { ...process.env, CFLAGS: cflags, CXXFLAGS: cflags },
+});
+const builtArchive = path.join(makeDir, recipe.make.archive);
+if (!existsSync(builtArchive)) {
+    fail(`the emulator core build did not produce ${recipe.make.archive}`);
+}
+// libretro makefiles name the emscripten archive .bc; em++ would read that as bitcode
+const coreArchive = path.join(buildDir, `${recipe.emulatorCore}_core.a`);
+copyFileSync(builtArchive, coreArchive);
+
+const objects = [];
+const objectDir = path.join(buildDir, 'objects');
+mkdirSync(objectDir, { recursive: true });
+function compile(source, flags, prefix) {
+    const object = path.join(objectDir, `${prefix}_${objects.length}_${path.basename(source, '.c')}.o`);
+    run('emcc', [...flags, '-c', source, '-o', object]);
+    objects.push(object);
+}
+
+if (recipe.libretroCommon) {
+    const commonDir = path.join(sourceDir, recipe.libretroCommon.directory);
+    for (const source of recipe.libretroCommon.sources) {
+        compile(path.join(commonDir, source), [...cflags.split(' '), '-D__LIBRETRO__', `-I${path.join(commonDir, 'include')}`], 'common');
+    }
+}
+
+// 4. rcheevos and the native layer
+const nativeInclude = path.join(root, 'native', 'include');
+const nativeFlags = [
+    '-std=c11',
+    '-O2',
+    '-Wall',
+    '-Wextra',
+    '-Werror',
+    '-Wno-unused-parameter',
+    `-I${nativeInclude}`,
+    `-I${path.join(root, 'native', 'vendor', 'xxhash')}`,
+    `-DRECORE_EMULATOR_CORE="${recipe.emulatorCore}"`,
+    `-DRECORE_RA_CONSOLE_ID=${recipe.raConsoleId ?? 0}`,
+    `-DRECORE_EXTENSIONS="${(recipe.extensions ?? []).join(',')}"`,
+    ...(recipe.defines ?? []).map((define) => `-D${define}`),
+];
+let rcheevos = null;
+if (recipe.achievements) {
+    const rcheevosDir = resolveFromRoot('../build-cores/vendor/rcheevos');
+    const rcFlags = [
+        '-O2',
+        '-DRC_CLIENT_SUPPORTS_HASH',
+        '-DRC_HASH_NO_DISC',
+        '-DRC_HASH_NO_ZIP',
+        '-DRC_HASH_NO_ENCRYPTED',
+        '-DRC_NO_THREADS',
+        '-Dmd5_init=rc_md5_init',
+        '-Dmd5_append=rc_md5_append',
+        '-Dmd5_finish=rc_md5_finish',
+        `-I${path.join(rcheevosDir, 'include')}`,
+        `-I${path.join(rcheevosDir, 'src')}`,
+        `-I${nativeInclude}`,
+    ];
+    const rcSources = [
+        'rc_client.c', 'rc_compat.c', 'rc_libretro.c', 'rc_util.c', 'rc_version.c',
+        'rapi/rc_api_common.c', 'rapi/rc_api_info.c', 'rapi/rc_api_runtime.c', 'rapi/rc_api_user.c',
+        'rcheevos/alloc.c', 'rcheevos/condition.c', 'rcheevos/condset.c', 'rcheevos/consoleinfo.c',
+        'rcheevos/format.c', 'rcheevos/lboard.c', 'rcheevos/memref.c', 'rcheevos/operand.c',
+        'rcheevos/rc_validate.c', 'rcheevos/richpresence.c', 'rcheevos/runtime.c',
+        'rcheevos/runtime_progress.c', 'rcheevos/trigger.c', 'rcheevos/value.c',
+        'rhash/hash.c', 'rhash/hash_rom.c', 'rhash/md5.c',
+    ];
+    for (const source of rcSources) {
+        compile(path.join(rcheevosDir, 'src', source), rcFlags, 'rcheevos');
+    }
+    nativeFlags.push(
+        '-DRECORE_ENABLE_RCHEEVOS',
+        '-DRC_CLIENT_SUPPORTS_HASH',
+        '-DRC_HASH_NO_DISC',
+        '-DRC_HASH_NO_ZIP',
+        '-DRC_HASH_NO_ENCRYPTED',
+        '-DRC_NO_THREADS',
+        `-I${path.join(rcheevosDir, 'include')}`,
+        `-I${path.join(rcheevosDir, 'src')}`,
+    );
+    rcheevos = {
+        source: 'build-cores/vendor/rcheevos',
+        buildCoresCommit: run('git', ['-C', rcheevosDir, 'rev-parse', 'HEAD'], { capture: true }).trim(),
+    };
+}
+for (const source of readdirSync(path.join(root, 'native', 'src')).filter((file) => file.endsWith('.c')).sort()) {
+    compile(path.join(root, 'native', 'src', source), nativeFlags, 'recore');
+}
+
+// 5. link
+const header = readFileSync(path.join(nativeInclude, 'recore.h'), 'utf8');
+const exports = [...header.matchAll(/RECORE_API\s+[^;(]*?\b(recore_[a-z0-9_]+)\s*\(/g)].map((match) => `_${match[1]}`);
+if (exports.length < 40) {
+    fail(`only found ${exports.length} exports in recore.h`);
+}
+mkdirSync(outDir, { recursive: true });
+const linkFlags = [
+    '-O2',
+    '-sMODULARIZE=1',
+    '-sEXPORT_ES6=1',
+    '-sEXPORT_NAME=createRecoreModule',
+    '-sENVIRONMENT=web,worker,node',
+    '-sALLOW_MEMORY_GROWTH=1',
+    '-sINITIAL_MEMORY=33554432',
+    '-sSTACK_SIZE=2097152',
+    '-sWASM_BIGINT=1',
+    '-sFORCE_FILESYSTEM=1',
+    '-sUSE_ZLIB=1',
+    '-sEXIT_RUNTIME=0',
+    `-sEXPORTED_FUNCTIONS=${JSON.stringify(['_malloc', '_free', ...exports])}`,
+    `-sEXPORTED_RUNTIME_METHODS=${JSON.stringify(['FS', 'HEAPU8', 'UTF8ToString', 'stringToUTF8', 'lengthBytesUTF8'])}`,
+];
+const jsOut = path.join(outDir, `${name}.js`);
+run('em++', [...linkFlags, ...objects, coreArchive, '-lm', '-o', jsOut]);
+const wasmOut = path.join(outDir, `${name}.wasm`);
+
+let recoreCommit = 'unknown';
+let recoreDirty = true;
+try {
+    recoreCommit = run('git', ['-C', root, 'rev-parse', 'HEAD'], { capture: true }).trim();
+    recoreDirty = run('git', ['-C', root, 'status', '--porcelain', '--', 'native', 'tools', 'recipes'], { capture: true }).trim() !== '';
+} catch {}
+
+const manifest = {
+    schema: 1,
+    abi: header.match(/#define RECORE_ABI_VERSION "([^"]+)"/)[1],
+    emulatorCore: recipe.emulatorCore,
+    build: recipe.build,
+    artifact: name,
+    system: recipe.system,
+    source: { repository: recipe.source.repository, commit: recipe.source.commit, patches },
+    recore: { commit: recoreCommit, dirty: recoreDirty },
+    rcheevos,
+    toolchain,
+    profile: recipe.profile ?? 'st',
+    flags: { cflags: recipe.cflags ?? ['-O2'], defines: recipe.defines ?? [], link: linkFlags.filter((flag) => !flag.startsWith('-sEXPORTED_')) },
+    raConsoleId: recipe.raConsoleId ?? 0,
+    extensions: recipe.extensions ?? [],
+    exports: exports.length,
+    artifacts: {
+        js: { filename: path.basename(jsOut), bytes: statSync(jsOut).size, sha256: sha256(jsOut) },
+        wasm: { filename: path.basename(wasmOut), bytes: statSync(wasmOut).size, sha256: sha256(wasmOut) },
+    },
+    proofs: [],
+};
+writeFileSync(path.join(outDir, `${name}.manifest.json`), `${JSON.stringify(manifest, null, 2)}\n`);
+console.log(`built ${name}: js ${manifest.artifacts.js.bytes} bytes, wasm ${manifest.artifacts.wasm.bytes} bytes`);
+if (recoreDirty) {
+    console.log('note: native/, tools/ or recipes/ have uncommitted changes; commit before publishing');
+}
