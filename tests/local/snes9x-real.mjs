@@ -176,11 +176,19 @@ for (const gameId of readdirSync(fixtures).sort((a, b) => Number(a) - Number(b))
         const frameBefore = core.frame().frame;
         const ram = core.memory(RETRO_MEMORY_SYSTEM_RAM);
         const ms = run(core, 600, (i) => (i % 40 < 20 ? 1 << 8 : 0) | (i % 90 < 30 ? 1 << 7 : 0));
+        const advanced = core.frame().frame - frameBefore;
         const after = picture(core);
         const ramAfter = core.memory(RETRO_MEMORY_SYSTEM_RAM);
-        line += `, ${after.frame.width}x${after.frame.height}, ${(after.lit * 100).toFixed(0)}% lit, ${ms.toFixed(2)} ms/frame`;
+        // the loudest sample over the next half second
+        let peak = 0;
+        core.call('recore_audio_clear');
+        for (let i = 0; i < 30; i += 1) {
+            core.runFrame();
+            peak = Math.max(peak, core.audioPeak());
+        }
+        line += `, ${after.frame.width}x${after.frame.height}, ${(after.lit * 100).toFixed(0)}% lit, audio peak ${peak}, ${ms.toFixed(2)} ms/frame`;
         console.log(line);
-        if (core.frame().frame - frameBefore !== 600n) fail('frames did not advance');
+        if (advanced !== 600n) fail('frames did not advance');
         if (!ramDiffers(ram, ramAfter)) fail('work RAM did not change: the game is stuck');
         if (after.lit < 0.02) fail('picture is black');
         // a state taken now loads back and gives the same bytes
