@@ -217,7 +217,7 @@ test('sameboy_recore_1 RTC: the clock lives in states, the persisted save is the
     fromSave.call('recore_deinit');
 });
 
-test('sameboy_recore_1 options: sameboy_model picks the hardware', { skip }, async () => {
+test('sameboy_recore_1 options: sameboy_model picks the hardware (CGB, SGB)', { skip }, async () => {
     // a Game Boy cartridge forced onto Game Boy Color hardware shows the CGB boot ROM's colourised
     // palette for monochrome games instead of the greyscale shade
     const core = await boot('gb', null, { sameboy_model: 'Game Boy Color' });
@@ -225,6 +225,16 @@ test('sameboy_recore_1 options: sameboy_model picks the hardware', { skip }, asy
     const [r, g, b] = core.pixel(core.frame(), 80, 72);
     assert.ok(!(r === g && g === b), `colourised pixel ${[r, g, b]}`);
     core.call('recore_deinit');
+
+    // the Super Game Boy draws its 256x224 border around the picture, at its own clock and rate
+    const sgb = await boot('gb', null, { sameboy_model: 'Super Game Boy' });
+    const av = sgb.av();
+    assert.deepEqual([av.baseWidth, av.baseHeight], [256, 224]);
+    assert.ok(av.fps > 61.1 && av.fps < 61.2, `SGB fps ${av.fps}`);
+    assert.equal(av.sampleRate, 2147727);
+    for (let i = 0; i < 300; i += 1) sgb.runFrame();
+    assert.deepEqual([sgb.frame().width, sgb.frame().height], [256, 224]);
+    sgb.call('recore_deinit');
 });
 
 function sram(core) {
