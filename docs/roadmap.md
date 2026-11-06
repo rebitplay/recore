@@ -175,8 +175,31 @@ their identities. Wave 2 makes every room start from and return to a Recore sing
 
 ## Wave 5: N64
 
-0.4% of play time. mupen64plus needs GL hardware rendering (reusing wave 3's work) and
-libco under Emscripten.
+0.4% of play time. mupen64plus needs GL hardware rendering and libco under Emscripten.
+
+Status (2026-11-06, branch `wave/mupen64plus`): hardware rendering is built here, generically
+(architecture §6.4), and melonDS's GL renderer reuses it. `mupen64plus_recore_1` builds from
+production's `rebitplay/mupen64plus-libretro` 6b77e9b with production's flags (GLideN64 on
+OpenGL ES 2, HLE RSP, pure interpreter, `GIT_VERSION " 6b77e9b9"`, `--allow-multiple-definition`
+for the core's duplicate globals). libco is not involved: the fork returns from `retro_run` at
+each VI under Emscripten. Notes for the gate:
+
+- Production RetroArch gives GLideN64 a WebGL1 context; Recore gives it WebGL2 (the host's).
+  GLideN64's GLES2 path then sees no `GL_OES_standard_derivatives` / `GL_EXT_shader_texture_lod`
+  extension strings (core features in WebGL2; Chromium lists them only on WebGL1) and turns its
+  texture LOD emulation off (`enableLOD`, on by default). Rendering only; emulation and states are
+  unaffected.
+- mupen64plus refuses states until its first frame has run; Recore loads launch states after one
+  frame, as RetroArch's run loop does.
+- mupen64plus states end with its 1024-byte event queue buffer, an uninitialized stack array:
+  bytes past the terminator are garbage that changes per save (production too).
+  `recore_state_hash` hashes them as zeros (`RECORE_HASH_MUPEN64PLUS_NORMALIZED`); with that,
+  runs from the same state are byte-identical.
+- After a WebGL context loss mupen64plus gets `context_destroy` and `context_reset`, but its
+  `context_reset` initializes GLideN64 only on the first call (`first_context_reset` in
+  `libretro/libretro.c`), so by its code the picture should not come back after a real loss (not
+  yet seen with a game); RetroArch's web build has no context-loss handling at all. The test core
+  proves the frontend side.
 
 ## Wave 6: rare systems
 

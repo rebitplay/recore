@@ -86,6 +86,45 @@ uint64_t recore_hash_state(uint64_t seed, const uint8_t *state, size_t size) {
     }
     return XXH3_64bits_digest(&hasher);
 }
+#elif defined(RECORE_HASH_MUPEN64PLUS_NORMALIZED)
+/*
+ * mupen64plus ends its state with a 1024-byte event queue buffer and a 4-byte zero. The buffer is
+ * an uninitialized stack array of which only the (type, count) pairs up to the 0xFFFFFFFF
+ * terminator are written, so the rest is stack garbage that changes from save to save (RetroArch
+ * saves the same bytes). The garbage is hashed as zeros; the state bytes are left as the core
+ * wrote them.
+ */
+#define RECORE_M64P_QUEUE 1024u
+uint64_t recore_hash_state(uint64_t seed, const uint8_t *state, size_t size) {
+    if (size < 8u + RECORE_M64P_QUEUE + 4u || memcmp(state, "M64+SAVE", 8u) != 0) {
+        return recore_hash(seed, state, size);
+    }
+    size_t queue = size - 4u - RECORE_M64P_QUEUE;
+    size_t used = 0;
+    while (used + 4u <= RECORE_M64P_QUEUE) {
+        const uint8_t *entry = state + queue + used;
+        if (entry[0] == 0xffu && entry[1] == 0xffu && entry[2] == 0xffu && entry[3] == 0xffu) {
+            used += 4u;
+            break;
+        }
+        used += 8u;
+    }
+    if (used > RECORE_M64P_QUEUE) {
+        used = RECORE_M64P_QUEUE;
+    }
+    static const uint8_t zeros[256] = {0};
+    XXH3_state_t hasher;
+    memset(&hasher, 0, sizeof(hasher)); /* keeps gcc's maybe-uninitialized analysis quiet */
+    XXH3_64bits_reset_withSeed(&hasher, seed);
+    XXH3_64bits_update(&hasher, state, queue + used);
+    for (size_t left = RECORE_M64P_QUEUE - used; left > 0;) {
+        size_t part = left < sizeof(zeros) ? left : sizeof(zeros);
+        XXH3_64bits_update(&hasher, zeros, part);
+        left -= part;
+    }
+    XXH3_64bits_update(&hasher, state + size - 4u, 4u);
+    return XXH3_64bits_digest(&hasher);
+}
 #else
 uint64_t recore_hash_state(uint64_t seed, const uint8_t *state, size_t size) {
     return recore_hash(seed, state, size);

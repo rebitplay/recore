@@ -115,6 +115,15 @@ void recore_video_free(void);
 void recore_av_from_core(const struct retro_system_av_info *info, uint32_t changed);
 void recore_av_set_geometry(const struct retro_game_geometry *geometry);
 
+/* recore_hw.c */
+bool recore_hw_set_render(struct retro_hw_render_callback *callback);
+bool recore_hw_preferred(unsigned *type);
+bool recore_hw_available(void);
+int recore_hw_after_load(void);
+void recore_hw_before_unload(void);
+void recore_hw_fit(uint32_t width, uint32_t height);
+void recore_hw_free(void);
+
 /* recore_audio.c */
 void RETRO_CALLCONV recore_audio_sample(int16_t left, int16_t right);
 size_t RETRO_CALLCONV recore_audio_sample_batch(const int16_t *data, size_t frames);

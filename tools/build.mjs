@@ -52,60 +52,13 @@ try {
 }
 const toolchain = run('emcc', ['--version'], { capture: true }).split('\n')[0].trim();
 
-// 1. the checkout must be clean and at the exact commit
-const checkout = resolveFromRoot(recipe.source.checkout);
-const head = run('git', ['-C', checkout, 'rev-parse', 'HEAD'], { capture: true }).trim();
-if (head !== recipe.source.commit) {
-    fail(`${checkout} is at ${head}, the recipe needs ${recipe.source.commit}`);
-}
-const dirty = run('git', ['-C', checkout, 'status', '--porcelain', '--untracked-files=no'], { capture: true }).trim();
-if (dirty) {
-    fail(`${checkout} has local changes; the artifact must come from the exact commit:\n${dirty}`);
-}
-
-// 2. fresh export at that commit, then patches
-rmSync(buildDir, { force: true, recursive: true });
-const sourceDir = path.join(buildDir, 'source');
-mkdirSync(sourceDir, { recursive: true });
-execFileSync('bash', ['-c', `git -C "$0" archive --format=tar "$1" | tar -x -C "$2"`, checkout, recipe.source.commit, sourceDir], {
-    stdio: 'inherit',
-});
-const patches = [];
-for (const patch of recipe.patches ?? []) {
-    const file = resolveFromRoot(patch.file);
-    const actual = sha256(file);
-    if (actual !== patch.sha256) {
-        fail(`${patch.file} has SHA-256 ${actual}, the recipe pins ${patch.sha256}`);
-    }
-    run('patch', ['-p1', '--forward', '--batch', '-d', sourceDir, '-i', file]);
-    patches.push({ file: path.basename(file), sha256: actual });
-}
-
-// 3. the emulator core as a static archive
+const nativeInclude = path.join(root, 'native', 'include');
 const cflags = (recipe.cflags ?? ['-O2']).join(' ');
-const makeDir = path.join(sourceDir, recipe.make.directory ?? '.');
-// Makefiles that stamp `git describe` into the build (pcsx_rearmed writes it into every state header)
-// read it from the checkout, which is at the recipe's commit, as the production build does; without
-// this, git would describe whatever repository the build directory sits in.
-// __DATE__ and __TIME__ (pcsx_rearmed logs its build time) come from the emulator core commit, so
-// rebuilding the same commits gives the same bytes
-const sourceDateEpoch = run('git', ['-C', checkout, 'log', '-1', '--format=%ct', recipe.source.commit], { capture: true }).trim();
-const makeEnv = { ...process.env, CFLAGS: cflags, CXXFLAGS: cflags, SOURCE_DATE_EPOCH: sourceDateEpoch };
-if (recipe.make.gitFromCheckout) {
-    makeEnv.GIT_DIR = run('git', ['-C', checkout, 'rev-parse', '--absolute-git-dir'], { capture: true }).trim();
-}
-run('emmake', ['make', `-j${jobs}`, '-f', recipe.make.makefile, ...recipe.make.arguments, 'AR=emar', 'RANLIB=emranlib'], {
-    cwd: makeDir,
-    env: makeEnv,
-});
-const builtArchive = path.join(makeDir, recipe.make.archive);
-if (!existsSync(builtArchive)) {
-    fail(`the emulator core build did not produce ${recipe.make.archive}`);
-}
-// libretro makefiles name the emscripten archive .bc; em++ would read that as bitcode
-const coreArchive = path.join(buildDir, `${recipe.emulatorCore}_core.a`);
-copyFileSync(builtArchive, coreArchive);
-
+const patches = [];
+let coreArchive = null;
+let sourceDir = null;
+rmSync(buildDir, { force: true, recursive: true });
+mkdirSync(buildDir, { recursive: true });
 const objects = [];
 const objectDir = path.join(buildDir, 'objects');
 mkdirSync(objectDir, { recursive: true });
@@ -113,6 +66,65 @@ function compile(source, flags, prefix) {
     const object = path.join(objectDir, `${prefix}_${objects.length}_${path.basename(source, '.c')}.o`);
     run('emcc', [...flags, '-c', source, '-o', object]);
     objects.push(object);
+}
+
+const local = recipe.source.local ? resolveFromRoot(recipe.source.local) : null;
+if (local) {
+    // a test core kept in this repository (never published), compiled straight from its sources
+    for (const source of recipe.source.files) {
+        compile(path.join(local, source), [...cflags.split(' ').filter(Boolean), `-I${nativeInclude}`], 'core');
+    }
+} else {
+    // 1. the checkout must be clean and at the exact commit
+    const checkout = resolveFromRoot(recipe.source.checkout);
+    const head = run('git', ['-C', checkout, 'rev-parse', 'HEAD'], { capture: true }).trim();
+    if (head !== recipe.source.commit) {
+        fail(`${checkout} is at ${head}, the recipe needs ${recipe.source.commit}`);
+    }
+    const dirty = run('git', ['-C', checkout, 'status', '--porcelain', '--untracked-files=no'], { capture: true }).trim();
+    if (dirty) {
+        fail(`${checkout} has local changes; the artifact must come from the exact commit:\n${dirty}`);
+    }
+
+    // 2. fresh export at that commit, then patches
+    sourceDir = path.join(buildDir, 'source');
+    mkdirSync(sourceDir, { recursive: true });
+    execFileSync('bash', ['-c', `git -C "$0" archive --format=tar "$1" | tar -x -C "$2"`, checkout, recipe.source.commit, sourceDir], {
+        stdio: 'inherit',
+    });
+    for (const patch of recipe.patches ?? []) {
+        const file = resolveFromRoot(patch.file);
+        const actual = sha256(file);
+        if (actual !== patch.sha256) {
+            fail(`${patch.file} has SHA-256 ${actual}, the recipe pins ${patch.sha256}`);
+        }
+        run('patch', ['-p1', '--forward', '--batch', '-d', sourceDir, '-i', file]);
+        patches.push({ file: path.basename(file), sha256: actual });
+    }
+
+    // 3. the emulator core as a static archive
+    const makeDir = path.join(sourceDir, recipe.make.directory ?? '.');
+    // Makefiles that stamp `git describe` into the build (pcsx_rearmed writes it into every state
+    // header) read it from the checkout, which is at the recipe's commit, as the production build
+    // does; without this, git would describe whatever repository the build directory sits in.
+    // __DATE__ and __TIME__ (pcsx_rearmed logs its build time) come from the emulator core commit, so
+    // rebuilding the same commits gives the same bytes
+    const sourceDateEpoch = run('git', ['-C', checkout, 'log', '-1', '--format=%ct', recipe.source.commit], { capture: true }).trim();
+    const makeEnv = { ...process.env, CFLAGS: cflags, CXXFLAGS: cflags, SOURCE_DATE_EPOCH: sourceDateEpoch };
+    if (recipe.make.gitFromCheckout) {
+        makeEnv.GIT_DIR = run('git', ['-C', checkout, 'rev-parse', '--absolute-git-dir'], { capture: true }).trim();
+    }
+    run('emmake', ['make', `-j${jobs}`, '-f', recipe.make.makefile, ...recipe.make.arguments, 'AR=emar', 'RANLIB=emranlib'], {
+        cwd: makeDir,
+        env: makeEnv,
+    });
+    const builtArchive = path.join(makeDir, recipe.make.archive);
+    if (!existsSync(builtArchive)) {
+        fail(`the emulator core build did not produce ${recipe.make.archive}`);
+    }
+    // libretro makefiles name the emscripten archive .bc; em++ would read that as bitcode
+    coreArchive = path.join(buildDir, `${recipe.emulatorCore}_core.a`);
+    copyFileSync(builtArchive, coreArchive);
 }
 
 if (recipe.libretroCommon) {
@@ -123,7 +135,6 @@ if (recipe.libretroCommon) {
 }
 
 // 4. rcheevos and the native layer
-const nativeInclude = path.join(root, 'native', 'include');
 const nativeFlags = [
     '-std=c11',
     '-O2',
@@ -137,6 +148,7 @@ const nativeFlags = [
     `-DRECORE_RA_CONSOLE_ID=${recipe.raConsoleId ?? 0}`,
     `-DRECORE_EXTENSIONS="${(recipe.extensions ?? []).join(',')}"`,
     ...(recipe.defines ?? []).map((define) => `-D${define}`),
+    ...(recipe.hwRender ? ['-DRECORE_HW_RENDER'] : []),
     ...(recipe.raExtensionConsoles ? [`-DRECORE_RA_EXTENSION_CONSOLES="${recipe.raExtensionConsoles}"`] : []),
     ...(recipe.raContentConsoles ? [`-DRECORE_RA_CONTENT_CONSOLES="${recipe.raContentConsoles}"`] : []),
 ];
@@ -210,9 +222,20 @@ const linkFlags = [
     '-sEXIT_RUNTIME=0',
     `-sEXPORTED_FUNCTIONS=${JSON.stringify(['_malloc', '_free', ...exports])}`,
     `-sEXPORTED_RUNTIME_METHODS=${JSON.stringify(['FS', 'HEAPU8', 'UTF8ToString', 'stringToUTF8', 'lengthBytesUTF8'])}`,
+    // hardware rendering: the emulator core's GL calls run on the host's WebGL2 context (§6.4)
+    ...(recipe.hwRender
+        ? [
+              '-sMIN_WEBGL_VERSION=2',
+              '-sMAX_WEBGL_VERSION=2',
+              '-sGL_ENABLE_GET_PROC_ADDRESS=1',
+              `--js-library=${path.join(root, 'native', 'js', 'recore_hw.js')}`,
+          ]
+        : []),
+    // per-recipe additions (later -s settings override earlier ones)
+    ...(recipe.link ?? []),
 ];
 const jsOut = path.join(outDir, `${name}.js`);
-run('em++', [...linkFlags, ...objects, coreArchive, '-lm', '-o', jsOut]);
+run('em++', [...linkFlags, ...objects, ...(coreArchive ? [coreArchive] : []), '-lm', '-o', jsOut]);
 const wasmOut = path.join(outDir, `${name}.wasm`);
 
 let recoreCommit = 'unknown';
@@ -229,12 +252,15 @@ const manifest = {
     build: recipe.build,
     artifact: name,
     system: recipe.system,
-    source: { repository: recipe.source.repository, commit: recipe.source.commit, patches },
+    source: local
+        ? { local: recipe.source.local, commit: recoreCommit, files: recipe.source.files }
+        : { repository: recipe.source.repository, commit: recipe.source.commit, patches },
     recore: { commit: recoreCommit, dirty: recoreDirty },
     rcheevos,
     toolchain,
     profile: recipe.profile ?? 'st',
-    flags: { cflags: recipe.cflags ?? ['-O2'], defines: recipe.defines ?? [], link: linkFlags.filter((flag) => !flag.startsWith('-sEXPORTED_')) },
+    hwRender: recipe.hwRender === true,
+    flags: { cflags: recipe.cflags ?? ['-O2'], defines: recipe.defines ?? [], link: linkFlags.filter((flag) => !flag.startsWith('-sEXPORTED_')).map((flag) => flag.replace(root, '.')) },
     raConsoleId: recipe.raConsoleId ?? 0,
     ...(recipe.raContentConsoles ? { raContentConsoles: recipe.raContentConsoles } : {}),
     extensions: recipe.extensions ?? [],
