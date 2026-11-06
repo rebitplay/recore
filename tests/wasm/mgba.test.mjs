@@ -94,12 +94,15 @@ test('mgba_recore_1 boots a GBA cartridge with picture, sound, input, SRAM and d
     assert.equal(gameCounter(core.saveState()), gameCounter(state) + 90, 'the game runs on after a load');
     assert.equal(replay(), first);
 
-    // mGBA parity: after a state load the core keeps in-game saves in a temporary copy (its states
-    // carry the save), so the battery SRAM the frontend persists stays as it was until a reset.
-    // RetroArch with the same core behaves the same way.
-    const battery = Buffer.from(sram());
+    // after a state load the state's save data is the game's save, and in-game saves keep landing in
+    // the battery the frontend persists (Rebit's mgba patch; upstream masks them until a reset)
+    const counterBefore = sram()[0];
     core.runFrame();
-    assert.deepEqual(Buffer.from(sram()), battery);
+    assert.equal(sram()[0], (counterBefore + 1) & 0xff, 'the game saves into the battery after a load');
+    const atLoad = core.saveState();
+    for (let i = 0; i < 5; i += 1) core.runFrame();
+    core.loadState(atLoad);
+    assert.equal(sram()[0], gameCounter(atLoad) & 0xff, "the state's save data becomes the battery");
 
     // rollback slots restore the game exactly
     assert.equal(core.call('recore_slots_configure', 4), 0);
