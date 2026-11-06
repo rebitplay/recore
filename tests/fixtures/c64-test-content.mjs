@@ -22,14 +22,6 @@ export const C64_KEY_A = 0x0a;
 export const C64_KEY_NONE = 0x40;
 /** VIC-II colour indexes the program paints. */
 export const C64_COLOR = { idle: 6, fire: 2, up: 5, keyA: 7, port1Fire: 4 };
-/** Pepto's VIC-II palette as VICE's default renders the five colours (approximate, for tolerances). */
-export const C64_RGB = {
-    6: [0x35, 0x28, 0x79],
-    2: [0x68, 0x37, 0x2b],
-    5: [0x58, 0x8d, 0x43],
-    7: [0xb8, 0xc7, 0x6f],
-    4: [0x6f, 0x3d, 0x86],
-};
 
 /** The program as a .prg: load address, BASIC "10 SYS2061", machine code at $080D. */
 export function c64TestPrg() {
