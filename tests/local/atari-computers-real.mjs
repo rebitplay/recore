@@ -124,10 +124,11 @@ for (const coreName of ['stella2014', 'a5200', 'prosystem', 'handy', 'cap32', 'f
         games += 1;
         const boot = async () => {
             const core = await loadArtifact(artifact);
-            if (core.call('recore_init') !== 0) throw new Error('recore_init failed');
+            // before retro_init, as RetroArch and the console's host set them
             for (const [key, value] of Object.entries(OPTIONS[coreName]?.(meta.rom) ?? {})) {
                 core.withString(key, (k) => core.withString(value, (v) => core.call('recore_option_set', k, v)));
             }
+            if (core.call('recore_init') !== 0) throw new Error('recore_init failed');
             const bytes = new Uint8Array(readFileSync(path.join(directory, gameId, meta.rom)));
             const contentPath = `/content/${meta.rom}`;
             if (core.needsFile(contentPath)) {

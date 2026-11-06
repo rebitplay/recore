@@ -38,13 +38,15 @@ const PRODUCTION_OPTIONS = {
 };
 const COUNTER = cpcTestProgram().labels.get('counter');
 
-async function boot(files = { '/content/recore-test.dsk': cpcTestDisk() }, content = '/content/recore-test.dsk') {
+async function boot(files = { '/content/recore-test.dsk': cpcTestDisk() }, content = '/content/recore-test.dsk', options = PRODUCTION_OPTIONS) {
     const core = await loadArtifact(artifact);
-    assert.equal(core.call('recore_init'), 0);
-    for (const [key, value] of Object.entries(PRODUCTION_OPTIONS)) {
+    // before retro_init, as RetroArch has them (and the console's host sets them): Caprice32 picks
+    // its colour depth and pixel format in retro_init
+    for (const [key, value] of Object.entries(options)) {
         const result = core.withString(key, (k) => core.withString(value, (v) => core.call('recore_option_set', k, v)));
         assert.equal(result, 0, key);
     }
+    assert.equal(core.call('recore_init'), 0);
     // Caprice32 reads its content from the file system (need_fullpath), as on RetroArch
     for (const [file, bytes] of Object.entries(files)) core.writeFile(file, bytes);
     core.loadPath(content);
@@ -178,5 +180,16 @@ test('cap32_recore_1 plays a disk set from an M3U playlist and swaps disks', { s
     assert.equal(core.call('recore_disk_eject', 0), 0);
     assert.equal(core.call('recore_disk_index'), 1);
     frames(core, 10);
+    core.call('recore_deinit');
+});
+
+test('cap32_recore_1 with the options production uses for cartridges (6128+, 24-bit colour)', { skip }, async () => {
+    // buildRetroarchCoreConfig picks these for .cpr content; Caprice32 reads the colour depth in
+    // retro_init, so the host sets options before it (as RetroArch has them)
+    const core = await boot(undefined, undefined, { ...PRODUCTION_OPTIONS, cap32_model: '6128+ (experimental)', cap32_gfx_colors: '24bit' });
+    frames(core, 600);
+    const RETRO_PIXEL_FORMAT_XRGB8888 = 1;
+    assert.equal(core.frame().pixelFormat, RETRO_PIXEL_FORMAT_XRGB8888);
+    assert.ok(isBlue(corner(core)), `the 6128+ runs the disk too ${corner(core)}`);
     core.call('recore_deinit');
 });

@@ -42,11 +42,13 @@ const PRODUCTION_OPTIONS = {
 
 async function boot() {
     const core = await loadArtifact(artifact);
-    assert.equal(core.call('recore_init'), 0);
+    // before retro_init, as RetroArch has them (and the console's host sets them): Caprice32 picks
+    // its colour depth and pixel format in retro_init
     for (const [key, value] of Object.entries(PRODUCTION_OPTIONS)) {
         const result = core.withString(key, (k) => core.withString(value, (v) => core.call('recore_option_set', k, v)));
         assert.equal(result, 0, key);
     }
+    assert.equal(core.call('recore_init'), 0);
     core.loadContent('/content/recore-test.tap', zxTestTape());
     return core;
 }
