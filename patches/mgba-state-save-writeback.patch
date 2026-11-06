@@ -1,0 +1,14 @@
+--- a/src/platform/libretro/libretro.c
++++ b/src/platform/libretro/libretro.c
+@@ -2196,7 +2196,10 @@
+ 		_doDeferredSetup();
+ 	}
+ 	struct VFile* vfm = VFileFromConstMemory(data, size);
+-	bool success = mCoreLoadStateNamed(core, vfm, SAVESTATE_RTC);
++	/* Rebit (Recore): the save data in the state becomes the game's save, so in-game saves made
++	 * after a state load reach the battery file the frontend persists. Without SAVESTATE_SAVEDATA
++	 * mGBA masks the save into a temporary copy until the next reset. */
++	bool success = mCoreLoadStateNamed(core, vfm, SAVESTATE_SAVEDATA | SAVESTATE_RTC);
+ 	vfm->close(vfm);
+ 	return success;
+ }

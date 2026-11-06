@@ -8,14 +8,24 @@
         "checkout": "../build-cores/cores/libretro-mgba",
         "note": "Head of rebitplay/mgba, the last commit before the production 20251230 RetroArch build; save and state compatibility is proved in rebit-client e2e/recore-compat."
     },
-    "patches": [],
+    "patches": [
+        {
+            "file": "patches/mgba-state-save-writeback.patch",
+            "sha256": "4f17af7074508163248f9397b2d896445a41364d9693ed73622d9c5714ca3041",
+            "why": "Loading a state restores its save data as the game's save (SAVESTATE_SAVEDATA), so in-game saves made after a state load reach the battery file Rebit exports and uploads. Upstream masks the save into a temporary copy until reset, which lost those saves and made a cloud-state resume export an empty save. The state format is unchanged."
+        }
+    ],
     "make": {
         "makefile": "Makefile.libretro",
         "directory": ".",
         "archive": "mgba_libretro_emscripten.bc",
-        "arguments": ["platform=emscripten"]
+        "arguments": [
+            "platform=emscripten"
+        ]
     },
-    "cflags": ["-O2"],
+    "cflags": [
+        "-O2"
+    ],
     "defines": [],
     "raConsoleId": 5,
     "raExtensionConsoles": "gb:4,gbc:6,sgb:4",
