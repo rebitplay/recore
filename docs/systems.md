@@ -19,7 +19,7 @@ rcheevos.
 | ZX Spectrum | fuse | 59 (off) | RetroArch | Keyboard, tape/disk control | SW | – | 6 |
 | Amiga | puae | 35 | RetroArch | Keyboard + mouse, disk control, user Kickstart, save zip, flush hook; 20 MB WASM | SW | – | 6 |
 | PS1 | pcsx_rearmed | 12 | RetroArch | Multi-disc (M3U), analog, BIOS, rumble | SW | – | 4 |
-| MS-DOS | dosbox_pure | 26 | RetroArch | Keyboard, mouse, VFS v3, save zip, no-game boot | SW (GL optional) | **required today** (the only threaded emulator core) | 6 |
+| MS-DOS | dosbox_pure | 26 | Recore (`dosbox_pure_recore_1`, wave 6) | Keyboard, mouse, save zip (VFS v3 only for the system-folder scan and case-insensitive paths, unused by Rebit), no-game boot | SW (GL optional) | **required** (`worker-mt`, as production) | 6 |
 | NDS | melonds / melondsds | 18 (off today) | RetroArch; WASM dual builds for wireless (cooperative), Download Play (replicated) and rollback; cloud stream | Touch, layouts, mic, WFC, BIOS/firmware, `multi`, `wireless-melonds` | **WebGL2** (SW possible) | – | 3 |
 | N64 | mupen64plus | 2 (off today) | RetroArch | Analog, rumble, libco | **GL required** | libco | 5 |
 | PSP | ppsspp | 41 | RetroArch | Not audited (source not checked out) | GL | yes | 7 (retire or freeze) |

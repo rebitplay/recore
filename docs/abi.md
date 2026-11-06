@@ -220,7 +220,7 @@ In artifacts built with rcheevos (`RECORE_CAP_ACHIEVEMENTS`). The host carries t
 | 3 | `DISK_CONTROL` |
 | 4 | `KEYBOARD` |
 | 5 | `HW_RENDER` (compile-time: the artifact links WebGL2 and the `recore_hw_*` exports work) |
-| 6 | `THREADS` (dosbox_pure only; needs the `worker-mt` profile) |
+| 6 | `THREADS` (built with `RECORE_THREADS`, profile `mt`: shared memory and pthreads; needs the `worker-mt` profile and a cross-origin isolated page; dosbox_pure) |
 | 7 | `NEED_FULLPATH` |
 | 8 | `NO_GAME` |
 | 9 | `RUMBLE` |
