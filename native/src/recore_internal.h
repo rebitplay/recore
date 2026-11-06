@@ -38,6 +38,7 @@ typedef struct recore_key_queued {
     uint32_t keycode;
     uint32_t character;
     uint16_t modifiers;
+    uint32_t flags;
 } recore_key_queued;
 
 typedef struct recore_context {

@@ -193,6 +193,17 @@ static void test_input(void) {
     CHECK(recore_key_event(0, RETROK_a, 'a', 0) == RECORE_OK);
     CHECK(recore_run_frame(RECORE_RUN_ALL) == RECORE_OK);
     CHECK(stub_last_key_a() == 0);
+    /* state only: polling sees the key, the keyboard callback does not run (RetroArch outside game focus) */
+    events_before = stub_keyboard_events;
+    CHECK(recore_key_event_ex(1, RETROK_a, 'a', 0, RECORE_KEY_STATE_ONLY) == RECORE_OK);
+    CHECK(recore_key_event_ex(1, RETROK_a, 'a', 0, 2) == RECORE_E_ARGUMENT);
+    CHECK(recore_run_frame(RECORE_RUN_ALL) == RECORE_OK);
+    CHECK(stub_last_key_a() == 1);
+    CHECK(stub_keyboard_events == events_before);
+    CHECK(recore_key_event_ex(0, RETROK_a, 'a', 0, 0) == RECORE_OK);
+    CHECK(recore_run_frame(RECORE_RUN_ALL) == RECORE_OK);
+    CHECK(stub_last_key_a() == 0);
+    CHECK(stub_keyboard_events == events_before + 1);
     CHECK(recore_controller_set(1, RETRO_DEVICE_MOUSE) == RECORE_OK);
     CHECK(stub_last_port_device[1] == RETRO_DEVICE_MOUSE);
     CHECK(recore_controller_set(8, RETRO_DEVICE_MOUSE) == RECORE_E_ARGUMENT);
