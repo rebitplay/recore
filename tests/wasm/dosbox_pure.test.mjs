@@ -80,12 +80,16 @@ async function dosbox({ save = null, zip = dosTestZip() } = {}) {
     };
 }
 
-/** Runs frames until DOSBox Pure writes its save (it schedules the write about a second of DOS time after a change). */
+/**
+ * Runs frames until DOSBox Pure has written its save (it schedules the write about a second of DOS
+ * time after a change, and writes it from the DOS thread in several calls, so the file is complete
+ * once its ZIP end record is there).
+ */
 async function untilSaved(core, frames = 600) {
     for (let i = 0; i < frames; i += 1) {
         await core.frames(1);
         const save = core.saveFile();
-        if (save) return save;
+        if (save && Buffer.from(save).lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06])) >= 0) return save;
     }
     return null;
 }
