@@ -179,6 +179,9 @@ void recore_ra_unload(void);
 void recore_ra_on_reset(void);
 void recore_ra_do_frame(void);
 
+/* recore_ext_mic.c: 0 when the artifact has no microphone */
+uint32_t recore_ext_mic_sample_rate(void);
+
 /* recore_json.c: a growable string with JSON helpers */
 typedef struct recore_json {
     char *data;

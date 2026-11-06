@@ -97,6 +97,9 @@ RECORE_API uint64_t recore_capabilities(void) {
     if (R.disk_control_used) {
         capabilities |= RECORE_CAP_DISK_CONTROL;
     }
+    if (recore_ext_mic_sample_rate() > 0) {
+        capabilities |= RECORE_CAP_EXT_MIC;
+    }
     return capabilities;
 }
 

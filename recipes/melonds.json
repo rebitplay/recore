@@ -1,0 +1,60 @@
+{
+    "emulatorCore": "melonds",
+    "build": 1,
+    "system": "nintendo-ds",
+    "source": {
+        "repository": "https://github.com/rebitplay/melonDS.git",
+        "commit": "75f03e558e886df0fc83a77a3795cbd4feb09bd6",
+        "checkout": "../build-cores/cores/recore-melonds",
+        "note": "The commit of production's melonds_libretro_wfc_2 (WFC + microphone). With melonds_wfc_online disabled it is the production single-player core melonds_libretro_20261028 (d47ffa8): the WFC commits only add that option, libslirp and the proxy transport, so one artifact covers both and states and saves are the same."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "melonds_libretro_emscripten.bc",
+        "arguments": [
+            "-f",
+            "../../../recipes/melonds.mk",
+            "platform=emscripten",
+            "STATIC_LINKING=1",
+            "GIT_VERSION=\" 75f03e5\"",
+            "PERF_FLAGS=-O3 -flto -msimd128 -DMELONDS_WEBGL"
+        ]
+    },
+    "libretroCommon": {
+        "directory": "src/libretro/libretro-common",
+        "sources": [
+            "compat/compat_posix_string.c",
+            "compat/compat_strcasestr.c",
+            "compat/compat_strl.c",
+            "compat/fopen_utf8.c",
+            "encodings/encoding_utf.c",
+            "file/file_path.c",
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "streams/memory_stream.c",
+            "string/stdstring.c",
+            "vfs/vfs_implementation.c"
+        ]
+    },
+    "cflags": [
+        "-O3",
+        "-flto",
+        "-msimd128",
+        "-DMELONDS_WEBGL"
+    ],
+    "defines": [
+        "RECORE_MIC_PUSH=rebit_mic_push",
+        "RECORE_MIC_SET_ACTIVE=rebit_mic_set_active",
+        "RECORE_MIC_SAMPLE_RATE=44100"
+    ],
+    "raConsoleId": 18,
+    "achievements": false,
+    "profile": "st",
+    "extensions": [
+        "mic"
+    ],
+    "makeNote": "melonds.mk drops the Makefile's own -O3 -fno-tree-vectorize and -fPIC like production's core.mk; GIT_VERSION is the version string production reports (\"0.9.3 75f03e5\"), which the export would otherwise take from the Recore checkout. HAVE_OPENGL stays off: software renderer only until Recore has hardware rendering.",
+    "achievementsNote": "Production's RetroArch melonDS build has no RetroAchievements (HAVE_CHEEVOS=0), so neither does this artifact."
+}

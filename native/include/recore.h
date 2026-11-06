@@ -36,6 +36,8 @@
 #define RECORE_CAP_NEED_FULLPATH (1ull << 7)
 #define RECORE_CAP_NO_GAME (1ull << 8)
 #define RECORE_CAP_RUMBLE (1ull << 9)
+/* Extension bits (32+), in the order docs/abi.md lists them; names also in recore_info_json */
+#define RECORE_CAP_EXT_MIC (1ull << 33)
 
 /* Flags for recore_run_frame */
 #define RECORE_RUN_VIDEO (1u << 0)
@@ -173,6 +175,13 @@ RECORE_API void recore_set_language(uint32_t language);
 /* Returns the oldest queued event, or NULL. It stays valid until recore_event_pop. */
 RECORE_API const recore_event *recore_event_next(void);
 RECORE_API void recore_event_pop(void);
+
+/* ---- Microphone extension `mic` (RECORE_CAP_EXT_MIC) ----
+ * Mono S16 PCM at the rate recore_info_json reports as "micSampleRate". The emulator core reads
+ * it while active; set_active(0) stops it and drops what is queued. Both return or do nothing
+ * with RECORE_E_UNSUPPORTED in artifacts without a microphone. */
+RECORE_API int recore_ext_mic_push(const int16_t *pcm, uint32_t frames);
+RECORE_API int recore_ext_mic_set_active(uint32_t active);
 
 /* ---- RetroAchievements (only in artifacts built with RECORE_ENABLE_RCHEEVOS) ---- */
 RECORE_API int recore_ra_set_enabled(int enabled);

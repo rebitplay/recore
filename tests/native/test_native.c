@@ -17,6 +17,8 @@ void stub_set_dupe_next(bool dupe);
 void stub_set_audio(double sample_rate, unsigned frames_per_run);
 int stub_cheats_set(void);
 const char *stub_disk_path(unsigned index);
+int stub_mic_frames(void);
+int16_t stub_mic_last(void);
 extern unsigned stub_last_port_device[8];
 extern int stub_keyboard_events;
 
@@ -357,6 +359,21 @@ static void test_no_hw_render(void) {
     CHECK(recore_frame()->hw_rendered == 0);
 }
 
+static void test_mic_extension(void) {
+    CHECK((recore_capabilities() & RECORE_CAP_EXT_MIC) != 0);
+    CHECK(strstr(recore_info_json(), "\"micSampleRate\":44100") != NULL);
+    const int16_t pcm[3] = {100, -200, 300};
+    CHECK(recore_ext_mic_push(NULL, 3) == RECORE_E_ARGUMENT);
+    CHECK(recore_ext_mic_push(pcm, 3) == RECORE_OK);
+    CHECK(stub_mic_frames() == 0); /* inactive: the core drops it */
+    CHECK(recore_ext_mic_set_active(1) == RECORE_OK);
+    CHECK(recore_ext_mic_push(pcm, 3) == RECORE_OK);
+    CHECK(recore_ext_mic_push(pcm, 0) == RECORE_OK);
+    CHECK(stub_mic_frames() == 3 && stub_mic_last() == 300);
+    CHECK(recore_ext_mic_set_active(0) == RECORE_OK);
+    CHECK(stub_mic_frames() == 0);
+}
+
 static void test_reload_and_deinit(void) {
     recore_unload();
     CHECK(recore_is_loaded() == 0);
@@ -386,7 +403,9 @@ int main(void) {
     test_ra_console_by_content();
     test_disk_control();
     test_no_hw_render();
+    test_mic_extension();
     test_reload_and_deinit();
+    CHECK(recore_ext_mic_push((const int16_t *)"\0\0", 1) == RECORE_E_STATE); /* after deinit */
     if (g_failures) {
         fprintf(stderr, "%d of %d checks failed\n", g_failures, g_checks);
         return 1;

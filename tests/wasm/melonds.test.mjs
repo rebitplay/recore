@@ -1,0 +1,402 @@
+/*
+ * Headless test of melonds_recore_<build> in Node: node --test 'tests/wasm/*.test.mjs'
+ *
+ * Committed part: the generated DS test cartridge (tests/fixtures/nds-test-rom.mjs) with melonDS's
+ * own FreeBIOS and firmware. With REBIT_FIXTURES=/tmp/rt-fixtures it also boots with the BIOS
+ * files production serves (bios/nds/), loads every production state and save in
+ * melonds/<gameId>/ and measures a heavy game. Those files never enter the repository.
+ */
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+    NDS_TEST_BOTTOM,
+    NDS_TEST_PRESSED,
+    NDS_TEST_SAVE_BYTES,
+    NDS_TEST_SHARED_OFFSET,
+    NDS_TEST_TOP,
+    ndsTestRom,
+} from '../fixtures/nds-test-rom.mjs';
+import { decodeRetroArchState } from '../local/retroarch-state.mjs';
+import { loadArtifact } from './harness.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const artifact = path.join(root, 'build/out/melonds_recore_1.js');
+const fixtures = process.env.REBIT_FIXTURES;
+const biosDir = fixtures ? path.join(fixtures, 'bios/nds') : null;
+const gamesDir = fixtures ? path.join(fixtures, 'melonds') : null;
+const haveBios = !!biosDir && existsSync(biosDir);
+const haveGames = !!gamesDir && existsSync(gamesDir);
+
+const RETRO_MEMORY_SYSTEM_RAM = 2;
+const JOYPAD = { b: 0, y: 1, select: 2, start: 3, up: 4, down: 5, left: 6, right: 7, a: 8, x: 9, l: 10, r: 11, l2: 12, r2: 13 };
+const CAP_EXT_MIC = 1n << 33n;
+const PORT_BYTES = 44;
+/** What production passes as BIOS files (core-utils.ts MELONDS_BIOS), under the same names. */
+const PRODUCTION_BIOS = ['biosnds7.rom', 'biosnds9.rom', 'firmware.bin', 'BIOSGBA.ROM', 'key.cfg'];
+
+/** BGR555 → the XRGB8888 melonDS shows (5-bit channels widened by melonDS's 6-bit path). */
+function rgb(bgr555) {
+    return [(bgr555 & 0x1f) << 3, ((bgr555 >> 5) & 0x1f) << 3, ((bgr555 >> 10) & 0x1f) << 3];
+}
+
+function close(actual, expected, tolerance = 8) {
+    return actual.every((value, index) => Math.abs(value - expected[index]) <= tolerance);
+}
+
+async function melonds({ options = {}, bios = false, save = null, name = 'recore-test' } = {}) {
+    const core = await loadArtifact(artifact);
+    const { FS } = core.module;
+    assert.equal(core.call('recore_init'), 0);
+    const withString = (value, fn) => {
+        const bytes = core.module.lengthBytesUTF8(value) + 1;
+        const pointer = core.call('recore_alloc', bytes);
+        core.module.stringToUTF8(value, pointer, bytes);
+        try {
+            return fn(pointer);
+        } finally {
+            core.call('recore_free', pointer);
+        }
+    };
+    const setOption = (key, value) => withString(key, (k) => withString(value, (v) => core.call('recore_option_set', k, v)));
+    // the console's settings for melonDS (use-emulator.ts buildRetroarchCoreConfig)
+    for (const [key, value] of Object.entries({ melonds_touch_mode: 'Touch', ...options })) {
+        assert.equal(setOption(key, value), 0, `${key}=${value}`);
+    }
+    if (bios) for (const file of PRODUCTION_BIOS) FS.writeFile(`/system/${file}`, readFileSync(path.join(biosDir, file)));
+    if (save) FS.writeFile(`/saves/${name}.sav`, save);
+    const view = () => new DataView(core.module.HEAPU8.buffer);
+    const port = () => core.call('recore_input_block');
+    return {
+        ...core,
+        FS,
+        setOption,
+        press(...buttons) {
+            core.setButtons(0, buttons.reduce((mask, button) => mask | (1 << JOYPAD[button]), 0));
+        },
+        /** RETRO_DEVICE_POINTER over the whole picture, -0x7fff..0x7fff */
+        touch(x, y, pressed = true) {
+            const base = port();
+            view().setInt16(base + 20, x, true);
+            view().setInt16(base + 22, y, true);
+            view().setUint16(base + 24, pressed ? 1 : 0, true);
+        },
+        release() {
+            view().setUint16(port() + 24, 0, true);
+        },
+        frames(count, flags) {
+            for (let i = 0; i < count; i += 1) core.runFrame(flags);
+        },
+        shared() {
+            const ram = core.memory(RETRO_MEMORY_SYSTEM_RAM);
+            const v = new DataView(ram.buffer, ram.byteOffset + NDS_TEST_SHARED_OFFSET);
+            return {
+                frames: v.getUint32(0, true),
+                keys: v.getUint16(4, true),
+                save: [v.getUint8(8), v.getUint8(9)],
+                savesWritten: v.getUint8(0x0a),
+                penDown: (v.getUint16(0x10, true) & 0x40) === 0,
+                touchX: v.getUint16(0x12, true) >> 4,
+                touchY: v.getUint16(0x14, true) >> 4,
+                micPeak: v.getUint16(0x18, true),
+            };
+        },
+        resetMicPeak() {
+            const pointer = core.call('recore_memory_data', RETRO_MEMORY_SYSTEM_RAM);
+            view().setUint16(pointer + NDS_TEST_SHARED_OFFSET + 0x18, 0, true);
+        },
+        micPush(samples) {
+            const pointer = core.call('recore_alloc', samples.length * 2);
+            new Int16Array(core.module.HEAPU8.buffer, pointer, samples.length).set(samples);
+            const result = core.call('recore_ext_mic_push', pointer, samples.length);
+            core.call('recore_free', pointer);
+            return result;
+        },
+        saveFile: (file = `/saves/${name}.sav`) => (FS.analyzePath(file).exists ? FS.readFile(file) : null),
+        load(rom = ndsTestRom(), file = `/content/${name}.nds`) {
+            core.loadContent(file, rom);
+        },
+    };
+}
+
+/** Runs frames until melonDS writes the save file (it waits about 3 s of wall time after the game's last write). */
+async function untilSaveWritten(core, file, previous, timeoutMs = 8000) {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+        core.frames(2);
+        const now = core.saveFile(file);
+        if (now && (!previous || Buffer.compare(Buffer.from(now), Buffer.from(previous)) !== 0)) return now;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return core.saveFile(file);
+}
+
+test('melonds_recore_1 describes itself', { skip: !existsSync(artifact) }, async () => {
+    const core = await melonds();
+    const info = core.info();
+    assert.equal(info.emulatorCore, 'melonds');
+    assert.equal(info.libraryName, 'melonDS');
+    assert.equal(info.libraryVersion, '0.9.3 75f03e5', 'the version production reports');
+    assert.equal(info.raConsoleId, 18);
+    assert.deepEqual(info.extensions, ['mic']);
+    assert.equal(info.micSampleRate, 44100);
+    assert.ok((BigInt(core.call('recore_capabilities')) & CAP_EXT_MIC) !== 0n);
+    assert.equal(info.needFullpath, false);
+    assert.equal(core.needsFile('/content/game.nds'), false, 'melonDS takes the game from memory');
+    const options = core.options().options;
+    const option = (key) => options.find((entry) => entry.key === key);
+    assert.equal(option('melonds_wfc_online')?.default, 'disabled');
+    assert.equal(option('melonds_screen_layout')?.default, 'Top/Bottom');
+    assert.equal(option('melonds_opengl_renderer'), undefined, 'software renderer only (no OpenGL in this artifact)');
+    core.call('recore_deinit');
+});
+
+test('the DS test cartridge: picture on both screens, buttons, sound, touch, microphone, saves', { skip: !existsSync(artifact) }, async () => {
+    const save = new Uint8Array(NDS_TEST_SAVE_BYTES).fill(0xff);
+    save[0] = 0x52;
+    save[1] = 0x2a;
+    const core = await melonds({ save });
+    core.load();
+
+    const av = core.av();
+    assert.ok(av.fps > 59.89 && av.fps < 59.9, `fps ${av.fps}`);
+    assert.equal(av.sampleRate, 32768);
+    assert.equal(av.baseWidth, 256);
+    assert.equal(av.baseHeight, 384);
+
+    core.frames(30);
+    let frame = core.frame();
+    assert.equal(frame.width, 256);
+    assert.equal(frame.height, 384);
+    assert.ok(close(core.pixel(frame, 128, 96), rgb(NDS_TEST_TOP)), `top ${core.pixel(frame, 128, 96)}`);
+    assert.ok(close(core.pixel(frame, 128, 288), rgb(NDS_TEST_BOTTOM)), `bottom ${core.pixel(frame, 128, 288)}`);
+    const shared = core.shared();
+    assert.ok(shared.frames >= 28 && shared.frames <= 30, `the game counts frames (${shared.frames})`);
+    assert.deepEqual(shared.save, [0x52, 0x2a], 'the game read the save from /saves/<rom>.sav');
+
+    // buttons
+    core.press('a');
+    core.frames(2);
+    frame = core.frame();
+    assert.ok(close(core.pixel(frame, 128, 96), rgb(NDS_TEST_PRESSED)), 'A turns the upper screen green');
+    assert.equal(core.shared().keys & 1, 0);
+    core.press();
+    core.frames(2);
+    assert.ok(close(core.pixel(core.frame(), 128, 96), rgb(NDS_TEST_TOP)));
+
+    // sound: the square wave on channel 8
+    core.call('recore_audio_clear');
+    core.frames(10);
+    assert.ok(core.audioPeak() > 4000, 'the square wave is audible');
+
+    // touch: the pointer over the lower half is the touch screen; the upper half is not
+    core.touch(0, 0x4000);
+    core.frames(3);
+    let touch = core.shared();
+    assert.ok(touch.penDown, 'pen down');
+    assert.equal(touch.touchX, 128);
+    assert.equal(touch.touchY, 96);
+    core.touch(-0x7fff, 0x7fff);
+    core.frames(3);
+    touch = core.shared();
+    assert.equal(touch.touchX, 0);
+    assert.equal(touch.touchY, 191);
+    core.release();
+    core.frames(3);
+    assert.equal(core.shared().penDown, false, 'pen up');
+    core.touch(0, -0x4000);
+    core.frames(3);
+    assert.equal(core.shared().penDown, false, 'the upper screen is not touchable');
+    core.release();
+
+    // microphone (the `mic` extension): 44.1 kHz mono reaches the DS microphone while active
+    const tone = Int16Array.from({ length: 735 }, (_, i) => Math.round(Math.sin(i / 8) * 12000));
+    core.resetMicPeak();
+    assert.equal(core.micPush(tone), 0);
+    core.frames(3);
+    assert.ok(core.shared().micPeak < 16, 'inactive: the core ignores pushed PCM');
+    assert.equal(core.call('recore_ext_mic_set_active', 1), 0);
+    for (let i = 0; i < 5; i += 1) {
+        core.micPush(tone);
+        core.runFrame();
+    }
+    const peak = core.shared().micPeak;
+    assert.ok(peak > 600 && peak <= 760, `the game hears the tone (${peak}, ${12000 >> 4} expected)`);
+    assert.equal(core.call('recore_ext_mic_set_active', 0), 0);
+    core.resetMicPeak();
+    core.frames(3);
+    assert.ok(core.shared().micPeak < 16, 'silence after the microphone stops');
+
+    // the in-game save: START writes 'R' and the frame counter; melonDS writes /saves/<rom>.sav
+    const before = core.saveFile();
+    core.press('start');
+    core.frames(2);
+    core.press();
+    const counter = core.shared().frames;
+    assert.equal(core.shared().savesWritten, 1);
+    const written = await untilSaveWritten(core, undefined, before);
+    assert.equal(written.length, NDS_TEST_SAVE_BYTES);
+    assert.equal(written[0], 0x52);
+    assert.ok(Math.abs(written[1] - (counter & 0xff)) <= 2, `save byte 1 ${written[1]} ≈ frame ${counter & 0xff}`);
+    assert.ok(written.subarray(2).every((byte) => byte === 0xff), 'the rest of the save is untouched');
+    core.call('recore_deinit');
+});
+
+test('test cartridge: states, determinism and rollback slots', { skip: !existsSync(artifact) }, async () => {
+    const core = await melonds();
+    core.load();
+    core.frames(20);
+    const state = core.saveState();
+    assert.equal(state.length, core.call('recore_state_size'));
+    assert.equal(String.fromCharCode(...state.subarray(0, 4)), 'MELN');
+    const script = (i) => (i % 7 < 3 ? ['a'] : i % 11 === 0 ? ['start'] : []);
+    const replay = () => {
+        core.loadState(state);
+        for (let i = 0; i < 90; i += 1) {
+            core.press(...script(i));
+            core.runFrame();
+        }
+        return [core.stateHash(), core.shared().frames];
+    };
+    const [hash, frames] = replay();
+    assert.ok(frames >= 100 && frames <= 112, `the game ran on from the state (${frames})`);
+    assert.deepEqual(replay(), [hash, frames], 'same inputs from the same state give the same state');
+    core.press();
+
+    assert.equal(core.call('recore_slots_configure', 4), 0);
+    assert.equal(core.call('recore_slot_save', 2), 0);
+    const atSave = core.stateHash();
+    const framesAtSave = core.shared().frames;
+    core.frames(15);
+    assert.notEqual(core.stateHash(), atSave);
+    assert.equal(core.call('recore_slot_load', 2), 0);
+    assert.equal(core.stateHash(), atSave, 'the slot restores the whole state');
+    assert.equal(core.shared().frames, framesAtSave);
+    core.call('recore_deinit');
+});
+
+test('screen layouts: the picture and the touch area follow melonds_screen_layout', { skip: !existsSync(artifact) }, async () => {
+    const layouts = [
+        // layout, size, where the lower (touch) screen is, a pointer at its centre
+        ['Bottom/Top', 256, 384, [128, 96], [0, -0x4000]],
+        ['Left/Right', 512, 192, [384, 96], [0x4000, 0]],
+        ['Right/Left', 512, 192, [128, 96], [-0x4000, 0]],
+        ['Bottom Only', 256, 192, [128, 96], [0, 0]],
+    ];
+    for (const [layout, width, height, [bx, by], [px, py]] of layouts) {
+        const core = await melonds({ options: { melonds_screen_layout: layout } });
+        core.load();
+        core.frames(10);
+        const frame = core.frame();
+        assert.deepEqual([frame.width, frame.height], [width, height], layout);
+        assert.ok(close(core.pixel(frame, bx, by), rgb(NDS_TEST_BOTTOM)), `${layout}: lower screen at ${bx},${by}`);
+        core.touch(px, py);
+        core.frames(3);
+        const touch = core.shared();
+        assert.ok(touch.penDown, `${layout}: touch`);
+        assert.equal(touch.touchX, 128, layout);
+        assert.equal(touch.touchY, 96, layout);
+        core.call('recore_deinit');
+    }
+});
+
+test('the test cartridge boots with the BIOS files production serves', { skip: !existsSync(artifact) || !haveBios }, async () => {
+    const core = await melonds({ bios: true });
+    core.load();
+    core.frames(30);
+    const frame = core.frame();
+    assert.ok(close(core.pixel(frame, 128, 96), rgb(NDS_TEST_TOP)));
+    assert.ok(close(core.pixel(frame, 128, 288), rgb(NDS_TEST_BOTTOM)));
+    // production names them biosnds7.rom/biosnds9.rom; this melonDS looks for bios7.bin/bios9.bin,
+    // so it runs FreeBIOS with the real firmware, exactly as production RetroArch does
+    assert.ok(core.logs.some((line) => line.includes('ARM9 BIOS not found. Loading FreeBIOS.')));
+    assert.ok(core.logs.some((line) => line.includes('FW: USER0 CRC16 = GOOD')), 'the real firmware is used');
+    core.call('recore_deinit');
+});
+
+const games = haveGames
+    ? readdirSync(gamesDir)
+          .filter((id) => existsSync(path.join(gamesDir, id, 'meta.json')))
+          .map((id) => ({ id, dir: path.join(gamesDir, id), meta: JSON.parse(readFileSync(path.join(gamesDir, id, 'meta.json'), 'utf8')) }))
+    : [];
+
+function distinctColors(core, frame, y0, y1) {
+    const colors = new Set();
+    for (let y = y0; y < y1; y += 6) for (let x = 0; x < frame.width; x += 5) colors.add(core.pixel(frame, x, y).join());
+    return colors.size;
+}
+
+for (const game of games) {
+    test(`production saves and states: ${game.meta.name}`, { skip: !existsSync(artifact) || !haveBios }, async () => {
+        const base = game.meta.rom.replace(/\.[^.]+$/, '');
+        const sramEntry = game.meta.saves.find((entry) => entry.type === 'sram');
+        const sram = sramEntry ? readFileSync(path.join(game.dir, sramEntry.file)) : null;
+        const core = await melonds({ bios: true, save: sram, name: base });
+        core.load(readFileSync(path.join(game.dir, game.meta.rom)), `/content/${game.meta.rom}`);
+        core.frames(120);
+        // the save restores and exports unchanged while the game has not written it
+        if (sram) {
+            const exported = core.saveFile();
+            assert.ok(exported && Buffer.from(exported).equals(sram), 'the save exports exactly as it was restored');
+        }
+        for (const entry of game.meta.saves.filter((save) => save.type === 'state')) {
+            const { core: raw } = decodeRetroArchState(readFileSync(path.join(game.dir, entry.file)));
+            core.loadState(raw);
+            core.call('recore_audio_clear');
+            core.frames(240);
+            const frame = core.frame();
+            const top = distinctColors(core, frame, 0, 192);
+            const bottom = distinctColors(core, frame, 192, 384);
+            assert.ok(top > 1 || bottom > 1, `${entry.file}: a picture (${top}/${bottom} colours)`);
+            assert.equal(core.call('recore_state_size'), raw.length, `${entry.file}: same state size as production`);
+        }
+        core.call('recore_deinit');
+    });
+}
+
+const heavy = games.find((game) => /Platinum/.test(game.meta.name)) ?? games.find((game) => /Kingdom Hearts/.test(game.meta.name));
+test('frame time on a heavy game', { skip: !existsSync(artifact) || !haveBios || !heavy }, async () => {
+    const core = await melonds({ bios: true, name: heavy.meta.rom.replace(/\.[^.]+$/, '') });
+    core.load(readFileSync(path.join(heavy.dir, heavy.meta.rom)), `/content/${heavy.meta.rom}`);
+    const states = heavy.meta.saves.filter((save) => save.type === 'state');
+    const results = [];
+    for (const entry of states) {
+        core.loadState(decodeRetroArchState(readFileSync(path.join(heavy.dir, entry.file))).core.slice());
+        core.frames(30);
+        const started = performance.now();
+        for (let i = 0; i < 300; i += 1) {
+            core.runFrame();
+            core.call('recore_audio_clear');
+        }
+        results.push((performance.now() - started) / 300);
+    }
+    // reported, not asserted: shared CI and workstation load make wall-clock limits flaky
+    console.log(`${heavy.meta.name}: ${results.map((ms) => ms.toFixed(2)).join(', ')} ms per frame`);
+
+    // determinism on a real game: the same inputs from a production state give the same state.
+    // melonDS's RTC reads the host clock (time()), so the clock is held still, as a netplay
+    // runtime would have to; with it running, a game that reads the RTC drifts at each second.
+    // The oldest state is used: Platinum's newest one stands in the Union Room, where melonDS's DS
+    // wireless (MP sockets) makes runs differ from one replay to the next, on RetroArch as well.
+    const realNow = Date.now;
+    const now = realNow();
+    Date.now = () => now;
+    try {
+        const state = decodeRetroArchState(readFileSync(path.join(heavy.dir, states.at(-1).file))).core.slice();
+        const replay = () => {
+            core.loadState(state);
+            for (let i = 0; i < 120; i += 1) {
+                core.press(...(i % 20 < 5 ? ['down'] : []));
+                core.runFrame();
+            }
+            return core.stateHash();
+        };
+        assert.equal(replay(), replay());
+    } finally {
+        Date.now = realNow;
+    }
+    core.call('recore_deinit');
+});

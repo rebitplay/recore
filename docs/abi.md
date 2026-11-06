@@ -225,6 +225,21 @@ In artifacts built with rcheevos (`RECORE_CAP_ACHIEVEMENTS`). The host carries t
 | 8 | `NO_GAME` |
 | 9 | `RUMBLE` |
 | 32+ | Extensions: `multi`, `mic`, `link-mgba`, `wireless-melonds`, `vice-trailer` (names in `recore_info_json`) |
+| 33 | `EXT_MIC`: the `mic` extension below (melonds) |
+
+## Microphone extension `mic`
+
+In artifacts whose recipe names the emulator core's microphone entry points (`RECORE_MIC_PUSH`,
+`RECORE_MIC_SET_ACTIVE`, `RECORE_MIC_SAMPLE_RATE`); `recore_info_json` lists `"mic"` in
+`extensions` and gives the rate as `micSampleRate` (0 without a microphone).
+
+| Export | Notes |
+| --- | --- |
+| `int recore_ext_mic_push(const int16_t *pcm, uint32_t frames)` | Mono S16 PCM at `micSampleRate`; the emulator core keeps what it can (melonDS: 250 ms) and reads it while active |
+| `int recore_ext_mic_set_active(uint32_t active)` | Starts or stops the microphone; stopping drops queued PCM |
+
+Both return `RECORE_E_UNSUPPORTED` in artifacts without a microphone and `RECORE_E_STATE` before
+`recore_init`. Microphone input is never part of states.
 
 ## Planned additions (additive within `recore-abi-1`)
 
@@ -232,9 +247,6 @@ Not built yet; they arrive with the waves that need them, as new exports:
 
 - **Save flush** (wave 6 computer cores): `int recore_saves_flush(void)`, an emulator-core-specific
   flush before packing `/saves/`.
-- **Microphone extension `mic`** (NDS, wave 3): `int recore_ext_mic_push(const int16_t *pcm,
-  uint32_t frames)` (mono PCM at the rate the emulator core asked for) and
-  `void recore_ext_mic_set_active(uint32_t active)`.
 
 ## Migration from `retro_lockstep`
 
