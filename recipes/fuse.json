@@ -1,0 +1,30 @@
+{
+    "emulatorCore": "fuse",
+    "build": 1,
+    "system": "zx-spectrum",
+    "source": {
+        "repository": "https://github.com/rebitplay/fuse-libretro.git",
+        "commit": "f527427274c9f07175f4662454ef1d05e4fd1972",
+        "checkout": "../build-cores/cores/libretro-fuse",
+        "note": "The commit production's RetroArch build was made from (its manifest's source.commit on f.rebit.cc)."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "fuse_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 59,
+    "achievements": false,
+    "profile": "st",
+    "extensions": []
+}

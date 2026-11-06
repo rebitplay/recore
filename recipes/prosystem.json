@@ -1,0 +1,30 @@
+{
+    "emulatorCore": "prosystem",
+    "build": 1,
+    "system": "atari-7800",
+    "source": {
+        "repository": "https://github.com/rebitplay/prosystem-libretro.git",
+        "commit": "8a88014287c7a01cd568067e5a557d0a2b2a051f",
+        "checkout": "../build-cores/cores/libretro-prosystem",
+        "note": "The commit production's RetroArch build was made from (its manifest's source.commit on f.rebit.cc)."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "prosystem_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 51,
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}

@@ -155,7 +155,7 @@ void recore_input_apply_queued_keys(void) {
                 R.key_state[key->keycode / 32u] &= ~bit;
             }
         }
-        if (R.keyboard_callback) {
+        if (R.keyboard_callback && !(key->flags & RECORE_KEY_STATE_ONLY)) {
             R.keyboard_callback(key->down, key->keycode, key->character, key->modifiers);
         }
     }
@@ -184,7 +184,11 @@ RECORE_API int recore_controller_set(uint32_t port, uint32_t device) {
 }
 
 RECORE_API int recore_key_event(uint32_t down, uint32_t keycode, uint32_t character, uint32_t modifiers) {
-    if (keycode >= RETROK_LAST || modifiers > UINT16_MAX) {
+    return recore_key_event_ex(down, keycode, character, modifiers, 0);
+}
+
+RECORE_API int recore_key_event_ex(uint32_t down, uint32_t keycode, uint32_t character, uint32_t modifiers, uint32_t flags) {
+    if (keycode >= RETROK_LAST || modifiers > UINT16_MAX || (flags & ~RECORE_KEY_STATE_ONLY)) {
         return RECORE_E_ARGUMENT;
     }
     if (R.key_queue_count == RECORE_KEY_QUEUE) {
@@ -195,5 +199,6 @@ RECORE_API int recore_key_event(uint32_t down, uint32_t keycode, uint32_t charac
     key->keycode = keycode;
     key->character = character;
     key->modifiers = (uint16_t)modifiers;
+    key->flags = flags;
     return RECORE_OK;
 }

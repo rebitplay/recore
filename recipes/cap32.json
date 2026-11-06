@@ -1,0 +1,42 @@
+{
+    "emulatorCore": "cap32",
+    "build": 1,
+    "system": "amstrad-cpc",
+    "source": {
+        "repository": "https://github.com/rebitplay/libretro-cap32.git",
+        "commit": "e2d3b9423daea62bdea7f22d6dd013a373bc3588",
+        "checkout": "../build-cores/cores/libretro-cap32",
+        "note": "The commit production's RetroArch build was made from (its manifest's source.commit on f.rebit.cc)."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "cap32_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro-common",
+        "sources": [
+            "file/file_path.c",
+            "string/stdstring.c",
+            "compat/compat_strl.c",
+            "encodings/encoding_utf.c",
+            "time/rtime.c",
+            "memmap/memalign.c"
+        ],
+        "note": "The emulator core's own libretro-common, the files its Makefile builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 37,
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}

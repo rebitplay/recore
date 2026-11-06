@@ -87,6 +87,13 @@ RECORE_API recore_av_info *recore_av(void);
 RECORE_API recore_port_input *recore_input_block(void);
 RECORE_API int recore_controller_set(uint32_t port, uint32_t device);
 RECORE_API int recore_key_event(uint32_t down, uint32_t keycode, uint32_t character, uint32_t modifiers);
+/*
+ * recore_key_event with flags. RECORE_KEY_STATE_ONLY: the key is held or released for
+ * RETRO_DEVICE_KEYBOARD polling, but the emulator core's keyboard callback is not called (what
+ * RetroArch does with the press of a key bound to the RetroPad or a hotkey outside game focus).
+ */
+#define RECORE_KEY_STATE_ONLY 1u
+RECORE_API int recore_key_event_ex(uint32_t down, uint32_t keycode, uint32_t character, uint32_t modifiers, uint32_t flags);
 RECORE_API void recore_set_target_refresh_rate(double hz);
 /* The audio device's rate, answered to GET_TARGET_SAMPLE_RATE (default 48000). Set before loading. */
 RECORE_API void recore_set_target_sample_rate(uint32_t rate);

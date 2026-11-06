@@ -82,6 +82,7 @@ typedef struct recore_av_info {
 | `recore_av_info *recore_av(void)` | Current AV info |
 | `int recore_controller_set(uint32_t port, uint32_t device)` | `retro_set_controller_port_device` |
 | `int recore_key_event(uint32_t down, uint32_t keycode, uint32_t character, uint32_t modifiers)` | Queued, applied in order at frame start |
+| `int recore_key_event_ex(uint32_t down, uint32_t keycode, uint32_t character, uint32_t modifiers, uint32_t flags)` | Same, with flags. `RECORE_KEY_STATE_ONLY` (1): the key state for `RETRO_DEVICE_KEYBOARD` polling changes, but the keyboard callback is not called, as RetroArch does with the press of a RetroPad-bound key outside game focus (wave 6) |
 | `void recore_set_target_refresh_rate(double hz)` | Answers `GET_TARGET_REFRESH_RATE` |
 | `void recore_set_target_sample_rate(uint32_t rate)` | Answers `GET_TARGET_SAMPLE_RATE` (default 48000); set before loading |
 | `void recore_set_fast_forward_ratio(float ratio)` | The rate reported by `GET_THROTTLE_STATE` while fast-forwarding |
