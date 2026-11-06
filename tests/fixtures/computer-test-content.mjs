@@ -2,7 +2,8 @@
  * Generated Amstrad CPC and ZX Spectrum test content (no commercial content), in the formats
  * players upload: a CPC disk image (.dsk) that Caprice32 autoruns, and a ZX Spectrum tape (.tap)
  * that Fuse auto-loads. Both programs:
- * - colour the screen blue at power-on, red while Space (CPC: Space or joystick fire) is held, and
+ * - colour the screen (CPC: ink 0 and border; Spectrum: paper and border) blue at power-on, red
+ *   while Space (CPC: Space or joystick fire) is held, and
  *   green once it has been pressed (a latch in RAM, so a state shows where it came from);
  * - play a tone;
  * - count frames in RAM.
@@ -63,7 +64,10 @@ const DJNZ = 0x10;
 
 export const ZX_TEST_CODE = 0x8000;
 
-/** The machine code: border blue (1), red (2) while Space is held, then green (4); a beeper tone every frame. */
+/**
+ * The machine code: border and paper blue (1), red (2) while Space is held, then green (4); a beeper
+ * tone every frame.
+ */
 export function zxTestProgram() {
     return assembleZ80(ZX_TEST_CODE, (a) => {
         a.b(0xfb); //                      EI
@@ -86,6 +90,12 @@ export function zxTestProgram() {
         a.b(0x3e, 0x04); //                LD A,4 (green)
         a.label('colour');
         a.b(0x32, 'border'); //            LD (border),A
+        a.b(0x87, 0x87, 0x87); //          ADD A,A (x3): the paper colour
+        a.b(0x21, 0x00, 0x58); //          LD HL,$5800 (attributes)
+        a.b(0x11, 0x01, 0x58); //          LD DE,$5801
+        a.b(0x01, 0xff, 0x02); //          LD BC,767
+        a.b(0x77, 0xed, 0xb0); //          LD (HL),A: LDIR
+        a.b(0x3a, 'border'); //            LD A,(border)
         a.b(0x06, 64); //                  LD B,64 half waves
         a.label('tone');
         a.b(0xee, 0x10); //                XOR $10 (beeper)
