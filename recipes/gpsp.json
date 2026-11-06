@@ -1,0 +1,28 @@
+{
+    "emulatorCore": "gpsp",
+    "build": 1,
+    "system": "game-boy-advance",
+    "source": {
+        "repository": "https://github.com/rebitplay/gpsp.git",
+        "commit": "82d7496a89872a047b8f0348889f1c00d578ea85",
+        "checkout": "../build-cores/cores/recore-gpsp",
+        "note": "Head of rebitplay/gpsp#rebit (build-cores setup-cores.sh), the commit production's gpsp_libretro.wasm reports (library_version \"v1.1.0-82d7496\"). Makefile platform=emscripten: the interpreter (no dynarec on the web), built-in open-source BIOS unless /system/gba_bios.bin exists (production passes none)."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "gpsp_libretro_emscripten.bc",
+        "arguments": ["platform=emscripten", "STATIC_LINKING=1"],
+        "gitFromCheckout": true
+    },
+    "cflags": ["-O3", "-flto"],
+    "defines": [],
+    "raConsoleId": 5,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "linkOptimization": ["-O3", "-flto"],
+    "makeNote": "As production's build-cores.sh generic path: the Makefile's own OPTIMIZE (-O3 -DNDEBUG) comes after CFLAGS, so every file compiles at -O3; production adds -emit-llvm (bitcode objects) and RetroArch's -O3 final link optimizes the whole program, which -flto and the -O3 link reproduce. gitFromCheckout makes GIT_VERSION the core commit (82d7496), as production reports it.",
+    "achievementsNote": "Production's RetroArch gpsp build has RetroAchievements (HAVE_CHEEVOS=1), as mgba's; console 5 (GBA)."
+}
