@@ -146,6 +146,12 @@ RECORE_API void recore_set_frame(uint64_t frame);
 /* ---- Memory and saves ---- */
 RECORE_API void *recore_memory_data(uint32_t id);
 RECORE_API uint32_t recore_memory_size(uint32_t id);
+/*
+ * Emulator cores that keep their saves as files in /saves (PUAE's redirected floppies and WHDLoad
+ * saves) write them through buffered stdio. This flushes every open stream, so the files are
+ * complete before the host reads or replaces them. Call it between frames.
+ */
+RECORE_API int recore_saves_flush(void);
 
 /* ---- Disk control (cores that set SET_DISK_CONTROL_[EXT_]INTERFACE, RECORE_CAP_DISK_CONTROL) ---- */
 /* Images in the core's list (an M3U playlist, a multi-disc PBP...); 0 without disk control. */

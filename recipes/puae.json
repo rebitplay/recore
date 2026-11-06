@@ -1,0 +1,62 @@
+{
+    "emulatorCore": "puae",
+    "build": 1,
+    "system": "commodore-amiga",
+    "source": {
+        "repository": "https://github.com/libretro/libretro-uae.git",
+        "commit": "6536174a80d74e6c325aaa5390ff091fac8761d0",
+        "checkout": "../build-cores/cores/libretro-puae",
+        "note": "Production's puae_libretro_1 (build-cores/manifests/puae_libretro_1.manifest.json): the reviewed upstream commit plus the reviewed one-line x86_mouse fix, built as build-cores.sh does: CFLAGS=\"-O3 -flto\" with `platform=emscripten STATIC_LINKING=1 STATIC_LINKING_LINK=1`, interpreter, no threads, no JIT, 7-Zip, CHD and libmpeg2 on (the Makefile's defaults), libretro VFS. GIT_VERSION comes from the checkout (\" 6536174\"), as in production. Production's save flush bridge (scripts/puae-save-files.c, fflush(NULL)) is Recore's generic recore_saves_flush."
+    },
+    "patches": [
+        {
+            "file": "../build-cores/patches/puae/0001-return-from-disabled-x86-mouse.patch",
+            "sha256": "13de189d97dd15465e5f836da422b77d3a898a280a32196b22410e2df5faf44f"
+        }
+    ],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "puae_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1",
+            "STATIC_LINKING_LINK=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro-common",
+        "sources": [
+            "compat/compat_strl.c",
+            "compat/compat_strcasestr.c",
+            "compat/fopen_utf8.c",
+            "encodings/encoding_utf.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "file/retro_dirent.c",
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "string/stdstring.c",
+            "time/rtime.c",
+            "vfs/vfs_implementation.c"
+        ]
+    },
+    "cflags": [
+        "-O3",
+        "-flto"
+    ],
+    "defines": [],
+    "linkOptimization": [
+        "-O3",
+        "-flto"
+    ],
+    "link": [
+        "-sINITIAL_MEMORY=134217728"
+    ],
+    "linkNote": "PUAE's static data (AROS Kickstart, WHDLoad helper images, CPU tables) needs about 72 MB before the heap; production's RetroArch link starts with more memory too.",
+    "raConsoleId": 35,
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}

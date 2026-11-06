@@ -1,0 +1,79 @@
+{
+    "emulatorCore": "vice_x64",
+    "build": 1,
+    "system": "commodore-64",
+    "source": {
+        "repository": "https://github.com/rebitplay/vice-libretro.git",
+        "commit": "7946cfa0d3775e958616d4d107de867a4616ae6c",
+        "checkout": "../build-cores/cores/libretro-vice",
+        "note": "The commit of production's raw-video-2 vice_x64 build (build-cores/manifests/raw-video-2/vice_x64_libretro.manifest.json) and of vice_x64_lockstep. Same make flags as build-cores.sh: `platform=emscripten EMUTYPE=x64 STATIC_LINKING=1`, 7-Zip on (production does not pass NO_7ZIP), libretro VFS. The Makefile's own -O3 follows production's -Oz, and production compiles to LLVM bitcode (-emit-llvm) optimized as a whole program at RetroArch's -O3 link, hence -O3 -flto here. GIT_VERSION comes from the checkout (\" 7946cfa\"), as in production."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "vice_x64_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "EMUTYPE=x64",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro-common",
+        "sources": [
+            "compat/compat_strl.c",
+            "compat/compat_strcasestr.c",
+            "compat/fopen_utf8.c",
+            "encodings/encoding_utf.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "file/retro_dirent.c",
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "string/stdstring.c",
+            "time/rtime.c",
+            "vfs/vfs_implementation.c"
+        ]
+    },
+    "extraSources": [
+        {
+            "directory": "deps/7zip",
+            "sources": [
+                "7zArcIn.c",
+                "7zBuf.c",
+                "7zCrc.c",
+                "7zCrcOpt.c",
+                "7zDec.c",
+                "7zFile.c",
+                "7zStream.c",
+                "Bcj2.c",
+                "Bra.c",
+                "Bra86.c",
+                "BraIA64.c",
+                "CpuArch.c",
+                "Delta.c",
+                "Lzma2Dec.c",
+                "LzmaDec.c"
+            ],
+            "flags": [
+                "-D_7ZIP_ST"
+            ],
+            "note": "The 7-Zip reader VICE uses for .7z content (HAVE_7ZIP). Production gets it from RetroArch's static link; this is VICE's own copy of the same LZMA SDK files, the list from its Makefile.common."
+        }
+    ],
+    "cflags": [
+        "-O3",
+        "-flto"
+    ],
+    "defines": [],
+    "linkOptimization": [
+        "-O3",
+        "-flto"
+    ],
+    "raConsoleId": 30,
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}

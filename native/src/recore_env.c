@@ -445,3 +445,16 @@ void recore_env_reset(void) {
     recore_free_content_overrides();
     recore_disk_reset();
 }
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten/threading.h>
+
+/*
+ * libretro-common's retro_timers.h leaves retro_sleep to the frontend under Emscripten, and some
+ * emulator cores call it (PUAE's CD and SCSI paths). Like RetroArch's web build without Asyncify, it
+ * waits on the spot. Weak, so an emulator core that brings its own keeps it.
+ */
+__attribute__((weak)) void retro_sleep(unsigned msec) {
+    emscripten_thread_sleep((double)msec);
+}
+#endif

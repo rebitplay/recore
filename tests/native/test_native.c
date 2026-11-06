@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "libretro.h"
 #include "recore.h"
@@ -286,6 +287,32 @@ static void test_memory_cheats_events(void) {
     CHECK(recore_event_next() == NULL);
 }
 
+/* Buffered stdio writes (PUAE's redirected floppies) reach the file only after recore_saves_flush. */
+static void test_saves_flush(void) {
+    const char *path = "/tmp/recore-saves-flush-test.bin";
+    remove(path);
+    FILE *file = fopen(path, "wb");
+    CHECK(file != NULL);
+    if (!file) {
+        return;
+    }
+    static char buffer[4096];
+    CHECK(setvbuf(file, buffer, _IOFBF, sizeof(buffer)) == 0);
+    CHECK(fwrite("disk", 1, 4, file) == 4);
+    struct stat info;
+    CHECK(stat(path, &info) == 0 && info.st_size == 0);
+    CHECK(recore_saves_flush() == RECORE_OK);
+    CHECK(stat(path, &info) == 0 && info.st_size == 4);
+    FILE *probe = fopen(path, "rb");
+    char read_back[4] = {0};
+    CHECK(probe && fread(read_back, 1, 4, probe) == 4 && memcmp(read_back, "disk", 4) == 0);
+    if (probe) {
+        fclose(probe);
+    }
+    fclose(file);
+    remove(path);
+}
+
 /* tools/test-native.sh builds with RECORE_RA_CONSOLE_ID=4, the content rule "0x3&0x80:6" and the
  * extension rule "color:7" */
 static void test_ra_console_by_content(void) {
@@ -411,6 +438,7 @@ int main(void) {
     test_input();
     test_states_and_slots();
     test_memory_cheats_events();
+    test_saves_flush();
     test_ra_console_by_content();
     test_disk_control();
     test_no_hw_render();

@@ -263,6 +263,30 @@ the emulator core's frame and the whole Worker tick; RetroArch: its whole main-l
 | Atari 7800 | generated | 60 | 0.20 / 0.3 | 0.32 | 0.40 / 0.5 |
 | Atari Lynx | generated | 60 | 0.40 / 0.5 | 0.52 | 0.62 / 0.7 |
 | Amstrad CPC | generated (autorun disk) | 50 | 0.69 / 0.8 | 0.70 | 0.75 / 0.9 |
+### Wave 6 status: C64 and Amiga (2026-11-07, branch `wave6/vice-puae`)
+
+| System | Artifact (WASM) | Source | Notes |
+| --- | --- | --- | --- |
+| C64 | `vice_x64_recore_1` (3.03 MB; RetroArch 5.24 MB) | `rebitplay/vice-libretro` 7946cfa (raw-video-2) | .prg/.d64/.t64/M3U, keyboard, joystick port switch (VICE's own hotkey), disk control; 9/9 production states load (RZIP); room hand-off to `vice_x64_lockstep` and back |
+| Amiga | `puae_recore_1` (18.4 MB; RetroArch 20.8 MB) | `libretro/libretro-uae` 6536174 + the reviewed x86_mouse fix (`puae_libretro_1`) | AROS or the player's Kickstart, ADF/M3U disk sets, mouse, keyboard, floppy write redirection and WHDLoad Files mode in `/saves`, `recore_saves_flush` |
+
+Performance against production RetroArch (Chromium, real GPU, medians of 3 interleaved runs, 8 s
+each; Recore runs in the Worker): C64 Scorpius from a production state 50.1 fps, core 0.73 ms avg /
+0.8 ms p95, tick 0.72 ms, draw 0.05 ms, against RetroArch's 50.3 callbacks/s at 0.95 ms / 1.0 ms
+(max 3 ms against 0.9 ms). Amiga (generated floppy, AROS boot) 50.0 fps, core 3.28 ms / 3.8 ms,
+tick 2.88 ms, draw 0.09 ms, against 3.71 ms / 4.2 ms.
+
+Quirks, as on production RetroArch:
+
+- VICE paces itself with the frontend clock (`GET_PERF_INTERFACE` wall time), and its CIA
+  time-of-day tick counter is not in its snapshot: replays from a state give the same RAM and
+  picture only with the same clock. Saving a state runs the CPU to an instruction boundary (VICE
+  serializes at a CPU trap). C64 games have no exportable in-game save.
+- VICE's and PUAE's bundled libretro-common is used (no `GET_VFS_INTERFACE` in Recore); PUAE's copy
+  prints every file open to stdout (dropped by the host).
+- PUAE on AROS boots floppies only with a valid DOS boot block and file system; WHDLoad installs
+  need the player's Kickstart. With a WHDLoad hard drive mounted, PUAE's `retro_deinit` never
+  returns; the host terminates the Worker after half a second.
 
 ## Wave 7: retire RetroArch
 

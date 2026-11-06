@@ -150,6 +150,7 @@ handled by the host.
 | Export | Notes |
 | --- | --- |
 | `void *recore_memory_data(uint32_t id)` / `uint32_t recore_memory_size(uint32_t id)` | `RETRO_MEMORY_*` (SAVE_RAM, RTC, SYSTEM_RAM, VIDEO_RAM) |
+| `int recore_saves_flush(void)` | `fflush(NULL)`: buffered stdio writes of emulator cores that keep saves as files in `/saves` (PUAE's redirected floppies and WHDLoad saves) reach the file system before the host reads or replaces them. Between frames; hosts check for the export (added in wave 6) |
 
 ## Options and frontend values
 
@@ -242,12 +243,11 @@ In artifacts whose recipe names the emulator core's microphone entry points (`RE
 Both return `RECORE_E_UNSUPPORTED` in artifacts without a microphone and `RECORE_E_STATE` before
 `recore_init`. Microphone input is never part of states.
 
-## Planned additions (additive within `recore-abi-1`)
+## Frontend symbols
 
-Not built yet; they arrive with the waves that need them, as new exports:
-
-- **Save flush** (wave 6 computer cores): `int recore_saves_flush(void)`, an emulator-core-specific
-  flush before packing `/saves/`.
+libretro-common leaves `retro_sleep` to the frontend under Emscripten. Recore defines it (weak, so a
+core's own wins) as RetroArch's web build without Asyncify does: it waits on the spot
+(`emscripten_thread_sleep`). PUAE calls it.
 
 ## Migration from `retro_lockstep`
 
