@@ -1,0 +1,40 @@
+{
+    "emulatorCore": "dosbox_pure",
+    "build": 1,
+    "system": "ms-dos",
+    "source": {
+        "repository": "https://github.com/rebitplay/dosbox-pure.git",
+        "commit": "dac2ddade34aea83f2acef957dd28858876133ce",
+        "checkout": "../build-cores/cores/libretro-dosbox_pure",
+        "note": "The commit of production's dosbox_pure_libretro_9 (its manifest: rebitplay/dosbox-pure dac2dda, Emscripten 3.1.74, RetroArch 6702fb9). build-cores.sh builds it with the generic `make -f Makefile platform=emscripten STATIC_LINKING=1`; the Makefile has no emscripten platform, so it takes its default branch: CFLAGS := -DNDEBUG -O2 -fno-ident (the Makefile assigns CFLAGS itself, so build-cores' -Oz -emit-llvm never reach the compiler), -std=gnu++11 -fomit-frame-pointer -fexceptions -fwasm-exceptions, -DSTATIC_LINKING -fvisibility=hidden -ffunction-sections -D__LIBRETRO__ -D_FILE_OFFSET_BITS=64 and -pthread. The output is an archive named dosbox_pure_libretro.so."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "dosbox_pure_libretro.so",
+        "arguments": ["platform=emscripten", "STATIC_LINKING=1"]
+    },
+    "cflags": [],
+    "cflagsNote": "Empty on purpose: the core's Makefile sets its own flags (see source.note).",
+    "defines": [],
+    "threads": {
+        "poolSize": 2,
+        "note": "DOSBox Pure runs DOS on a thread of its own (Thread::StartDetached in init_dosbox) and retro_run hands frames to it through semaphores, so the artifact is built with pthreads (shared memory) like production (HAVE_THREADS=1, PTHREAD_POOL_SIZE=1). Recore's Worker is the Emscripten main thread, which cannot start a new Web Worker while it blocks in retro_run, so the pool keeps two ready: one for the DOS thread and one for the DOS thread a reset or reboot starts before the previous one's Worker has gone back to the pool."
+    },
+    "link": [
+        "-fwasm-exceptions",
+        "-sSUPPORT_LONGJMP=wasm",
+        "-sINITIAL_MEMORY=134217728",
+        "-sSTACK_SIZE=4194304"
+    ],
+    "linkNote": "As production's RetroArch link for this core: -fwasm-exceptions and SUPPORT_LONGJMP=wasm (DOSBox Pure's protected-mode page faults are C++ exceptions), a 128 MB initial heap (INITIAL_HEAP) with memory growth, a 4 MB main stack, no Asyncify.",
+    "linkOptimization": ["-O3"],
+    "linkOptimizationNote": "Production's RetroArch final link is -O3.",
+    "raConsoleId": 26,
+    "achievements": true,
+    "rcheevosZip": true,
+    "rcheevosZipNote": "RetroAchievements identifies MS-DOS games by the contents of the ZIP (rc_hash_ms_dos), which needs rhash's zip reader.",
+    "profile": "mt",
+    "extensions": []
+}

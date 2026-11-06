@@ -263,6 +263,7 @@ the emulator core's frame and the whole Worker tick; RetroArch: its whole main-l
 | Atari 7800 | generated | 60 | 0.20 / 0.3 | 0.32 | 0.40 / 0.5 |
 | Atari Lynx | generated | 60 | 0.40 / 0.5 | 0.52 | 0.62 / 0.7 |
 | Amstrad CPC | generated (autorun disk) | 50 | 0.69 / 0.8 | 0.70 | 0.75 / 0.9 |
+
 ### Wave 6 status: C64 and Amiga (2026-11-07, branch `wave6/vice-puae`)
 
 | System | Artifact (WASM) | Source | Notes |
@@ -287,6 +288,16 @@ Quirks, as on production RetroArch:
 - PUAE on AROS boots floppies only with a valid DOS boot block and file system; WHDLoad installs
   need the player's Kickstart. With a WHDLoad hard drive mounted, PUAE's `retro_deinit` never
   returns; the host terminates the Worker after half a second.
+**MS-DOS (dosbox_pure): on Recore.** `dosbox_pure_recore_1` is production's exact core
+(rebitplay/dosbox-pure dac2dda, its Makefile's own flags, wasm exceptions, threads), in the
+`worker-mt` profile (architecture.md §5.1): DOSBox Pure runs DOS on a thread of its own, as on
+production, so a single-threaded build was not pursued. Saves and states are Rebit's DOS bundles
+(`rebit-dos.json`, `emulator.state`, `saves/<game>.pure.zip`), unchanged, and load both ways with
+production RetroArch; every production state in the staff fixtures loads. Doom on the GPU, three
+interleaved runs, medians (frames seen through the canvas's own stream): standing 59.5 fps
+presented vs RetroArch's 54.0, walking (35 drawn fps) 59.4 vs 51.4; retro_run 2.7–3.1 ms average,
+10.7 ms p95 (the wait for the DOS thread), DOSBox's own speed 100%. Like production it needs a
+cross-origin isolated page (the web app; the app WebViews are not).
 
 ## Wave 7: retire RetroArch
 

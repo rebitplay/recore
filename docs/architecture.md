@@ -181,6 +181,23 @@ From the audit of the 16 checked-out emulator cores (see [systems.md](systems.md
 
 The same host code runs in every profile; only where the run loop lives changes.
 
+**`worker-mt` (wave 6, dosbox_pure).** A recipe with `"profile": "mt"` builds every object with
+`-pthread` (shared memory needs atomics in all of them) and links with `PTHREAD_POOL_SIZE` from
+`threads.poolSize`; the native layer gets `RECORE_THREADS` and reports `RECORE_CAP_THREADS`. The
+Recore Worker is the Emscripten main thread: it calls `retro_run`, which in DOSBox Pure waits on
+semaphores for the DOS thread (a pthread Worker nested in the Recore Worker). A Worker that blocks
+cannot start new Workers, so the pool is started with the module (two for DOSBox Pure: the DOS
+thread, and the one a reset starts before the previous DOS thread's Worker is back in the pool).
+File system calls from pthreads are proxied to the Recore Worker, which serves them while it waits
+(Emscripten waits in 1 ms slices on the main runtime thread). The host imports the artifact from a
+Blob, so it passes the script to the pthread Workers itself (`mainScriptUrlOrBlob`; the build
+rewrites Emscripten's `new URL(…, import.meta.url)` for it, as production's DOSBox build does).
+With shared memory another thread can grow the heap, so the host's `HEAPU8` view is checked
+against the memory's size before use. The host refuses a threaded artifact before downloading it
+when the page has no SharedArrayBuffer (not cross-origin isolated), as production's threaded
+RetroArch build cannot start there either. The event queue is locked in threaded builds (DOSBox's
+DOS thread logs).
+
 **Single-threaded by default.** Every emulator core except dosbox_pure is built and run
 without threads (the published melonDS, pcsx_rearmed and mupen64plus builds are already
 single-threaded). Nothing may require SharedArrayBuffer or cross-origin isolation: the web
@@ -673,8 +690,10 @@ Test ROMs are homebrew or generated ROMs; no commercial content in the repositor
 2. ~~mupen64plus uses libco~~ Answered (wave 5): Rebit's fork runs the pure interpreter until
    each VI and returns from `retro_run` under Emscripten, so libco is never used: no fibers, no
    Asyncify, no cost.
-3. dosbox_pure: whether a single-threaded build is good enough, which would remove
-   `worker-mt` entirely; and whether DOS needs to run in the app WebViews at all.
+3. ~~dosbox_pure: single-threaded or `worker-mt`~~ Answered (wave 6): `worker-mt`, built from
+   production's exact source and flags (threaded, as production); see §5.1. DOS needs cross-origin
+   isolation, as on production: the web app has it; the app WebViews do not, where neither
+   production RetroArch nor Recore can start DOSBox Pure.
 4. Audio latency and stutter on the message path (no SharedArrayBuffer) on a mid-range
    Android phone and an iPhone, since that is the path phones may use.
 5. Exact shader preset list worth supporting with the `.glslp` loader.

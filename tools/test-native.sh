@@ -29,6 +29,19 @@ hw_sources=("$root"/native/src/*.c "$root/tests/native/stub_hw_core.c" "$root/te
     -I"$root/native/include" -I"$root/native/vendor/xxhash" "${hw_sources[@]}" -o "$out/test_hw"
 "$out/test_hw"
 
+# Threaded artifacts (worker-mt, RECORE_THREADS): an emulator core thread logs while the host drains
+# events. With ThreadSanitizer when the toolchain has its runtime.
+tsan=()
+if [ "${RECORE_SANITIZE:-1}" = "1" ] && echo 'int main(void){return 0;}' | "$cc" -x c - -fsanitize=thread -o "$out/probe" 2>/dev/null; then
+    tsan=(-fsanitize=thread)
+fi
+"$cc" -std=c11 -D_POSIX_C_SOURCE=200809L -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -pthread -DRECORE_THREADS \
+    "${tsan[@]}" "${mic[@]}" \
+    -I"$root/native/include" -I"$root/native/src" -I"$root/native/vendor/xxhash" "${ra_defines[@]}" \
+    "$root"/native/src/*.c "$root/tests/native/stub_core.c" "$root/tests/native/test_threads.c" \
+    -o "$out/test_threads"
+"$out/test_threads"
+
 # The same tests as WASM with AddressSanitizer, UndefinedBehaviorSanitizer and LeakSanitizer,
 # when Emscripten is on the PATH (source emsdk_env.sh first).
 if command -v emcc >/dev/null 2>&1; then
