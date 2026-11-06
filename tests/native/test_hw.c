@@ -254,7 +254,40 @@ static void test_context_types(void) {
     recore_deinit();
 }
 
+uint64_t recore_hash_state(uint64_t seed, const uint8_t *state, size_t size);
+
+/* mupen64plus states: the event queue buffer past its terminator is stack garbage, hashed as zeros */
+static void test_mupen64plus_hash(void) {
+    enum { SIZE = 8 + 64 + 1024 + 4 };
+    static uint8_t a[SIZE], b[SIZE];
+    memcpy(a, "M64+SAVE", 8);
+    for (int i = 8; i < SIZE; i += 1) {
+        a[i] = (uint8_t)(i * 7);
+    }
+    size_t queue = SIZE - 4 - 1024;
+    memset(a + queue + 16, 0xff, 4); /* two (type, count) entries, then the terminator */
+    memcpy(b, a, SIZE);
+    for (size_t i = queue + 20; i < SIZE - 4; i += 1) {
+        b[i] = (uint8_t)(b[i] ^ 0x5a);
+    }
+    CHECK(recore_hash_state(1, a, SIZE) == recore_hash_state(1, b, SIZE));
+    b[queue + 3] ^= 1; /* a real queue entry */
+    CHECK(recore_hash_state(1, a, SIZE) != recore_hash_state(1, b, SIZE));
+    b[queue + 3] ^= 1;
+    b[SIZE - 1] ^= 1; /* the trailing word */
+    CHECK(recore_hash_state(1, a, SIZE) != recore_hash_state(1, b, SIZE));
+    b[SIZE - 1] ^= 1;
+    b[40] ^= 1; /* emulation data, before the queue */
+    CHECK(recore_hash_state(1, a, SIZE) != recore_hash_state(1, b, SIZE));
+    b[40] ^= 1;
+    b[0] = 'X'; /* not a mupen64plus state: every byte counts */
+    a[0] = 'X';
+    b[SIZE - 10] ^= 1;
+    CHECK(recore_hash_state(1, a, SIZE) != recore_hash_state(1, b, SIZE));
+}
+
 int main(void) {
+    test_mupen64plus_hash();
     test_refused_without_context();
     test_lifecycle();
     test_context_types();

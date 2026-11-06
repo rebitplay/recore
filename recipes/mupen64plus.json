@@ -21,7 +21,9 @@
         ]
     },
     "cflags": [],
-    "defines": [],
+    "defines": [
+        "RECORE_HASH_MUPEN64PLUS_NORMALIZED"
+    ],
     "hwRender": true,
     "link": [
         "-sFULL_ES2=1",
