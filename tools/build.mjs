@@ -84,9 +84,19 @@ for (const patch of recipe.patches ?? []) {
 // 3. the emulator core as a static archive
 const cflags = (recipe.cflags ?? ['-O2']).join(' ');
 const makeDir = path.join(sourceDir, recipe.make.directory ?? '.');
+// Makefiles that stamp `git describe` into the build (pcsx_rearmed writes it into every state header)
+// read it from the checkout, which is at the recipe's commit, as the production build does; without
+// this, git would describe whatever repository the build directory sits in.
+// __DATE__ and __TIME__ (pcsx_rearmed logs its build time) come from the emulator core commit, so
+// rebuilding the same commits gives the same bytes
+const sourceDateEpoch = run('git', ['-C', checkout, 'log', '-1', '--format=%ct', recipe.source.commit], { capture: true }).trim();
+const makeEnv = { ...process.env, CFLAGS: cflags, CXXFLAGS: cflags, SOURCE_DATE_EPOCH: sourceDateEpoch };
+if (recipe.make.gitFromCheckout) {
+    makeEnv.GIT_DIR = run('git', ['-C', checkout, 'rev-parse', '--absolute-git-dir'], { capture: true }).trim();
+}
 run('emmake', ['make', `-j${jobs}`, '-f', recipe.make.makefile, ...recipe.make.arguments, 'AR=emar', 'RANLIB=emranlib'], {
     cwd: makeDir,
-    env: { ...process.env, CFLAGS: cflags, CXXFLAGS: cflags },
+    env: makeEnv,
 });
 const builtArchive = path.join(makeDir, recipe.make.archive);
 if (!existsSync(builtArchive)) {

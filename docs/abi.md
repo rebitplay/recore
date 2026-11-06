@@ -130,6 +130,22 @@ handled by the host.
 | `uint64_t recore_options_hash(void)` | Part of the netplay identity |
 | `void recore_set_username(const char *name)` / `void recore_set_language(uint32_t language)` | `GET_USERNAME`, `GET_LANGUAGE` |
 
+## Disk control
+
+For emulator cores that register `SET_DISK_CONTROL_INTERFACE` or `SET_DISK_CONTROL_EXT_INTERFACE`
+(`RECORE_CAP_DISK_CONTROL`; Recore answers `GET_DISK_CONTROL_INTERFACE_VERSION` with 1, as RetroArch
+does). The rules are RetroArch's (`disk_control_interface.c`): the index changes only while the tray
+is open, and index == count means "no disk". Hosts check for these exports before calling them.
+
+| Export | Notes |
+| --- | --- |
+| `uint32_t recore_disk_count(void)` / `uint32_t recore_disk_index(void)` | 0 without disk control |
+| `int recore_disk_ejected(void)` | 1 tray open, 0 closed, `RECORE_E_UNSUPPORTED` without disk control |
+| `int recore_disk_eject(uint32_t ejected)` | `set_eject_state` |
+| `int recore_disk_set_index(uint32_t index)` | `RECORE_E_STATE` with the tray closed, `RECORE_E_ARGUMENT` past count |
+| `int recore_disk_add(void)` / `int recore_disk_replace(uint32_t index, const char *path)` | Append a slot; point it at a file (NULL or "" removes the image) |
+| `const char *recore_disk_label(uint32_t index)` | The core's label (ext interface), "" without one |
+
 ## Cheats
 
 `int recore_cheat_set(uint32_t index, uint32_t enabled, const char *code)` (the emulator core's own
@@ -184,9 +200,6 @@ In artifacts built with rcheevos (`RECORE_CAP_ACHIEVEMENTS`). The host carries t
 
 Not built yet; they arrive with the waves that need them, as new exports:
 
-- **Disk control** (PS1, wave 4): `recore_disk_count`, `recore_disk_index`,
-  `recore_disk_set_index`, `recore_disk_eject(bool)`, `recore_disk_add`,
-  `recore_disk_replace(index, path)`, `recore_disk_label(index)`.
 - **Save flush** (wave 6 computer cores): `int recore_saves_flush(void)`, an emulator-core-specific
   flush before packing `/saves/`.
 - **Microphone extension `mic`** (NDS, wave 3): `int recore_ext_mic_push(const int16_t *pcm,

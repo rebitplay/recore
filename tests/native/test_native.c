@@ -16,6 +16,7 @@ int16_t stub_last_key_a(void);
 void stub_set_dupe_next(bool dupe);
 void stub_set_audio(double sample_rate, unsigned frames_per_run);
 int stub_cheats_set(void);
+const char *stub_disk_path(unsigned index);
 extern unsigned stub_last_port_device[8];
 extern int stub_keyboard_events;
 
@@ -301,6 +302,39 @@ static void test_ra_console_by_content(void) {
     load_stub();
 }
 
+static void test_disk_control(void) {
+    CHECK((recore_capabilities() & RECORE_CAP_DISK_CONTROL) != 0);
+    CHECK(recore_disk_count() == 2);
+    CHECK(recore_disk_index() == 0);
+    CHECK(recore_disk_ejected() == 0);
+    CHECK(strcmp(recore_disk_label(1), "disc-b.bin") == 0);
+    CHECK(strcmp(recore_disk_label(9), "") == 0);
+
+    /* RetroArch's rule: the index changes only with the tray open */
+    CHECK(recore_disk_set_index(1) == RECORE_E_STATE);
+    CHECK(recore_disk_index() == 0);
+    CHECK(recore_disk_eject(1) == RECORE_OK);
+    CHECK(recore_disk_ejected() == 1);
+    CHECK(recore_disk_set_index(3) == RECORE_E_ARGUMENT);
+    CHECK(recore_disk_set_index(2) == RECORE_OK); /* count = no disk */
+    CHECK(recore_disk_set_index(1) == RECORE_OK);
+    CHECK(recore_disk_eject(0) == RECORE_OK);
+    CHECK(recore_disk_ejected() == 0);
+    CHECK(recore_disk_index() == 1);
+
+    CHECK(recore_disk_add() == RECORE_OK);
+    CHECK(recore_disk_count() == 3);
+    CHECK(strcmp(recore_disk_label(2), "") == 0);
+    CHECK(recore_disk_replace(2, "/content/disc-c.cue") == RECORE_OK);
+    CHECK(strcmp(stub_disk_path(2), "/content/disc-c.cue") == 0);
+    CHECK(strcmp(recore_disk_label(2), "disc-c.cue") == 0);
+    CHECK(recore_disk_replace(3, "/content/x.bin") == RECORE_E_ARGUMENT);
+    CHECK(recore_disk_replace(2, NULL) == RECORE_OK);
+    CHECK(strcmp(stub_disk_path(2), "") == 0);
+    CHECK(recore_disk_add() == RECORE_OK);
+    CHECK(recore_disk_add() == RECORE_E_CORE); /* the core's table is full */
+}
+
 static void test_reload_and_deinit(void) {
     recore_unload();
     CHECK(recore_is_loaded() == 0);
@@ -310,7 +344,11 @@ static void test_reload_and_deinit(void) {
     CHECK(strcmp(stub_speed(), "slow") == 0); /* values survive a reload */
     recore_deinit();
     CHECK(recore_is_loaded() == 0);
+    CHECK(recore_disk_count() == 0);
+    CHECK(recore_disk_ejected() == RECORE_E_UNSUPPORTED);
+    CHECK(recore_disk_set_index(0) == RECORE_E_UNSUPPORTED);
     CHECK(recore_init() == RECORE_OK);
+    CHECK(recore_disk_count() == 2); /* registered again by retro_init */
     load_stub();
     recore_deinit();
 }
@@ -324,6 +362,7 @@ int main(void) {
     test_states_and_slots();
     test_memory_cheats_events();
     test_ra_console_by_content();
+    test_disk_control();
     test_reload_and_deinit();
     if (g_failures) {
         fprintf(stderr, "%d of %d checks failed\n", g_failures, g_checks);
