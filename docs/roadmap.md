@@ -227,6 +227,17 @@ zips, LED, `vice-trailer` for C64 lockstep. First try a single-threaded dosbox_p
 build; `worker-mt` only if that is not good enough. A system with no users may be
 retired instead of migrated; decide per system.
 
+**MS-DOS (dosbox_pure): on Recore.** `dosbox_pure_recore_1` is production's exact core
+(rebitplay/dosbox-pure dac2dda, its Makefile's own flags, wasm exceptions, threads), in the
+`worker-mt` profile (architecture.md §5.1): DOSBox Pure runs DOS on a thread of its own, as on
+production, so a single-threaded build was not pursued. Saves and states are Rebit's DOS bundles
+(`rebit-dos.json`, `emulator.state`, `saves/<game>.pure.zip`), unchanged, and load both ways with
+production RetroArch; every production state in the staff fixtures loads. Doom on the GPU, three
+interleaved runs, medians (frames seen through the canvas's own stream): standing 59.5 fps
+presented vs RetroArch's 54.0, walking (35 drawn fps) 59.4 vs 51.4; retro_run 2.7–3.1 ms average,
+10.7 ms p95 (the wait for the DOS thread), DOSBox's own speed 100%. Like production it needs a
+cross-origin isolated page (the web app; the app WebViews are not).
+
 ## Wave 7: retire RetroArch
 
 When every system has passed the gate (or been retired): remove Nostalgist, the
