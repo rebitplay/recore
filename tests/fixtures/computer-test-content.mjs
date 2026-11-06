@@ -2,7 +2,8 @@
  * Generated Amstrad CPC and ZX Spectrum test content (no commercial content), in the formats
  * players upload: a CPC disk image (.dsk) that Caprice32 autoruns, and a ZX Spectrum tape (.tap)
  * that Fuse auto-loads. Both programs:
- * - colour the screen blue, or red while Space (CPC: Space or joystick fire) is held;
+ * - colour the screen blue at power-on, red while Space (CPC: Space or joystick fire) is held, and
+ *   green once it has been pressed (a latch in RAM, so a state shows where it came from);
  * - play a tone;
  * - count frames in RAM.
  */
@@ -62,7 +63,7 @@ const DJNZ = 0x10;
 
 export const ZX_TEST_CODE = 0x8000;
 
-/** The machine code: border blue (1), red (2) while Space is held; a beeper tone every frame. */
+/** The machine code: border blue (1), red (2) while Space is held, then green (4); a beeper tone every frame. */
 export function zxTestProgram() {
     return assembleZ80(ZX_TEST_CODE, (a) => {
         a.b(0xfb); //                      EI
@@ -74,9 +75,15 @@ export function zxTestProgram() {
         a.b(0xdb, 0xfe); //                IN A,($FE): B N M SymbolShift Space
         a.b(0xe6, 0x01); //                AND 1 (0 while Space is held)
         a.b(0x32, 'pressed'); //           LD (pressed),A
-        a.b(0x3e, 0x01); //                LD A,1 (blue)
-        a.rel(JR_NZ, 'colour');
+        a.rel(JR_NZ, 'released');
+        a.b(0x3e, 0x01, 0x32, 'latch'); // LD A,1: LD (latch),A
         a.b(0x3e, 0x02); //                LD A,2 (red)
+        a.rel(JR, 'colour');
+        a.label('released');
+        a.b(0x3a, 'latch', 0xb7); //       LD A,(latch): OR A
+        a.b(0x3e, 0x01); //                LD A,1 (blue)
+        a.rel(JR_Z, 'colour');
+        a.b(0x3e, 0x04); //                LD A,4 (green)
         a.label('colour');
         a.b(0x32, 'border'); //            LD (border),A
         a.b(0x06, 64); //                  LD B,64 half waves
@@ -94,6 +101,8 @@ export function zxTestProgram() {
         a.label('pressed');
         a.b(0);
         a.label('border');
+        a.b(0);
+        a.label('latch');
         a.b(0);
     });
 }
@@ -164,7 +173,7 @@ export function zxTestTape() {
 
 export const CPC_TEST_ADDRESS = 0x4000;
 
-/** Firmware colours: 2 bright blue, 6 bright red. */
+/** Firmware colours: 2 bright blue, 6 bright red, 18 bright green. */
 export function cpcTestProgram() {
     const SCR_SET_MODE = 0xbc0e;
     const SCR_SET_INK = 0xbc32;
@@ -185,9 +194,13 @@ export function cpcTestProgram() {
         a.rel(JR_NZ, 'pressed');
         a.b(0x3e, 77, ...call(KM_TEST_KEY)); //        joystick 0 fire 1
         a.rel(JR_NZ, 'pressed');
+        a.b(0x3a, 'latch', 0xb7); //                   LD A,(latch): OR A
         a.b(0x0e, 2); //                              LD C,2 (blue; the firmware calls corrupt C)
+        a.rel(JR_Z, 'colour');
+        a.b(0x0e, 18); //                             LD C,18 (green)
         a.rel(JR, 'colour');
         a.label('pressed');
+        a.b(0x3e, 1, 0x32, 'latch'); //                LD A,1: LD (latch),A
         a.b(0x0e, 6); //                              LD C,6 (red)
         a.label('colour');
         a.b(0x79, 0x32, 'pressed_colour'); //          LD A,C: LD (pressed_colour),A
@@ -200,6 +213,8 @@ export function cpcTestProgram() {
         a.label('counter');
         a.b(0);
         a.label('pressed_colour');
+        a.b(0);
+        a.label('latch');
         a.b(0);
     });
 }

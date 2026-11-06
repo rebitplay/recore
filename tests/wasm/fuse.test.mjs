@@ -54,6 +54,7 @@ async function boot() {
 const border = (core) => core.pixel(core.frame(), 8, 8);
 const isBlue = ([r, g, b]) => b > 150 && r < 100;
 const isRed = ([r, g, b]) => r > 150 && b < 100;
+const isGreen = ([r, g, b]) => g > 150 && r < 100 && b < 100;
 const frames = (core, count) => {
     for (let i = 0; i < count; i += 1) core.runFrame();
 };
@@ -102,7 +103,7 @@ test('fuse_recore_1 auto-loads the tape: picture, sound, keyboard, joystick keys
         assert.ok(isRed(border(core)), `red while Space is held ${border(core)}`);
         key(core, false);
         frames(core, 3);
-        assert.ok(isBlue(border(core)), `blue again ${border(core)}`);
+        assert.ok(isGreen(border(core)), `green once pressed ${border(core)}`);
     }
 
     // RetroPad A is Space through fuse_joypad_a; B is Enter
@@ -111,7 +112,7 @@ test('fuse_recore_1 auto-loads the tape: picture, sound, keyboard, joystick keys
     assert.ok(isRed(border(core)), `red while A is held ${border(core)}`);
     core.setButtons(0, 1 << JOYPAD_B);
     frames(core, 3);
-    assert.ok(isBlue(border(core)), `B is not Space ${border(core)}`);
+    assert.ok(isGreen(border(core)), `B is not Space ${border(core)}`);
     core.setButtons(0, 0);
     core.call('recore_deinit');
 });
@@ -143,9 +144,15 @@ test('fuse_recore_1 states: round trip, determinism from a loaded state, rollbac
     assert.equal(core.stateHash(), atSlot);
     core.call('recore_deinit');
 
-    // a state from one session loads in a fresh one and the program runs on
+    // a state from one session loads in a fresh one and the program runs on (the state is from
+    // before any press, so the fresh session's latch is gone)
     const fresh = await boot();
-    fresh.runFrame();
+    frames(fresh, 300);
+    key(fresh, true);
+    frames(fresh, 3);
+    key(fresh, false);
+    frames(fresh, 3);
+    assert.ok(isGreen(border(fresh)));
     fresh.loadState(state);
     frames(fresh, 10);
     assert.ok(isBlue(border(fresh)));

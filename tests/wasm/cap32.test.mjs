@@ -54,6 +54,7 @@ async function boot(files = { '/content/recore-test.dsk': cpcTestDisk() }, conte
 const corner = (core) => core.pixel(core.frame(), 8, 8);
 const isBlue = ([r, g, b]) => b > 150 && r < 100;
 const isRed = ([r, g, b]) => r > 150 && b < 100;
+const isGreen = ([r, g, b]) => g > 150 && r < 100 && b < 100;
 const counter = (core) => core.memory(RETRO_MEMORY_SYSTEM_RAM)[COUNTER];
 const frames = (core, count) => {
     for (let i = 0; i < count; i += 1) core.runFrame();
@@ -106,13 +107,13 @@ test('cap32_recore_1 autoruns the disk: picture, sound, keyboard, joystick, no b
     assert.ok(isRed(corner(core)), `red while Space is held ${corner(core)}`);
     key(core, false);
     frames(core, 8);
-    assert.ok(isBlue(corner(core)), `blue again ${corner(core)}`);
+    assert.ok(isGreen(corner(core)), `green once pressed ${corner(core)}`);
 
     // a key press outside the keyboard callback (RetroArch's RetroPad-bound keys without game focus)
     // does not reach Caprice32, which only listens to the callback
     key(core, true, RECORE_KEY_STATE_ONLY);
     frames(core, 6);
-    assert.ok(isBlue(corner(core)), `the CPC does not see it ${corner(core)}`);
+    assert.ok(isGreen(corner(core)), `the CPC does not see it ${corner(core)}`);
     key(core, false);
     frames(core, 8);
 
@@ -122,7 +123,7 @@ test('cap32_recore_1 autoruns the disk: picture, sound, keyboard, joystick, no b
     assert.ok(isRed(corner(core)), `red while fire is held ${corner(core)}`);
     core.setButtons(0, 0);
     frames(core, 8);
-    assert.ok(isBlue(corner(core)), `blue again ${corner(core)}`);
+    assert.ok(isGreen(corner(core)), `green again ${corner(core)}`);
     core.call('recore_deinit');
 });
 

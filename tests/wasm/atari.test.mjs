@@ -78,6 +78,7 @@ const machines = [
 
 const isBlue = ([r, g, b]) => b > 150 && r < 120;
 const isRed = ([r, g, b]) => r > 150 && b < 100 && g < 100;
+const isGreen = ([r, g, b]) => g > 150 && r < 120 && b < 100;
 
 for (const machine of machines) {
     const artifact = path.join(root, `build/out/${machine.core}_recore_1.js`);
@@ -139,7 +140,8 @@ for (const machine of machines) {
         assert.ok(isRed(centre(core)), `red while fire is held ${centre(core)}`);
         core.setButtons(0, 0);
         for (let i = 0; i < 4; i += 1) core.runFrame();
-        assert.ok(isBlue(centre(core)), `blue again ${centre(core)}`);
+        // the cartridge latches the press: green from now on
+        assert.ok(isGreen(centre(core)), `green after the press ${centre(core)}`);
         core.call('recore_deinit');
     });
 
@@ -180,11 +182,13 @@ for (const machine of machines) {
 
         // a state taken in one session loads in a fresh one
         const fresh = await boot();
-        fresh.runFrame();
+        fresh.setButtons(0, 1 << machine.fire);
+        for (let i = 0; i < 30; i += 1) fresh.runFrame();
+        fresh.setButtons(0, 0);
         fresh.loadState(state);
         if (atState !== null) assert.equal(counter(fresh), atState);
         for (let i = 0; i < 30; i += 1) fresh.runFrame();
-        assert.ok(isBlue(centre(fresh)));
+        assert.ok(isBlue(centre(fresh)), 'the state from before any press clears the latch');
         fresh.call('recore_deinit');
     });
 }

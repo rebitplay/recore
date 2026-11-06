@@ -1,9 +1,10 @@
 /*
  * Generated Atari test cartridges (no commercial content), one per machine Rebit plays: 2600
  * (stella2014), 5200 (a5200), 7800 (prosystem) and Lynx (handy). Every program does the same:
- * - fills the screen with one background colour: blue, or red while the first fire button is held;
+ * - fills the screen with one background colour: blue at power-on, red while the first fire button
+ *   is held, and green once it has been pressed (a latch in RAM, so a state shows where it came from);
  * - plays a steady square tone;
- * - counts frames in RAM and keeps the fire button state next to it.
+ * - counts frames in RAM and keeps the fire button state next to it (the latch is the byte after).
  * None of these machines has battery saves in Rebit (the emulator cores expose no SAVE_RAM).
  */
 import { assemble6502 } from './asm6502.mjs';
@@ -64,14 +65,19 @@ export function atari2600TestRom() {
         a.op('BNE', 'rel', 'vblank');
         a.op('INC', 'zp', 0x80);
         a.op('LDA', '#', 0x9a); // blue
+        a.op('LDX', 'zp', 0x82); // the latch
+        a.op('BEQ', 'rel', 'fire');
+        a.op('LDA', '#', 0xc8); // green
+        a.label('fire');
         a.op('BIT', 'zp', INPT4); // bit 7 clear while the fire button is held
         a.op('BMI', 'rel', 'colour');
         a.op('LDA', '#', 0x44); // red
+        a.op('STA', 'zp', 0x82);
         a.label('colour');
         a.op('STA', 'zp', COLUBK);
         a.op('STA', 'zp', 0x81);
         a.op('LDA', 'abs', SWCHA);
-        a.op('STA', 'zp', 0x82);
+        a.op('STA', 'zp', 0x83);
         a.op('LDA', '#', 0);
         a.op('STA', 'zp', VBLANK);
         a.op('LDX', '#', 192);
@@ -114,6 +120,7 @@ export function atari5200TestRom() {
         a.op('STA', 'abs', NMIEN); // no BIOS interrupts
         a.op('STA', 'abs', DMACTL); // no playfield: the background colour fills the screen
         a.op('STA', 'zp', 0x80);
+        a.op('STA', 'zp', 0x82);
         a.op('STA', 'abs', AUDCTL);
         a.op('LDA', '#', 3);
         a.op('STA', 'abs', SKCTL);
@@ -131,9 +138,14 @@ export function atari5200TestRom() {
         a.op('BEQ', 'rel', 'line');
         a.op('INC', 'zp', 0x80);
         a.op('LDA', '#', 0x94); // blue
+        a.op('LDX', 'zp', 0x82); // the latch
+        a.op('BEQ', 'rel', 'fire');
+        a.op('LDA', '#', 0xc8); // green
+        a.label('fire');
         a.op('LDX', 'abs', TRIG0); // 0 while fire 1 is held
         a.op('BNE', 'rel', 'colour');
         a.op('LDA', '#', 0x34); // red
+        a.op('STA', 'zp', 0x82);
         a.label('colour');
         a.op('STA', 'abs', COLBK);
         a.op('STA', 'zp', 0x81);
@@ -175,6 +187,7 @@ export function atari7800TestRom() {
         a.op('LDA', '#', 0);
         a.op('STA', 'abs', 0x1800);
         a.op('STA', 'abs', 0x1801);
+        a.op('STA', 'abs', 0x1802);
         a.op('STA', 'abs', DL); // an empty display list: every line shows the background colour
         a.op('STA', 'abs', DL + 1);
         a.op('LDX', '#', 0);
@@ -210,6 +223,10 @@ export function atari7800TestRom() {
         a.op('BPL', 'rel', 'visible');
         a.op('INC', 'abs', 0x1800);
         a.op('LDA', '#', 0x94); // blue
+        a.op('LDX', 'abs', 0x1802); // the latch
+        a.op('BEQ', 'rel', 'fire');
+        a.op('LDA', '#', 0xc8); // green
+        a.label('fire');
         a.op('BIT', 'zp', INPT4); // one-button mode: bit 7 clear while held
         a.op('BPL', 'rel', 'pressed');
         a.op('BIT', 'zp', INPT1); // two-button mode: bit 7 set while button 1 is held
@@ -217,6 +234,7 @@ export function atari7800TestRom() {
         a.op('JMP', 'abs', 'store');
         a.label('pressed');
         a.op('LDA', '#', 0x34); // red
+        a.op('STA', 'abs', 0x1802);
         a.label('store');
         a.op('STA', 'zp', BACKGRND);
         a.op('STA', 'abs', 0x1801);
@@ -297,17 +315,23 @@ export function lynxTestRom() {
         a.op('CMP', '#', 50);
         a.op('BEQ', 'rel', 'line');
         a.op('INC', 'zp', 0x80);
+        a.op('LDX', '#', 0x00); // green level
         a.op('LDA', 'abs', JOYSTICK);
         a.op('AND', '#', 0x01); // A
         a.op('STA', 'zp', 0x81);
-        a.op('BEQ', 'rel', 'blue');
+        a.op('BEQ', 'rel', 'released');
+        a.op('STA', 'zp', 0x82); // the latch
         a.op('LDA', '#', 0x0f); // red
         a.op('BRA', 'rel', 'colour');
-        a.label('blue');
-        a.op('LDA', '#', 0xf0);
+        a.label('released');
+        a.op('LDA', '#', 0xf0); // blue
+        a.op('LDY', 'zp', 0x82);
+        a.op('BEQ', 'rel', 'colour');
+        a.op('LDX', '#', 0x0f); // green
+        a.op('LDA', '#', 0x00);
         a.label('colour');
         a.op('STA', 'abs', BLUERED0);
-        a.op('STZ', 'abs', GREEN0);
+        a.op('STX', 'abs', GREEN0);
         a.op('BRA', 'rel', 'frame');
     });
     if (bytes.length > 151) throw new Error(`Lynx test program is ${bytes.length} bytes; the boot loader reads 151`);
