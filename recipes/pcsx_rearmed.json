@@ -16,10 +16,12 @@
         "arguments": ["platform=emscripten", "STATIC_LINKING=1"],
         "gitFromCheckout": true
     },
-    "cflags": ["-O2"],
+    "cflags": ["-O2", "-flto"],
     "defines": [],
     "raConsoleId": 12,
     "achievements": true,
     "profile": "st",
-    "extensions": []
+    "extensions": [],
+    "linkOptimization": ["-O3", "-flto"],
+    "linkOptimizationNote": "Like production, which compiles this core to LLVM bitcode (-emit-llvm) and optimizes the whole program at RetroArch's -O3 final link. Measured on the real game and production state (3 interleaved runs, medians): PS1 Symphony of the Night p95 frame 25.3 -> 15.3 ms, 57.2 -> 58.2 fps."
 }

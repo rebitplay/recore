@@ -20,11 +20,13 @@
             "BOOTROMS_DIR=../BootROMs/prebuilt"
         ]
     },
-    "cflags": ["-O2"],
+    "cflags": ["-O2", "-flto"],
     "defines": [],
     "raConsoleId": 4,
     "raContentConsoles": "0x143&0x80:6",
     "achievements": true,
     "profile": "st",
-    "extensions": []
+    "extensions": [],
+    "linkOptimization": ["-O3", "-flto"],
+    "linkOptimizationNote": "Whole-program optimization, as production links its cores from LLVM bitcode (production builds SameBoy at -Oz to work around a section-size limit Recore does not have). Measured on the real game and production state (3 interleaved runs, medians): Pokemon Gold p95 frame 14.9 -> 11.3 ms."
 }
