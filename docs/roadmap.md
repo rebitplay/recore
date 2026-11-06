@@ -252,11 +252,17 @@ both as polled key state and through the keyboard callback; outside the console'
 (`recore_key_event_ex` + `RECORE_KEY_STATE_ONLY`). Caprice32 listens to the callback only, Fuse
 polls only.
 
-Performance, first of three interleaved runs (Chromium, real GPU; the 3-run medians are still to
-do): the emulator core's frame on Recore against RetroArch's whole main-loop callback, avg/p95 ms.
-Combat 0.34/0.4 vs 0.54/0.6; Wow (production state) 0.20/0.3 vs 0.40/0.5; generated content for
-5200 0.14/0.2 vs 0.34/0.4, 7800 0.20/0.3 vs 0.40/0.5, Lynx 0.40/0.5 vs 0.63/0.7; full speed on both.
-CPC not measured yet.
+Performance against production RetroArch (Chromium, real GPU, medians of 3 interleaved runs). Recore:
+the emulator core's frame and the whole Worker tick; RetroArch: its whole main-loop callback.
+
+| System | Content | Recore fps | Core avg / p95 ms | Tick ms | RetroArch callback avg / p95 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Atari 2600 | Combat (real, no state) | 60 | 0.34 / 0.4 | 0.46 | 0.54 / 0.6 |
+| ZX Spectrum | Wow (real, production state) | 50 | 0.20 / 0.3 | 0.27 | 0.40 / 0.5 |
+| Atari 5200 | generated | 60 | 0.13 / 0.2 | 0.25 | 0.33 / 0.4 |
+| Atari 7800 | generated | 60 | 0.20 / 0.3 | 0.32 | 0.40 / 0.5 |
+| Atari Lynx | generated | 60 | 0.40 / 0.5 | 0.52 | 0.62 / 0.7 |
+| Amstrad CPC | generated (autorun disk) | 50 | 0.69 / 0.8 | 0.70 | 0.75 / 0.9 |
 
 ## Wave 7: retire RetroArch
 
