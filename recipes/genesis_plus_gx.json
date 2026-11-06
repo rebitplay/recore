@@ -1,0 +1,42 @@
+{
+    "emulatorCore": "genesis_plus_gx",
+    "build": 1,
+    "system": "sega-genesis",
+    "source": {
+        "repository": "https://github.com/rebitplay/Genesis-Plus-GX.git",
+        "commit": "0fe7db7e783842dbe50e8b70f35f3cf4571d411f",
+        "checkout": "../build-cores/cores/libretro-genesis_plus_gx",
+        "note": "Same emulator core commit as the production RetroArch build (raw-video-2) and genesis_plus_gx_lockstep_9, so states stay compatible. It already carries the rollback determinism fixes (audio state in savestates), so no patch is needed."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile.libretro",
+        "directory": ".",
+        "archive": "genesis_plus_gx_libretro_emscripten.bc",
+        "arguments": ["platform=emscripten", "STATIC_LINKING=1", "GIT_VERSION=\" 0fe7db7\""]
+    },
+    "libretroCommon": {
+        "directory": "libretro/libretro-common",
+        "sources": [
+            "compat/compat_posix_string.c",
+            "compat/compat_snprintf.c",
+            "compat/compat_strcasestr.c",
+            "compat/compat_strl.c",
+            "compat/fopen_utf8.c",
+            "encodings/encoding_utf.c",
+            "file/file_path.c",
+            "file/retro_dirent.c",
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "string/stdstring.c",
+            "vfs/vfs_implementation.c"
+        ]
+    },
+    "cflags": ["-O2"],
+    "defines": [],
+    "raConsoleId": 1,
+    "raExtensionConsoles": "sms:11,bms:11,gg:15,sg:33",
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}
