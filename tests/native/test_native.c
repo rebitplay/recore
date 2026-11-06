@@ -14,6 +14,7 @@ int16_t stub_last_pointer_x(void);
 int16_t stub_last_mouse_dx(void);
 int16_t stub_last_key_a(void);
 void stub_set_dupe_next(bool dupe);
+void stub_set_audio(double sample_rate, unsigned frames_per_run);
 int stub_cheats_set(void);
 extern unsigned stub_last_port_device[8];
 extern int stub_keyboard_events;
@@ -144,6 +145,29 @@ static void test_audio(void) {
     int16_t first = buffer[0];
     CHECK(first == (int16_t)((60 * 735 - 32768) % 735));
     recore_audio_clear();
+
+    /* a core at half the Game Boy clock (SameBoy) outputs more than the default ring per frame:
+     * the ring grows to two video frames of audio, keeping what was queued, and loses nothing */
+    CHECK(recore_run_frame(RECORE_RUN_ALL) == RECORE_OK);
+    CHECK(recore_audio_read(5) == 5);
+    stub_set_audio(2097152.0, 35112u);
+    CHECK(recore_run_frame(RECORE_RUN_ALL) == RECORE_OK);
+    CHECK(recore_audio_available() == 730u + 35112u);
+    CHECK(recore_audio_read(8192) == 8192);
+    buffer = recore_audio_buffer();
+    CHECK(buffer[0] == 5 && buffer[1] == -5);
+    CHECK(recore_run_frame(RECORE_RUN_ALL) == RECORE_OK);
+    CHECK(recore_audio_available() == 730u + 2u * 35112u - 8192u);
+    uint32_t total = 0;
+    int16_t last = 0;
+    for (uint32_t read = recore_audio_read(8192); read; read = recore_audio_read(8192)) {
+        total += read;
+        last = recore_audio_buffer()[(read - 1u) * 2u];
+    }
+    CHECK(total == 730u + 2u * 35112u - 8192u);
+    CHECK(last == (int16_t)35111);
+    stub_set_audio(44100.0, 735u);
+    recore_audio_clear();
 }
 
 static void test_input(void) {
@@ -248,6 +272,35 @@ static void test_memory_cheats_events(void) {
     CHECK(recore_event_next() == NULL);
 }
 
+/* tools/test-native.sh builds with RECORE_RA_CONSOLE_ID=4, the content rule "0x3&0x80:6" and the
+ * extension rule "color:7" */
+static void test_ra_console_by_content(void) {
+    CHECK(strstr(recore_info_json(), "\"raConsoleId\":4") != NULL);
+    CHECK(strstr(recore_info_json(), "\"raGameConsoleId\":4") != NULL); /* byte 3 is 0x01 */
+    recore_unload();
+    CHECK(strstr(recore_info_json(), "\"raGameConsoleId\":0") != NULL);
+
+    uint8_t *content = recore_alloc(16);
+    memset(content, 1, 16);
+    content[3] = 0x80;
+    CHECK(recore_load_game("/content/Color.stub", content, 16) == RECORE_OK);
+    CHECK(strstr(recore_info_json(), "\"raGameConsoleId\":6") != NULL);
+    recore_unload();
+
+    content = recore_alloc(16);
+    memset(content, 1, 16);
+    CHECK(recore_load_game("/content/Game.COLOR", content, 16) == RECORE_OK);
+    CHECK(strstr(recore_info_json(), "\"raGameConsoleId\":7") != NULL);
+    recore_unload();
+
+    content = recore_alloc(3); /* shorter than the rule's offset */
+    memset(content, 0x80, 3);
+    CHECK(recore_load_game("/content/Short.stub", content, 3) == RECORE_OK);
+    CHECK(strstr(recore_info_json(), "\"raGameConsoleId\":4") != NULL);
+    recore_unload();
+    load_stub();
+}
+
 static void test_reload_and_deinit(void) {
     recore_unload();
     CHECK(recore_is_loaded() == 0);
@@ -270,6 +323,7 @@ int main(void) {
     test_input();
     test_states_and_slots();
     test_memory_cheats_events();
+    test_ra_console_by_content();
     test_reload_and_deinit();
     if (g_failures) {
         fprintf(stderr, "%d of %d checks failed\n", g_failures, g_checks);

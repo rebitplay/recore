@@ -125,6 +125,71 @@ static void recore_json_extensions(recore_json *json) {
     recore_json_raw(json, "]");
 }
 
+/* Optional per-extension console ids, e.g. "sms:11,gg:15,md:1,gen:1" (genesis_plus_gx). */
+#ifndef RECORE_RA_EXTENSION_CONSOLES
+#define RECORE_RA_EXTENSION_CONSOLES ""
+#endif
+
+/* Optional console ids by a content byte, "offset&mask:console" rules separated by commas, checked
+ * before the extension rules. E.g. "0x143&0x80:6" (SameBoy: Game Boy Color when the cartridge
+ * header's CGB flag is set, otherwise the default Game Boy). */
+#ifndef RECORE_RA_CONTENT_CONSOLES
+#define RECORE_RA_CONTENT_CONSOLES ""
+#endif
+
+static uint32_t recore_ra_console_by_content(void) {
+    const char *cursor = RECORE_RA_CONTENT_CONSOLES;
+    const uint8_t *data = (const uint8_t *)R.content_data;
+    while (*cursor && data) {
+        char *end = NULL;
+        unsigned long offset = strtoul(cursor, &end, 0);
+        if (!end || *end != '&') {
+            break;
+        }
+        unsigned long mask = strtoul(end + 1, &end, 0);
+        if (!end || *end != ':') {
+            break;
+        }
+        unsigned long console = strtoul(end + 1, &end, 10);
+        if (offset < R.content_size && (data[offset] & mask) != 0u) {
+            return (uint32_t)console;
+        }
+        if (!end || *end != ',') {
+            break;
+        }
+        cursor = end + 1;
+    }
+    return 0;
+}
+
+static uint32_t recore_ra_console_by_extension(void) {
+    const char *cursor = RECORE_RA_EXTENSION_CONSOLES;
+    size_t ext_length = strlen(R.content_ext);
+    while (*cursor && ext_length > 0) {
+        const char *colon = strchr(cursor, ':');
+        if (!colon) {
+            break;
+        }
+        if ((size_t)(colon - cursor) == ext_length && strncmp(cursor, R.content_ext, ext_length) == 0) {
+            return (uint32_t)strtoul(colon + 1, NULL, 10);
+        }
+        const char *comma = strchr(colon, ',');
+        if (!comma) {
+            break;
+        }
+        cursor = comma + 1;
+    }
+    return 0;
+}
+
+uint32_t recore_ra_game_console_id(void) {
+    uint32_t console = recore_ra_console_by_content();
+    if (!console) {
+        console = recore_ra_console_by_extension();
+    }
+    return console ? console : (uint32_t)RECORE_RA_CONSOLE_ID;
+}
+
 RECORE_API const char *recore_info_json(void) {
     const struct retro_system_info *system = &R.system_info;
     recore_json json;
@@ -150,6 +215,9 @@ RECORE_API const char *recore_info_json(void) {
     recore_json_extensions(&json);
     recore_json_key(&json, "raConsoleId");
     recore_json_uint(&json, (uint64_t)RECORE_RA_CONSOLE_ID);
+    /* the console the loaded content is identified as (content and extension rules), 0 before load */
+    recore_json_key(&json, "raGameConsoleId");
+    recore_json_uint(&json, R.loaded ? (uint64_t)recore_ra_game_console_id() : 0u);
     recore_json_key(&json, "supportNoGame");
     recore_json_bool(&json, R.support_no_game);
     recore_json_key(&json, "supportAchievements");

@@ -128,6 +128,7 @@ const nativeFlags = [
     `-DRECORE_EXTENSIONS="${(recipe.extensions ?? []).join(',')}"`,
     ...(recipe.defines ?? []).map((define) => `-D${define}`),
     ...(recipe.raExtensionConsoles ? [`-DRECORE_RA_EXTENSION_CONSOLES="${recipe.raExtensionConsoles}"`] : []),
+    ...(recipe.raContentConsoles ? [`-DRECORE_RA_CONTENT_CONSOLES="${recipe.raContentConsoles}"`] : []),
 ];
 let rcheevos = null;
 if (recipe.achievements) {
@@ -225,6 +226,7 @@ const manifest = {
     profile: recipe.profile ?? 'st',
     flags: { cflags: recipe.cflags ?? ['-O2'], defines: recipe.defines ?? [], link: linkFlags.filter((flag) => !flag.startsWith('-sEXPORTED_')) },
     raConsoleId: recipe.raConsoleId ?? 0,
+    ...(recipe.raContentConsoles ? { raContentConsoles: recipe.raContentConsoles } : {}),
     extensions: recipe.extensions ?? [],
     exports: exports.length,
     artifacts: {
