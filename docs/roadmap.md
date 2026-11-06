@@ -227,6 +227,37 @@ zips, LED, `vice-trailer` for C64 lockstep. First try a single-threaded dosbox_p
 build; `worker-mt` only if that is not good enough. A system with no users may be
 retired instead of migrated; decide per system.
 
+### Wave 6 status: Atari, Amstrad CPC, ZX Spectrum (2026-11-06)
+
+Built from the exact commits production's RetroArch builds report in their manifests on f.rebit.cc
+(`rebit-atari-20260826`, `cap32-a354ada169a8`, `fuse-610e7e1331ce`), with the same library versions:
+
+| System | Artifact | Production source | Notes |
+| --- | --- | --- | --- |
+| Atari 2600 | `stella2014_recore_1` | `rebitplay/stella2014-libretro` 4a7da82 | Combat boots |
+| Atari 5200 | `a5200_recore_1` | `rebitplay/a5200` 45227ac | no BIOS, as production: the built-in Altirra 5200 OS |
+| Atari 7800 | `prosystem_recore_1` | `rebitplay/prosystem-libretro` 8a88014 | no BIOS, as production |
+| Atari Lynx | `handy_recore_1` | `rebitplay/libretro-handy` bc55d46 | no BIOS, as production: Handy's boot replacement; rotated carts report their geometry |
+| Amstrad CPC | `cap32_recore_1` | `rebitplay/libretro-cap32` e2d3b94 | `need_fullpath` disks, autorun, M3U disk sets, keyboard callback |
+| ZX Spectrum | `fuse_recore_1` | `rebitplay/fuse-libretro` f527427 | auto-load tapes, M3U sets, polled keyboard; no rcheevos (production forces RetroAchievements off) |
+
+None of these emulator cores exposes `SAVE_RAM`, so production keeps no in-game saves for them
+(Handy writes Lynx EEPROMs to a `.eeprom` file that RetroArch never uploads); players keep states.
+Production states load on Recore and Recore states load on production RetroArch (rebit-client
+`e2e/recore-atari-computers-compat`); the three production Fuse states (RZIP) load and run.
+
+Keyboard as RetroArch's web input passes it: keys pressed on the canvas reach the emulator core,
+both as polled key state and through the keyboard callback; outside the console's keyboard mode
+(game focus) the press of a key bound to the RetroPad is only polled
+(`recore_key_event_ex` + `RECORE_KEY_STATE_ONLY`). Caprice32 listens to the callback only, Fuse
+polls only.
+
+Performance, first of three interleaved runs (Chromium, real GPU; the 3-run medians are still to
+do): the emulator core's frame on Recore against RetroArch's whole main-loop callback, avg/p95 ms.
+Combat 0.34/0.4 vs 0.54/0.6; Wow (production state) 0.20/0.3 vs 0.40/0.5; generated content for
+5200 0.14/0.2 vs 0.34/0.4, 7800 0.20/0.3 vs 0.40/0.5, Lynx 0.40/0.5 vs 0.63/0.7; full speed on both.
+CPC not measured yet.
+
 ## Wave 7: retire RetroArch
 
 When every system has passed the gate (or been retired): remove Nostalgist, the
