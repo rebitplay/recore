@@ -150,7 +150,9 @@ test('melonds_recore_1 describes itself', { skip: !existsSync(artifact) }, async
     const option = (key) => options.find((entry) => entry.key === key);
     assert.equal(option('melonds_wfc_online')?.default, 'disabled');
     assert.equal(option('melonds_screen_layout')?.default, 'Top/Bottom');
-    assert.equal(option('melonds_opengl_renderer'), undefined, 'software renderer only (no OpenGL in this artifact)');
+    // one artifact for both renderers: OpenGL when enabled (read at load), software by default
+    assert.equal(option('melonds_opengl_renderer')?.default, 'disabled');
+    assert.ok((BigInt(core.call('recore_capabilities')) & (1n << 5n)) !== 0n, 'RECORE_CAP_HW_RENDER');
     core.call('recore_deinit');
 });
 
