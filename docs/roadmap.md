@@ -201,6 +201,24 @@ each VI under Emscripten. Notes for the gate:
   yet seen with a game); RetroArch's web build has no context-loss handling at all. The test core
   proves the frontend side.
 
+### Waves 3–5 status (2026-11-06)
+
+All built from the exact sources production runs, merged on recore `bc4b6a1`, pinned in
+rebit-client's `recore` branch, and verified in a serialized E2E sweep (22 spec files, all passing)
+plus real games from a staff library through the NetBird preview:
+
+| System | Artifact (WASM) | Production states | Notes |
+| --- | --- | --- | --- |
+| NDS | `melonds_recore_1` (1.79 MB; RetroArch 4.59 MB) | 15/15, software and GL | WFC build (offline when the option is off), touch, `mic` extension, layouts, OpenGL renderer on WebGL2 for the Android WebView |
+| SNES | `snes9x_recore_1` (2.50 MB; 4.84 MB) | 10/10 | multitap for 3–4 player stream rooms |
+| Genesis / SMS / GG | `genesis_plus_gx_recore_1` (3.13 MB; 5.43 MB) | 8/8 | converts states made before 2026-10-13, which production RetroArch can no longer load |
+| GB / GBC | `sameboy_recore_1` (0.39 MB; 2.17 MB) | 6/6 | stays on SameBoy; cheats do nothing (core), RTC not persisted (as production) |
+| PS1 | `pcsx_rearmed_recore_1` (0.88 MB) | 9/9 | CHD, BIN, CUE, multi-disc via `recore_disk_*`; disc switching works (broken on production RetroArch) |
+| N64 | `mupen64plus_recore_1` (1.80 MB) | 6/6 | hardware rendering on the host's WebGL2 context (`recore_hw_*`) |
+
+Not verified: physical phones, iOS WebView, Firefox and Safari; NDS rooms end to end with two
+browsers; a real Kaeru WFC session.
+
 ## Wave 6: rare systems
 
 Near zero use in the last 90 days: MS-DOS, C64, Amstrad CPC, ZX Spectrum, Atari
