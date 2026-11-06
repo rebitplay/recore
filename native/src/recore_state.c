@@ -2,6 +2,7 @@
  * States: raw libretro serialization, 64-bit hashing and rollback slots kept in WASM memory.
  * Containers (RetroArch's RASTATE, RZIP) are handled by the host.
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -301,4 +302,8 @@ RECORE_API void *recore_memory_data(uint32_t id) {
 
 RECORE_API uint32_t recore_memory_size(uint32_t id) {
     return R.loaded ? (uint32_t)retro_get_memory_size(id) : 0u;
+}
+
+RECORE_API int recore_saves_flush(void) {
+    return fflush(NULL) == 0 ? RECORE_OK : RECORE_E_CORE;
 }
