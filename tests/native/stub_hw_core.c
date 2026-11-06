@@ -20,6 +20,8 @@ enum retro_hw_context_type stub_hw_type = RETRO_HW_CONTEXT_OPENGLES2;
 unsigned stub_hw_major, stub_hw_minor;
 bool stub_hw_stencil;
 unsigned stub_hw_grow_to; /* > 0: the next frame announces this max width/height via SET_SYSTEM_AV_INFO */
+bool stub_hw_request_again; /* the next frame asks for SET_HW_RENDER again, as melonDS does */
+bool stub_hw_request_again_ok;
 bool stub_hw_shared_context_ok;
 unsigned stub_hw_preferred = 99;
 char stub_hw_log[512];
@@ -96,6 +98,10 @@ void retro_run(void) {
         struct retro_system_av_info av;
         retro_get_system_av_info(&av);
         environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &av);
+    }
+    if (stub_hw_request_again) {
+        stub_hw_request_again = false;
+        stub_hw_request_again_ok = environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw);
     }
     /* the core's own binding survives the host's and Recore's work between frames */
     if (fake_gl_bound_texture() != stub_hw_own_texture) {

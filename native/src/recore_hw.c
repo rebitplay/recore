@@ -207,18 +207,16 @@ bool recore_hw_set_render(struct retro_hw_render_callback *callback) {
         recore_log(RETRO_LOG_WARN, "[HW] context type %u is not available on WebGL2", (unsigned)callback->context_type);
         return false;
     }
-    if (g_hw.state == RECORE_HW_READY) {
-        /* a second request replaces the first: the old context goes away as in a driver reinit */
-        if (g_callback.context_destroy) {
-            g_callback.context_destroy();
-        }
-        recore_gl_saved saved;
-        recore_gl_save(&saved);
-        recore_hw_delete_target();
-        recore_gl_restore(&saved);
-    }
     callback->get_current_framebuffer = recore_hw_current_framebuffer;
     callback->get_proc_address = recore_hw_proc_address;
+    if (g_hw.state == RECORE_HW_READY || g_hw.state == RECORE_HW_LOST) {
+        /* a request once the context runs (melonDS asks again on its first frame) only replaces the
+         * callbacks, as RetroArch's SET_HW_RENDER does: the context, the render target and the
+         * state stay, and no context_destroy or context_reset follows */
+        g_callback = *callback;
+        g_hw.bottom_left_origin = callback->bottom_left_origin ? 1u : 0u;
+        return true;
+    }
     g_callback = *callback;
     g_hw.state = RECORE_HW_REQUESTED;
     g_hw.context_type = (uint32_t)callback->context_type;

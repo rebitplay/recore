@@ -18,6 +18,8 @@
             "../../../recipes/melonds.mk",
             "platform=emscripten",
             "STATIC_LINKING=1",
+            "HAVE_OPENGL=1",
+            "HAVE_OPENGLES3=1",
             "GIT_VERSION=\" 75f03e5\"",
             "PERF_FLAGS=-O3 -flto -msimd128 -DMELONDS_WEBGL"
         ]
@@ -49,12 +51,16 @@
         "RECORE_MIC_SET_ACTIVE=rebit_mic_set_active",
         "RECORE_MIC_SAMPLE_RATE=44100"
     ],
+    "hwRender": true,
+    "link": [
+        "-sFULL_ES3=1"
+    ],
     "raConsoleId": 18,
     "achievements": false,
     "profile": "st",
     "extensions": [
         "mic"
     ],
-    "makeNote": "melonds.mk drops the Makefile's own -O3 -fno-tree-vectorize and -fPIC like production's core.mk; GIT_VERSION is the version string production reports (\"0.9.3 75f03e5\"), which the export would otherwise take from the Recore checkout. HAVE_OPENGL stays off: software renderer only until Recore has hardware rendering.",
+    "makeNote": "melonds.mk drops the Makefile's own -O3 -fno-tree-vectorize and -fPIC like production's core.mk; GIT_VERSION is the version string production reports (\"0.9.3 75f03e5\"), which the export would otherwise take from the Recore checkout. HAVE_OPENGL=1 HAVE_OPENGLES3=1 and -sFULL_ES3=1 as production's web build (RetroArch's Makefile.emscripten with HAVE_OPENGLES3): melonDS's OpenGL renderer runs on WebGL2 through Recore's hardware rendering when melonds_opengl_renderer is enabled (read at load), and its software renderer otherwise.",
     "achievementsNote": "Production's RetroArch melonDS build has no RetroAchievements (HAVE_CHEEVOS=0), so neither does this artifact."
 }

@@ -270,7 +270,9 @@ host profiles).
   3.0 (WebGL2 runs ES 2 and ES 3.0 code), and refuses desktop OpenGL, ES 3.1+ and Vulkan, as
   RetroArch's GLES build does, so a core can fall back. `get_proc_address` is
   `emscripten_webgl_get_proc_address`; `GET_PREFERRED_HW_RENDER` answers `OPENGLES3`;
-  `SET_HW_SHARED_CONTEXT` is accepted (the guarantee below holds anyway).
+  `SET_HW_SHARED_CONTEXT` is accepted (the guarantee below holds anyway). A request while the
+  context already runs (melonDS asks again on its first frame) only replaces the callbacks, as
+  RetroArch does: no `context_destroy`, no new target, no `context_reset`.
 - **Render target.** Recore owns a framebuffer object: RGBA8 color texture, plus
   `DEPTH_COMPONENT16` (depth) or `DEPTH24_STENCIL8` (stencil) as RetroArch allocates them, sized to
   the max geometry and grown in place (same name, no context reset) when `SET_SYSTEM_AV_INFO`
