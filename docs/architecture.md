@@ -143,7 +143,7 @@ From the audit of the 16 checked-out emulator cores (see [systems.md](systems.md
 | `SET_FRAME_TIME_CALLBACK` | Called with the emulated frame time (deterministic) | melondsds | 5 |
 | `GET_MICROPHONE_INTERFACE` | Extension `mic` | melondsds | 5 |
 | `GET_SENSOR_INTERFACE` | Not supported (returns false) | melondsds | – |
-| `SET_HW_RENDER`, `GET_HW_RENDER_INTERFACE`, `GET_PREFERRED_HW_RENDER` | WebGL2 context (§6.4) | mupen64plus (required), melonds, melondsds, dosbox_pure (optional) | 5 |
+| `SET_HW_RENDER`, `GET_PREFERRED_HW_RENDER`, `SET_HW_SHARED_CONTEXT` | The host's WebGL2 context, ES 2 and 3.0 (§6.4); `GET_HW_RENDER_INTERFACE` returns false (GL has none) | mupen64plus (required), melonds, melondsds, dosbox_pure (optional) | 5 |
 | `GET_CURRENT_SOFTWARE_FRAMEBUFFER` | Not supported at first (emulator core falls back) | pcsx | – |
 | `GET_MIDI_INTERFACE` | Not supported | dosbox_pure | – |
 | `GET_CAMERA_INTERFACE`, `GET_LOCATION_INTERFACE` | Not supported | none | – |
@@ -253,21 +253,58 @@ converted in C.
 
 ### 6.4 Hardware rendering (waves 3 and 5)
 
-- The native layer accepts `SET_HW_RENDER` for `OPENGLES3` and `OPENGL_CORE` mapped to
-  WebGL2 through Emscripten's GL layer on the Worker's OffscreenCanvas.
-- `get_current_framebuffer` returns an FBO owned by Recore; the host then presents
-  that FBO's texture through the same presentation pass (layouts, shaders).
-- `context_reset` and `context_destroy` are called on context loss.
-- **One context, two users.** The emulator core (through Emscripten's GL layer) and the
-  host's presentation pass share the OffscreenCanvas's single WebGL2 context. Libretro
-  hardware-rendering cores assume they own all GL state, so either the host saves and
-  restores every piece of state it touches around presentation, or presentation runs
-  inside the native layer on the same Emscripten GL context. This gets its own spike at
-  the start of wave 3 (melonDS's WebGL2 renderer), before any API is fixed; N64 in wave 5
-  reuses it.
-- Artifacts without hardware rendering are built without GL symbols.
-- Emulator cores with hardware rendering are not guaranteed deterministic in video, but
-  their emulation state can be; netplay for them is judged by state hash, not video.
+Built with the N64 port (wave 5) and generic, so melonDS's OpenGL renderer plugs into the same
+path. Implemented in `native/src/recore_hw.c`, `native/js/recore_hw.js` and the host's
+`renderer.ts` / `runner.ts`; tested natively (`tests/native/test_hw.c` against a stub GL core
+and a recording fake GL, also as WASM with sanitizers) and in the browser with the test-only GL
+core `gltest_recore_1` (`tests/fixtures/gltest`, rebit-client `e2e/recore-hw-host.spec.ts`, both
+host profiles).
+
+- **One context, two users.** The host creates the WebGL2 context it presents from (the
+  Worker's OffscreenCanvas, or the page canvas in the `main` profile), sets
+  `Module.recoreWebGL` to it and calls `recore_hw_attach()` before `recore_load_game`. The JS
+  library registers that context with Emscripten's GL layer (`GL.registerContext`, extensions on)
+  and makes it current, so the emulator core's GL calls run on the very context the host draws
+  with. No pixels cross the CPU for presentation.
+- **Environment.** `SET_HW_RENDER` accepts `OPENGLES2`, `OPENGLES3` and `OPENGLES_VERSION` up to
+  3.0 (WebGL2 runs ES 2 and ES 3.0 code), and refuses desktop OpenGL, ES 3.1+ and Vulkan, as
+  RetroArch's GLES build does, so a core can fall back. `get_proc_address` is
+  `emscripten_webgl_get_proc_address`; `GET_PREFERRED_HW_RENDER` answers `OPENGLES3`;
+  `SET_HW_SHARED_CONTEXT` is accepted (the guarantee below holds anyway).
+- **Render target.** Recore owns a framebuffer object: RGBA8 color texture, plus
+  `DEPTH_COMPONENT16` (depth) or `DEPTH24_STENCIL8` (stencil) as RetroArch allocates them, sized to
+  the max geometry and grown in place (same name, no context reset) when `SET_SYSTEM_AV_INFO`
+  announces more. `get_current_framebuffer` returns it. A `RETRO_HW_FRAME_BUFFER_VALID` frame is
+  reported with `hw_rendered = 1` and `data = 0`; `recore_hw()` gives the target's names, size and
+  origin.
+- **Lifecycle.** `context_reset` comes after `retro_load_game`, before the first frame;
+  `context_destroy` before `retro_unload_game` (RetroArch's order). On WebGL context loss the host
+  calls `recore_hw_context_lost()` (`context_destroy`) and stops running frames; on restore,
+  `recore_hw_context_restored()` re-registers the context (extensions and Emscripten's helper
+  buffers died with it), recreates the target and calls `context_reset`. Whether a core recovers
+  from a second `context_reset` is the core's behaviour (see wave 5 notes in roadmap.md).
+- **State discipline.** Libretro GL cores assume their GL state survives from frame to frame.
+  While a core shares the context, the host's renderer and shader chain save every piece of state
+  they touch (framebuffer bindings, viewport, program, vertex array and array buffer, the first 16
+  texture units and samplers, unpack state and buffer, renderbuffer, clear color, color mask,
+  blend/depth/scissor/cull/stencil/polygon-offset/coverage/discard) and restore it afterwards; the
+  host's quad lives in its own vertex array, never in the default one a GLES2 core uses. Recore's
+  own GL work (target creation, growth, readback) restores what it changes. Emscripten's cached
+  bindings therefore stay true. The test core sets most of its state once at `context_reset`
+  and draws a known picture every frame, so any disturbance shows.
+- **Presentation.** The renderer samples the target's color texture (`Module.recoreGlTexture`)
+  over the picture's rectangle, flipped for bottom-left origin, through the same letterbox and
+  `.glslp` shader chain as software frames.
+- **Readback.** Thumbnails, screenshots and stream capture (`videoFrame`) use
+  `recore_hw_capture()`: `glReadPixels` of the target into WASM memory, converted to XRGB8888 top
+  row first, so the existing software paths take it unchanged.
+- **What melonDS needs.** Build its GLES3 renderer (`HAVE_OPENGLES3`, glsm) with
+  `"hwRender": true` in the recipe; nothing else in the native layer or host changes. Its
+  layouts arrive as geometry (`SET_GEOMETRY` / `SET_SYSTEM_AV_INFO`), already handled.
+- Artifacts without hardware rendering are built without GL: the `recore_hw_*` exports exist and
+  return `RECORE_E_UNSUPPORTED`, and `SET_HW_RENDER` is refused.
+- Hardware rendering is not guaranteed deterministic in video, but emulation state can be;
+  netplay for these cores is judged by state hash, not video.
 
 ## 7. Audio
 
@@ -629,8 +666,9 @@ Test ROMs are homebrew or generated ROMs; no commercial content in the repositor
 
 1. Worker `requestAnimationFrame` and WebGL2 on OffscreenCanvas in the iOS versions Rebit
    supports, in Safari and in the app WebViews. Decides how often the `main` profile is used.
-2. mupen64plus uses libco; how it runs under Emscripten today (fibers or Asyncify), and
-   the cost.
+2. ~~mupen64plus uses libco~~ Answered (wave 5): Rebit's fork runs the pure interpreter until
+   each VI and returns from `retro_run` under Emscripten, so libco is never used: no fibers, no
+   Asyncify, no cost.
 3. dosbox_pure: whether a single-threaded build is good enough, which would remove
    `worker-mt` entirely; and whether DOS needs to run in the app WebViews at all.
 4. Audio latency and stutter on the message path (no SharedArrayBuffer) on a mid-range
@@ -641,4 +679,4 @@ Test ROMs are homebrew or generated ROMs; no commercial content in the repositor
 8. RA hardcore: what RA requires to approve Rebit as an emulator.
 9. Hash function change (FNV-1a 32 → XXH3-64): recorded replays keep verifying with
    FNV-1a, because each protocol records its hash; confirm no replay format assumes one.
-10. Hardware-rendering context sharing (§6.4).
+10. ~~Hardware-rendering context sharing~~ Answered (wave 5, §6.4): one context, host-side state guard.

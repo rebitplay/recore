@@ -86,6 +86,36 @@ typedef struct recore_av_info {
 | `void recore_set_target_sample_rate(uint32_t rate)` | Answers `GET_TARGET_SAMPLE_RATE` (default 48000); set before loading |
 | `void recore_set_fast_forward_ratio(float ratio)` | The rate reported by `GET_THROTTLE_STATE` while fast-forwarding |
 
+## Hardware rendering
+
+Artifacts built with `RECORE_CAP_HW_RENDER` ([architecture.md §6.4](architecture.md#64-hardware-rendering-waves-3-and-5)).
+Other artifacts have the same exports and return `RECORE_E_UNSUPPORTED` (capture returns NULL).
+
+```c
+typedef struct recore_hw_info {
+    uint32_t struct_size;
+    uint32_t state;                      /* NONE 0, REQUESTED 1, READY 2, LOST 3 */
+    uint32_t context_type;               /* retro_hw_context_type asked for */
+    uint32_t version_major, version_minor;
+    uint32_t framebuffer, texture;       /* GL names of the render target and its RGBA8 color texture */
+    uint32_t texture_width, texture_height;
+    uint32_t bottom_left_origin, depth, stencil;
+    uint32_t context_resets;
+} recore_hw_info;
+```
+
+| Export | Notes |
+| --- | --- |
+| `recore_hw_info *recore_hw(void)` | Render target and state |
+| `int recore_hw_attach(void)` | The host set `Module.recoreWebGL` to its WebGL2 context; registers it with Emscripten's GL. Before `recore_load_game` |
+| `int recore_hw_context_lost(void)` | Calls `context_destroy`; GL names become invalid |
+| `int recore_hw_context_restored(void)` | Re-attaches, recreates the target, calls `context_reset` |
+| `recore_frame_info *recore_hw_capture(void)` | The latest hardware frame read back as XRGB8888, top row first (thumbnails, capture); NULL without one |
+
+JS on the module: `recoreWebGL` (set by the host) and, after attach, `recoreGlTexture(name)` →
+the `WebGLTexture` behind a GL name. A hardware frame has `recore_frame_info.hw_rendered = 1` and
+`data = 0`; the picture is the frame's width x height at the origin of the color texture.
+
 ## Audio
 
 | Export | Notes |
@@ -173,7 +203,7 @@ In artifacts built with rcheevos (`RECORE_CAP_ACHIEVEMENTS`). The host carries t
 | 2 | `ACHIEVEMENTS` |
 | 3 | `DISK_CONTROL` |
 | 4 | `KEYBOARD` |
-| 5 | `HW_RENDER` |
+| 5 | `HW_RENDER` (compile-time: the artifact links WebGL2 and the `recore_hw_*` exports work) |
 | 6 | `THREADS` (dosbox_pure only; needs the `worker-mt` profile) |
 | 7 | `NEED_FULLPATH` |
 | 8 | `NO_GAME` |
