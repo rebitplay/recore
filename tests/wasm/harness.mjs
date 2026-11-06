@@ -109,6 +109,41 @@ export async function loadArtifact(jsPath) {
             const base = call('recore_input_block');
             view().setUint32(base + port * 44 + 4, buttons, true);
         },
+        /** A port's mouse for the next frame: movement, RECORE_MOUSE_* buttons, wheel. */
+        setMouse(port, { dx = 0, dy = 0, buttons = 0, wheel = 0 } = {}) {
+            const base = call('recore_input_block') + port * 44;
+            const v = view();
+            v.setUint16(base + 26, buttons, true);
+            v.setInt16(base + 28, dx, true);
+            v.setInt16(base + 30, dy, true);
+            v.setInt16(base + 32, wheel, true);
+        },
+        /** Queues a keyboard event (RETROK_* code) for the next frame. */
+        key(down, keycode, character = 0) {
+            const result = call('recore_key_event', down ? 1 : 0, keycode, character, 0);
+            if (result !== 0) throw new Error(`recore_key_event failed: ${result}`);
+        },
+        /** Sets a core option (before recore_init, or later as an update). */
+        option(key, value) {
+            return withString(key, (k) => withString(value, (v) => call('recore_option_set', k, v)));
+        },
+        /** Every file under a directory of the module's file system, relative paths to bytes. */
+        files(directory) {
+            const out = new Map();
+            const visit = (relative) => {
+                const at = relative ? `${directory}/${relative}` : directory;
+                if (!module.FS.analyzePath(at).exists) return;
+                for (const name of module.FS.readdir(at)) {
+                    if (name === '.' || name === '..') continue;
+                    const path = relative ? `${relative}/${name}` : name;
+                    const stat = module.FS.lstat(`${directory}/${path}`);
+                    if (module.FS.isDir(stat.mode)) visit(path);
+                    else out.set(path, module.FS.readFile(`${directory}/${path}`).slice());
+                }
+            };
+            visit('');
+            return out;
+        },
         memory(id) {
             const pointer = call('recore_memory_data', id);
             const size = call('recore_memory_size', id);
