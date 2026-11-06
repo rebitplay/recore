@@ -208,7 +208,8 @@ if (exports.length < 40) {
 }
 mkdirSync(outDir, { recursive: true });
 const linkFlags = [
-    '-O2',
+    // the final link optimizes (and, for -flto cores, generates) the whole module: per recipe, measured
+    ...(recipe.linkOptimization ?? ['-O2']),
     '-sMODULARIZE=1',
     '-sEXPORT_ES6=1',
     '-sEXPORT_NAME=createRecoreModule',
