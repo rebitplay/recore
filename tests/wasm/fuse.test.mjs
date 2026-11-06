@@ -160,3 +160,25 @@ test('fuse_recore_1 states: round trip, determinism from a loaded state, rollbac
     assert.ok(isBlue(border(fresh)));
     fresh.call('recore_deinit');
 });
+
+test('fuse_recore_1 plays a tape set from an M3U playlist and swaps tapes', { skip }, async () => {
+    const core = await loadArtifact(artifact);
+    for (const [key, value] of Object.entries(PRODUCTION_OPTIONS)) {
+        core.withString(key, (k) => core.withString(value, (v) => core.call('recore_option_set', k, v)));
+    }
+    assert.equal(core.call('recore_init'), 0);
+    // the console writes the set's files next to the playlist, as RetroArch has them
+    core.writeFile('/content/Side A.tap', zxTestTape());
+    core.writeFile('/content/Side B.tap', zxTestTape());
+    core.loadContent('/content/rebit-zx-spectrum-1.m3u', new TextEncoder().encode('Side A.tap\nSide B.tap\n'));
+    frames(core, 300);
+    assert.ok(isBlue(border(core)), `the first tape auto-loads ${border(core)}`);
+    assert.equal(core.call('recore_disk_count'), 2);
+    assert.equal(core.call('recore_disk_index'), 0);
+    assert.equal(core.call('recore_disk_eject', 1), 0);
+    assert.equal(core.call('recore_disk_set_index', 1), 0);
+    assert.equal(core.call('recore_disk_eject', 0), 0);
+    assert.equal(core.call('recore_disk_index'), 1);
+    frames(core, 10);
+    core.call('recore_deinit');
+});
