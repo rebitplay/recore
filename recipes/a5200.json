@@ -1,0 +1,50 @@
+{
+    "emulatorCore": "a5200",
+    "build": 1,
+    "system": "atari-5200",
+    "source": {
+        "repository": "https://github.com/rebitplay/a5200.git",
+        "commit": "45227ac2ccec78d9967f3eb24be15ea6b2f2e4fa",
+        "checkout": "../build-cores/cores/libretro-a5200",
+        "note": "The commit production's RetroArch build was made from (its manifest's source.commit on f.rebit.cc)."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "a5200_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro/libretro-common",
+        "sources": [
+            "compat/compat_posix_string.c",
+            "compat/compat_snprintf.c",
+            "compat/compat_strcasestr.c",
+            "compat/compat_strl.c",
+            "compat/fopen_utf8.c",
+            "encodings/encoding_utf.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "string/stdstring.c",
+            "time/rtime.c",
+            "utils/md5.c",
+            "vfs/vfs_implementation.c"
+        ],
+        "note": "The emulator core's own libretro-common, the files its Makefile builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 50,
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}

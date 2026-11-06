@@ -1,0 +1,49 @@
+{
+    "emulatorCore": "handy",
+    "build": 1,
+    "system": "atari-lynx",
+    "source": {
+        "repository": "https://github.com/rebitplay/libretro-handy.git",
+        "commit": "bc55d462f0b2d6b073ea93dc552ebd73cec60fd1",
+        "checkout": "../build-cores/cores/libretro-handy",
+        "note": "The commit production's RetroArch build was made from (its manifest's source.commit on f.rebit.cc)."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "handy_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro-common",
+        "sources": [
+            "compat/compat_posix_string.c",
+            "compat/compat_snprintf.c",
+            "compat/compat_strcasestr.c",
+            "compat/compat_strl.c",
+            "compat/fopen_utf8.c",
+            "encodings/encoding_utf.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "string/stdstring.c",
+            "time/rtime.c",
+            "vfs/vfs_implementation.c"
+        ],
+        "note": "The emulator core's own libretro-common, the files its Makefile builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 13,
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}

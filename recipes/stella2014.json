@@ -1,0 +1,30 @@
+{
+    "emulatorCore": "stella2014",
+    "build": 1,
+    "system": "atari-2600",
+    "source": {
+        "repository": "https://github.com/rebitplay/stella2014-libretro.git",
+        "commit": "4a7da82595d27b8df7af1ecb467a64b642a41bc9",
+        "checkout": "../build-cores/cores/libretro-stella2014",
+        "note": "The commit production's RetroArch build was made from (f.rebit.cc/cores/rebit-atari-20260826/stella2014_libretro.manifest.json, source.commit)."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "stella2014_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 25,
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}
