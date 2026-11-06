@@ -192,3 +192,18 @@ for (const machine of machines) {
         fresh.call('recore_deinit');
     });
 }
+
+test('handy_recore_1 turns the picture for a cartridge whose header says it is played rotated', { skip: !existsSync(path.join(root, 'build/out/handy_recore_1.js')) }, async () => {
+    const core = await loadArtifact(path.join(root, 'build/out/handy_recore_1.js'));
+    assert.equal(core.call('recore_init'), 0);
+    const rom = lynxTestRom();
+    rom[58] = 1; // .lnx header: rotate left (handy_rot is Auto, production's default)
+    core.loadContent('/content/recore-test.lnx', rom);
+    for (let i = 0; i < 60; i += 1) core.runFrame();
+    // Handy draws the turned picture itself and reports it with SET_GEOMETRY
+    const av = core.av();
+    assert.deepEqual([av.baseWidth, av.baseHeight], [102, 160]);
+    assert.deepEqual([core.frame().width, core.frame().height], [102, 160]);
+    assert.ok(isBlue(core.pixel(core.frame(), 51, 80)));
+    core.call('recore_deinit');
+});
