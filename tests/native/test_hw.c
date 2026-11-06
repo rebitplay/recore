@@ -14,6 +14,7 @@ extern enum retro_hw_context_type stub_hw_type;
 extern unsigned stub_hw_major, stub_hw_minor;
 extern bool stub_hw_stencil;
 extern unsigned stub_hw_grow_to;
+extern bool stub_hw_request_again, stub_hw_request_again_ok;
 extern bool stub_hw_shared_context_ok;
 extern unsigned stub_hw_preferred;
 extern char stub_hw_log[512];
@@ -134,6 +135,7 @@ static void test_lifecycle(void) {
     CHECK(recore_run_frame(RECORE_RUN_ALL) == RECORE_OK);
     CHECK(frame->serial == serial + 1u);
 
+
     /* capture: XRGB8888, top row first (the core draws bottom-up), bindings restored */
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glPixelStorei(GL_PACK_ALIGNMENT, 2);
@@ -186,6 +188,17 @@ static void test_lifecycle(void) {
     CHECK(strcmp(stub_hw_log, "destroy,reset") == 0);
     CHECK(recore_run_frame(RECORE_RUN_ALL) == RECORE_OK);
     CHECK(recore_hw_capture() != NULL);
+
+    /* a second SET_HW_RENDER from a running core (melonDS's first frame) only updates the
+       callbacks, as in RetroArch: same context and target, no destroy or reset */
+    GLuint target = hw->framebuffer;
+    stub_hw_log[0] = '\0';
+    stub_hw_request_again = true;
+    CHECK(recore_run_frame(RECORE_RUN_ALL) == RECORE_OK);
+    CHECK(stub_hw_request_again_ok);
+    CHECK(hw->state == RECORE_HW_READY && hw->context_resets == 2 && hw->framebuffer == target);
+    CHECK(strcmp(stub_hw_log, "run") == 0);
+    CHECK(frame->hw_rendered == 1);
 
     /* unload: context_destroy before retro_unload_game, as RetroArch; the target is deleted */
     framebuffer = hw->framebuffer;
