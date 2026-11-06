@@ -379,11 +379,13 @@ test('frame time on a heavy game', { skip: !existsSync(artifact) || !haveBios ||
     // determinism on a real game: the same inputs from a production state give the same state.
     // melonDS's RTC reads the host clock (time()), so the clock is held still, as a netplay
     // runtime would have to; with it running, a game that reads the RTC drifts at each second.
+    // The oldest state is used: Platinum's newest one stands in the Union Room, where melonDS's DS
+    // wireless (MP sockets) makes runs differ from one replay to the next, on RetroArch as well.
     const realNow = Date.now;
     const now = realNow();
     Date.now = () => now;
     try {
-        const state = decodeRetroArchState(readFileSync(path.join(heavy.dir, states[0].file))).core.slice();
+        const state = decodeRetroArchState(readFileSync(path.join(heavy.dir, states.at(-1).file))).core.slice();
         const replay = () => {
             core.loadState(state);
             for (let i = 0; i < 120; i += 1) {
