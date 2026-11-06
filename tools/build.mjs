@@ -54,6 +54,13 @@ const toolchain = run('emcc', ['--version'], { capture: true }).split('\n')[0].t
 
 const nativeInclude = path.join(root, 'native', 'include');
 const cflags = (recipe.cflags ?? ['-O2']).join(' ');
+// The worker-mt profile (docs/architecture.md §5.1): shared memory and pthreads. Every object in a
+// shared-memory module must be built with atomics, so everything Recore compiles gets -pthread.
+const threaded = recipe.profile === 'mt';
+if (threaded && !(recipe.threads?.poolSize > 0)) {
+    fail('a threaded (mt) recipe needs threads.poolSize');
+}
+const threadFlags = threaded ? ['-pthread'] : [];
 const patches = [];
 let coreArchive = null;
 let sourceDir = null;
@@ -64,7 +71,7 @@ const objectDir = path.join(buildDir, 'objects');
 mkdirSync(objectDir, { recursive: true });
 function compile(source, flags, prefix) {
     const object = path.join(objectDir, `${prefix}_${objects.length}_${path.basename(source, '.c')}.o`);
-    run('emcc', [...flags, '-c', source, '-o', object]);
+    run('emcc', [...flags, ...threadFlags, '-c', source, '-o', object]);
     objects.push(object);
 }
 
@@ -147,6 +154,7 @@ const nativeFlags = [
     `-DRECORE_EMULATOR_CORE="${recipe.emulatorCore}"`,
     `-DRECORE_RA_CONSOLE_ID=${recipe.raConsoleId ?? 0}`,
     `-DRECORE_EXTENSIONS="${(recipe.extensions ?? []).join(',')}"`,
+    ...(threaded ? ['-DRECORE_THREADS'] : []),
     ...(recipe.defines ?? []).map((define) => `-D${define}`),
     ...(recipe.hwRender ? ['-DRECORE_HW_RENDER'] : []),
     ...(recipe.raExtensionConsoles ? [`-DRECORE_RA_EXTENSION_CONSOLES="${recipe.raExtensionConsoles}"`] : []),
@@ -159,7 +167,7 @@ if (recipe.achievements) {
         '-O2',
         '-DRC_CLIENT_SUPPORTS_HASH',
         '-DRC_HASH_NO_DISC',
-        '-DRC_HASH_NO_ZIP',
+        ...(recipe.rcheevosZip ? [] : ['-DRC_HASH_NO_ZIP']),
         '-DRC_HASH_NO_ENCRYPTED',
         '-DRC_NO_THREADS',
         '-Dmd5_init=rc_md5_init',
@@ -177,6 +185,8 @@ if (recipe.achievements) {
         'rcheevos/rc_validate.c', 'rcheevos/richpresence.c', 'rcheevos/runtime.c',
         'rcheevos/runtime_progress.c', 'rcheevos/trigger.c', 'rcheevos/value.c',
         'rhash/hash.c', 'rhash/hash_rom.c', 'rhash/md5.c',
+        // MS-DOS games are identified by the files inside their ZIP
+        ...(recipe.rcheevosZip ? ['rhash/hash_zip.c'] : []),
     ];
     for (const source of rcSources) {
         compile(path.join(rcheevosDir, 'src', source), rcFlags, 'rcheevos');
@@ -185,7 +195,7 @@ if (recipe.achievements) {
         '-DRECORE_ENABLE_RCHEEVOS',
         '-DRC_CLIENT_SUPPORTS_HASH',
         '-DRC_HASH_NO_DISC',
-        '-DRC_HASH_NO_ZIP',
+        ...(recipe.rcheevosZip ? [] : ['-DRC_HASH_NO_ZIP']),
         '-DRC_HASH_NO_ENCRYPTED',
         '-DRC_NO_THREADS',
         `-I${path.join(rcheevosDir, 'include')}`,
@@ -232,12 +242,33 @@ const linkFlags = [
               `--js-library=${path.join(root, 'native', 'js', 'recore_hw.js')}`,
           ]
         : []),
+    // worker-mt: shared memory, and a pool of Workers started with the module, because the Worker that
+    // runs the module (the Emscripten main thread) cannot start new ones while it waits in retro_run
+    ...(threaded ? ['-pthread', `-sPTHREAD_POOL_SIZE=${recipe.threads.poolSize}`] : []),
     // per-recipe additions (later -s settings override earlier ones)
     ...(recipe.link ?? []),
 ];
 const jsOut = path.join(outDir, `${name}.js`);
 run('em++', [...linkFlags, ...objects, ...(coreArchive ? [coreArchive] : []), '-lm', '-o', jsOut]);
 const wasmOut = path.join(outDir, `${name}.wasm`);
+if (threaded) {
+    // The host imports the artifact's script from a Blob, where import.meta.url cannot locate the
+    // script for the pthread Workers, so it names the script itself (Emscripten's mainScriptUrlOrBlob,
+    // as production's DOSBox Pure build gets through patch_dosbox_pure_thread_worker). Node keeps the
+    // import.meta.url default.
+    const generated = readFileSync(jsOut, 'utf8');
+    const pthreadWorker = `new Worker(new URL("${name}.js",import.meta.url),workerOptions)`;
+    if (generated.split(pthreadWorker).length !== 2) {
+        fail(`expected one pthread Worker construction (${pthreadWorker}) in ${name}.js`);
+    }
+    writeFileSync(
+        jsOut,
+        generated.replace(
+            pthreadWorker,
+            `new Worker(Module["mainScriptUrlOrBlob"]||new URL("${name}.js",import.meta.url),workerOptions)`,
+        ),
+    );
+}
 
 let recoreCommit = 'unknown';
 let recoreDirty = true;
@@ -260,6 +291,7 @@ const manifest = {
     rcheevos,
     toolchain,
     profile: recipe.profile ?? 'st',
+    ...(threaded ? { threads: { poolSize: recipe.threads.poolSize } } : {}),
     hwRender: recipe.hwRender === true,
     flags: { cflags: recipe.cflags ?? ['-O2'], defines: recipe.defines ?? [], link: linkFlags.filter((flag) => !flag.startsWith('-sEXPORTED_')).map((flag) => flag.replace(root, '.')) },
     raConsoleId: recipe.raConsoleId ?? 0,
