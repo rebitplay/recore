@@ -1,12 +1,12 @@
 {
     "emulatorCore": "mgba",
-    "build": 1,
+    "build": 2,
     "system": "game-boy-advance",
     "source": {
-        "repository": "https://github.com/rebitplay/mgba.git",
-        "commit": "c758314a639aa0066e7b65a8341448181b73c804",
-        "checkout": "../build-cores/cores/libretro-mgba",
-        "note": "Head of rebitplay/mgba, the last commit before the production 20251230 RetroArch build; save and state compatibility is proved in rebit-client e2e/recore-compat."
+        "repository": "https://github.com/rebitplay/mgba_dual.git",
+        "commit": "d881a25f90cd04b2ed5e0ce8db7854341d4dde01",
+        "checkout": "../mgba_recore_link_p1",
+        "note": "The reviewed recore-link branch of rebitplay/mgba_dual: c758314 plus the ordered GBA SIO/link and rollback emulation series through gba-link-rollback-13. Phase 1 links only Makefile.libretro; the rebit/emscripten link wrapper is intentionally deferred to Phase 2."
     },
     "patches": [
         {
@@ -18,10 +18,11 @@
     "make": {
         "makefile": "Makefile.libretro",
         "directory": ".",
-        "archive": "mgba_libretro_emscripten.bc",
+        "archive": "mgba_dual_libretro_emscripten.bc",
         "arguments": [
             "platform=emscripten"
-        ]
+        ],
+        "gitFromCheckout": true
     },
     "cflags": [
         "-O2"
