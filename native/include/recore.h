@@ -37,7 +37,9 @@
 #define RECORE_CAP_NO_GAME (1ull << 8)
 #define RECORE_CAP_RUMBLE (1ull << 9)
 /* Extension bits (32+), in the order docs/abi.md lists them; names also in recore_info_json */
+#define RECORE_CAP_EXT_MULTI (1ull << 32)
 #define RECORE_CAP_EXT_MIC (1ull << 33)
+#define RECORE_CAP_EXT_LINK_MGBA (1ull << 34)
 
 /* Flags for recore_run_frame */
 #define RECORE_RUN_VIDEO (1u << 0)
@@ -195,6 +197,85 @@ RECORE_API void recore_event_pop(void);
  * with RECORE_E_UNSUPPORTED in artifacts without a microphone. */
 RECORE_API int recore_ext_mic_push(const int16_t *pcm, uint32_t frames);
 RECORE_API int recore_ext_mic_set_active(uint32_t active);
+
+/* ---- GBA link cable extension `link-mgba` (with `multi`; RECORE_CAP_EXT_LINK_MGBA) ----
+ * 2 to 4 GBAs linked by cable in this instance, through mGBA's SIO lockstep coordinator, outside the
+ * libretro single-player path (docs/abi.md, "Link extension `link-mgba`"). Single-threaded: call
+ * between frames, from the thread that runs the module. Not while single-player content is loaded,
+ * and recore_load_game / recore_load_no_game return RECORE_E_STATE while a link session is open.
+ * Artifacts without the extension return RECORE_E_UNSUPPORTED (or 0 / NULL / RECORE_LINK_FRAME_NONE).
+ */
+#define RECORE_LINK_VERSION "link-mgba-1"
+#define RECORE_LINK_SNAPSHOT_ABI 3u
+#define RECORE_LINK_MIN_PLAYERS 2u
+#define RECORE_LINK_MAX_PLAYERS 4u
+#define RECORE_LINK_NO_SEAT 0xffffffffu  /* local_seat of a spectator: every seat rasterized, seat 0's audio */
+#define RECORE_LINK_MIN_SLOTS 3u
+#define RECORE_LINK_MAX_SLOTS 34u
+#define RECORE_LINK_FRAME_NONE 0xffffffffu
+#define RECORE_LINK_KEY_MASK 0x3ffu      /* GBA KEYINPUT bits, pressed = 1: A B Select Start Right Left Up Down R L */
+/* Flags for recore_ext_link_run */
+#define RECORE_LINK_RUN_VIDEO (1u << 0)  /* publish the rasterized seats' frames (serial, frame) */
+#define RECORE_LINK_RUN_AUDIO (1u << 1)  /* produce the local seat's audio into recore_audio_* */
+#define RECORE_LINK_RUN_REPLAY (1u << 4) /* a rollback replay frame (not a new confirmed or predicted frame) */
+/* recore_ext_link_last_error: why the last call failed (diagnostics; build 13's values) */
+#define RECORE_LINK_ERROR_NONE 0u
+#define RECORE_LINK_ERROR_NOT_LOADED 1u
+#define RECORE_LINK_ERROR_SLOT_COUNT 2u
+#define RECORE_LINK_ERROR_STATE_UNAVAILABLE 3u
+#define RECORE_LINK_ERROR_ALLOCATION 4u
+#define RECORE_LINK_ERROR_SLOT 5u
+#define RECORE_LINK_ERROR_SERIALIZE 6u
+#define RECORE_LINK_ERROR_DESERIALIZE 7u
+#define RECORE_LINK_ERROR_SNAPSHOT 8u
+#define RECORE_LINK_ERROR_FRAME 9u
+#define RECORE_LINK_ERROR_NO_PROGRESS 10u
+#define RECORE_LINK_ERROR_UNSUPPORTED 0xffffffffu
+
+RECORE_API const char *recore_ext_link_version(void);
+/* Starts a session of `players` seats; this device plays `local_seat` (or RECORE_LINK_NO_SEAT). */
+RECORE_API int recore_ext_link_open(uint32_t players, uint32_t local_seat);
+/*
+ * One seat's cartridge and battery save. `rom` comes from recore_alloc and Recore owns it from this
+ * call on, also when it fails (the same pointer may be given for several seats); `sram` is copied.
+ * When the last seat is given, every console is created and reset together (frame 0).
+ */
+RECORE_API int recore_ext_link_load(uint32_t seat, void *rom, uint32_t rom_size, const void *sram, uint32_t sram_size);
+RECORE_API int recore_ext_link_close(void);
+/* The RTC's clock at frame 0 (ms since 1970, UTC); it advances with the frame counter, never the wall clock. */
+RECORE_API int recore_ext_link_set_rtc_epoch(uint64_t epoch_ms);
+/* Seats rasterized besides the local one (spectator grids); bit n = seat n. */
+RECORE_API int recore_ext_link_render_mask(uint32_t mask);
+/* A seat's held keys for the next frame; `frame` must be recore_ext_link_logical_frame(). */
+RECORE_API int recore_ext_link_input(uint32_t seat, uint32_t frame, uint32_t held);
+/* Runs every console to the next logical frame. RECORE_LINK_RUN_* flags. */
+RECORE_API int recore_ext_link_run(uint32_t flags);
+/* Frames run since load (or the loaded snapshot's frame); RECORE_LINK_FRAME_NONE before the session starts. */
+RECORE_API uint32_t recore_ext_link_logical_frame(void);
+/* A seat's live framebuffer (RGB565, 240x160, tight rows), valid until close. */
+RECORE_API recore_frame_info *recore_ext_link_frame(uint32_t seat);
+/* Whole-link snapshots (snapshot ABI 3): every console, the SIO coordinator and the cartridges' save bytes. */
+RECORE_API uint32_t recore_ext_link_state_size(void);
+RECORE_API uint32_t recore_ext_link_state_save(void *out, uint32_t size);
+/* Validates (geometry, hashes, `frame`) before loading; with a ring the snapshot becomes slot 0. */
+RECORE_API int recore_ext_link_state_load(const void *in, uint32_t size, uint32_t frame);
+/* The snapshot hash of the current state: 32-bit canonical hash (low 32 bits of `seed`), zero-extended. */
+RECORE_API uint64_t recore_ext_link_state_hash(uint64_t seed);
+/* The in-memory ring of RECORE_LINK_MIN_SLOTS..MAX_SLOTS snapshots (at most 64 MiB); 0 releases it. */
+RECORE_API int recore_ext_link_slots_configure(uint32_t count);
+RECORE_API int recore_ext_link_slot_save(uint32_t slot);
+RECORE_API int recore_ext_link_slot_load(uint32_t slot);
+/* Seed 0: the slot's canonical hash, computed on first use and kept. 0 for an empty slot. */
+RECORE_API uint64_t recore_ext_link_slot_hash(uint32_t slot, uint64_t seed);
+RECORE_API void *recore_ext_link_slot_data(uint32_t slot);
+RECORE_API uint32_t recore_ext_link_slot_frame(uint32_t slot);
+/* A seat's live battery save (Flash, EEPROM or SRAM bytes): size, and a copy valid until the next call or close. */
+RECORE_API uint32_t recore_ext_link_save_size(uint32_t seat);
+RECORE_API void *recore_ext_link_save_data(uint32_t seat);
+RECORE_API uint32_t recore_ext_link_last_error(void);
+/* Diagnostics: SIO transfers completed since load, runLoop slices of the last frame. */
+RECORE_API uint32_t recore_ext_link_sio_transfers(void);
+RECORE_API uint32_t recore_ext_link_slices(void);
 
 /* ---- RetroAchievements (only in artifacts built with RECORE_ENABLE_RCHEEVOS) ---- */
 RECORE_API int recore_ra_set_enabled(int enabled);

@@ -73,6 +73,12 @@ static void recore_audio_push(const int16_t *frames, size_t count) {
     g_size += (uint32_t)count;
 }
 
+void recore_audio_push_frames(const int16_t *frames, size_t count) {
+    if (frames && count) {
+        recore_audio_push(frames, count);
+    }
+}
+
 void RETRO_CALLCONV recore_audio_sample(int16_t left, int16_t right) {
     if ((R.run_flags & RECORE_RUN_AUDIO) == 0u) {
         return;

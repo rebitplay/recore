@@ -100,6 +100,7 @@ RECORE_API uint64_t recore_capabilities(void) {
     if (recore_ext_mic_sample_rate() > 0) {
         capabilities |= RECORE_CAP_EXT_MIC;
     }
+    capabilities |= recore_ext_link_capabilities();
     return capabilities;
 }
 
@@ -169,6 +170,11 @@ RECORE_API int recore_load_game(const char *path, void *data, uint32_t size) {
         recore_free(data);
         return RECORE_E_ARGUMENT;
     }
+    if (recore_ext_link_active()) {
+        /* single player and a link session never share an instance at the same time */
+        recore_free(data);
+        return RECORE_E_STATE;
+    }
     if (!R.initialized && recore_init() != RECORE_OK) {
         recore_free(data);
         return RECORE_E_STATE;
@@ -231,6 +237,9 @@ RECORE_API int recore_needs_file(const char *path) {
 }
 
 RECORE_API int recore_load_no_game(void) {
+    if (recore_ext_link_active()) {
+        return RECORE_E_STATE;
+    }
     if (!R.initialized && recore_init() != RECORE_OK) {
         return RECORE_E_STATE;
     }
@@ -305,6 +314,9 @@ RECORE_API void recore_unload(void) {
 }
 
 RECORE_API void recore_deinit(void) {
+    if (recore_ext_link_active()) {
+        recore_ext_link_close();
+    }
     recore_unload();
     if (R.initialized) {
         retro_deinit();

@@ -412,6 +412,25 @@ static void test_mic_extension(void) {
     CHECK(stub_mic_frames() == 0);
 }
 
+/* Artifacts without link-mgba: every link export answers "unsupported", and the ROM is still freed. */
+static void test_no_link_extension(void) {
+    CHECK((recore_capabilities() & (RECORE_CAP_EXT_LINK_MGBA | RECORE_CAP_EXT_MULTI)) == 0);
+    CHECK(strstr(recore_info_json(), "\"link\"") == NULL);
+    CHECK(strcmp(recore_ext_link_version(), "") == 0);
+    CHECK(recore_ext_link_open(2, 0) == RECORE_E_UNSUPPORTED);
+    CHECK(recore_ext_link_load(0, recore_alloc(64), 64, NULL, 0) == RECORE_E_UNSUPPORTED);
+    CHECK(recore_ext_link_run(RECORE_LINK_RUN_VIDEO) == RECORE_E_UNSUPPORTED);
+    CHECK(recore_ext_link_close() == RECORE_E_UNSUPPORTED);
+    CHECK(recore_ext_link_logical_frame() == RECORE_LINK_FRAME_NONE);
+    CHECK(recore_ext_link_frame(0) == NULL);
+    CHECK(recore_ext_link_state_size() == 0);
+    CHECK(recore_ext_link_slots_configure(8) == RECORE_E_UNSUPPORTED);
+    CHECK(recore_ext_link_slot_data(0) == NULL);
+    CHECK(recore_ext_link_save_data(0) == NULL);
+    CHECK(recore_ext_link_last_error() == RECORE_LINK_ERROR_UNSUPPORTED);
+    CHECK(recore_is_loaded() == 1); /* single player is untouched */
+}
+
 static void test_reload_and_deinit(void) {
     recore_unload();
     CHECK(recore_is_loaded() == 0);
@@ -443,6 +462,7 @@ int main(void) {
     test_disk_control();
     test_no_hw_render();
     test_mic_extension();
+    test_no_link_extension();
     test_reload_and_deinit();
     CHECK(recore_ext_mic_push((const int16_t *)"\0\0", 1) == RECORE_E_STATE); /* after deinit */
     if (g_failures) {

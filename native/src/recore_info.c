@@ -215,6 +215,8 @@ RECORE_API const char *recore_info_json(void) {
     recore_json_extensions(&json);
     recore_json_key(&json, "micSampleRate");
     recore_json_uint(&json, recore_ext_mic_sample_rate());
+    /* "link": version, snapshot ABI and player counts, only in link-mgba artifacts */
+    recore_ext_link_info(&json);
     recore_json_key(&json, "raConsoleId");
     recore_json_uint(&json, (uint64_t)RECORE_RA_CONSOLE_ID);
     /* the console the loaded content is identified as (content and extension rules), 0 before load */

@@ -183,6 +183,9 @@ void recore_ra_do_frame(void);
 /* recore_ext_mic.c: 0 when the artifact has no microphone */
 uint32_t recore_ext_mic_sample_rate(void);
 
+/* recore_audio.c: queues stereo frames for the host (extensions that produce audio themselves) */
+void recore_audio_push_frames(const int16_t *frames, size_t count);
+
 /* recore_json.c: a growable string with JSON helpers */
 typedef struct recore_json {
     char *data;
@@ -204,6 +207,11 @@ void recore_json_double(recore_json *json, double value);
 void recore_json_bool(recore_json *json, bool value);
 /* Takes ownership of the text; returns "" (static) if building failed. */
 const char *recore_json_finish(recore_json *json, char **owner);
+
+/* recore_ext_link_mgba.c: false / 0 / nothing in artifacts without the extension */
+bool recore_ext_link_active(void);
+uint64_t recore_ext_link_capabilities(void);
+void recore_ext_link_info(recore_json *json);
 
 /* small helpers */
 void recore_copy_string(char *destination, size_t capacity, const char *source);
