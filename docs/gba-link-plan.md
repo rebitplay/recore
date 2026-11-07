@@ -156,7 +156,7 @@ per repo, with the `flock` build and Chrome locks.
 2. A link perf harness on the current cores: 2P/3P/4P, lockstep and rollback, two Chromium
    processes over loopback Signal/Edge (the existing `test:e2e:gba-rollback-recovery` setup),
    recording frame cost p95, 8-frame replay p95, presented frames per second, stalls,
-   input-to-wire latency, memory. Real GPU, and CPU throttle 4× as a phone stand-in. Results are
+   input-to-wire latency, memory. Real GPU (CPU-throttle runs dropped for now, user 2026-11-07). Results are
    the baseline table in §5.
 3. Golden input traces in `/tmp/rt-fixtures/mgba` (the user's library, never committed):
    Pokémon Quetzal Alpha 9 (8619; about 77% of GBA play) and 0.8.4 (5265), Emerald (268),
@@ -222,7 +222,7 @@ per repo, with the `flock` build and Chrome locks.
 
 Performance is strict: per player count and mode, the new path must be equal or better than the
 Phase 0 baseline on every metric (frame cost p95, replay p95, presented fps, stalls, input-to-wire
-latency), on desktop with a real GPU, with 4× CPU throttle, and on the user's phone via the preview
+latency), on desktop with a real GPU and on the user's phone via the preview
 stats overlay.
 
 | Metric | 2P lock | 2P rb | 3P lock | 3P rb | 4P lock | 4P rb |

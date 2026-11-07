@@ -192,7 +192,7 @@ All of these, for the project's modes, with results written down and re-run by m
    - turning the server switch on and off mid-session doesn't break running rooms.
 6. **Performance:**
    - every metric equal to or better than the Phase 0 baseline, per mode and player count;
-   - measured on a desktop real GPU, with 4× CPU throttle, and on the user's phone via the
+   - measured on a desktop real GPU (no CPU-throttle runs for now, user 2026-11-07) and on the user's phone via the
      stats overlay.
 7. **Real devices:** the user plays on the preview, at least 2P on two devices including a phone,
    in each mode, and confirms.
