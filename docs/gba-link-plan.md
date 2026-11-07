@@ -225,10 +225,73 @@ Phase 0 baseline on every metric (frame cost p95, replay p95, presented fps, sta
 latency), on desktop with a real GPU, with 4× CPU throttle, and on the user's phone via the preview
 stats overlay.
 
-| Metric | 2P lock | 2P rb | 3P lock | 3P rb | 4P lock | 4P rb |
-| --- | --- | --- | --- | --- | --- | --- |
-| Baseline (Phase 0) | | | | | | |
-| Recore (Phase 3/4) | | | | | | |
+### Phase 0 baseline (today's cores, measured 2026-11-07)
+
+Harness: `rebit-client` `scripts/gba-link-p0-perf.mjs` (branch `gba-link-p0`, `1f4d1661`), fixture
+`e2e/fixtures/gba-link-perf.tsx`. Lockstep is `mgba_dual_libretro_6` (room `gba_link_cable`, classic
+WebRTC star); rollback is `gba-link-rollback-13` (P2P at 2P, Edge at 4P, input delay 4, max 8
+frames), the product defaults. Every seat is a browser context in one headless Chromium 149
+(ANGLE Vulkan on the desktop RTX 2060 SUPER, NVK), loopback Signal and Edge, a seeded 30-90 ms
+one-way delay on every link packet, and the same scripted input trace per seat from the local
+frame 1500 on. Each value is the median of 3 runs of 60 s, taking the **worst seat** of each run
+(lowest fps, highest cost/latency/stalls/memory). Frame cost is the time inside the core's run-frame
+export per emulated frame; replay is one whole rollback (state load, replayed frames, state
+saves). Stalls are gaps > 50 ms between emulated frames. Input-to-wire is the time from the
+controls press to the first outgoing link packet carrying it (lockstep guests send on the press
+itself, ~0.1 ms; the value shown is the host, which sends on its next tick). Raw data and the
+run-to-run spread are in the Phase 0 report. 3P and the 4× CPU throttle were not measured in
+Phase 0 (dropped for time at the user's request); MKSC is 2P only and Kirby 4P only (`n/a` = not in the matrix).
+
+| Game | Metric | 2P lock | 2P rb | 4P lock | 4P rb |
+| --- | --- | --- | --- | --- | --- |
+| FireRed | Presented fps | 59.7 | 59.5 | 55.5 | 55.2 |
+| FireRed | Emulated fps | 59.7 | 59.7 | 58.4 | 58.6 |
+| FireRed | Frame cost avg / p95 / max ms | 6.9 / 12.2 / 26.8 | 6.5 / 13.1 / 25.7 | 10.0 / 17.7 / 49.1 | 8.5 / 12.4 / 52.9 |
+| FireRed | Rollbacks / max depth | – | 149 / 6 | – | 352 / 8 |
+| FireRed | Replay p95 ms (episode / per frame) | – | 31.5 / 9.4 | – | 39.9 / 9.7 |
+| FireRed | Stalls (count / ms) | 0 / 0 | 2 / 105 | 9 / 487 | 23 / 1391 |
+| FireRed | Input-to-wire median / p95 ms | 13.7 / 24.7 | 13.6 / 24.7 | 14.9 / 20.7 | 14.5 / 35.5 |
+| FireRed | Long tasks >50 ms (count / ms) | 0 / 0 | 0 / 0 | 34 / 1941 | 24 / 1363 |
+| FireRed | JS heap max MiB | 18.8 | 21.9 | 21.3 | 24.3 |
+| FireRed | WASM memory MiB | 154 | 154 | 266 | 266 |
+| Quetzal A9 | Presented fps | 59.7 | 59.7 | 59.6 | 59.0 |
+| Quetzal A9 | Emulated fps | 59.7 | 59.7 | 59.7 | 59.6 |
+| Quetzal A9 | Frame cost avg / p95 / max ms | 3.9 / 5.9 / 17.8 | 3.7 / 5.5 / 16.5 | 6.3 / 11.5 / 24.9 | 5.1 / 9.1 / 27.1 |
+| Quetzal A9 | Rollbacks / max depth | – | 113 / 3 | – | 384 / 7 |
+| Quetzal A9 | Replay p95 ms (episode / per frame) | – | 19.9 / 10.9 | – | 30.4 / 12.5 |
+| Quetzal A9 | Stalls (count / ms) | 1 / 69 | 1 / 57 | 1 / 78 | 12 / 744 |
+| Quetzal A9 | Input-to-wire median / p95 ms | 14.4 / 22.4 | 14.0 / 17.8 | 15.1 / 20.8 | 14.2 / 28.4 |
+| Quetzal A9 | Long tasks >50 ms (count / ms) | 0 / 0 | 0 / 0 | 1 / 76 | 2 / 170 |
+| Quetzal A9 | JS heap max MiB | 18.9 | 20.4 | 21.4 | 23.2 |
+| Quetzal A9 | WASM memory MiB | 221 | 221 | 459 | 459 |
+| MKSC | Presented fps | 59.7 | 59.6 | n/a | n/a |
+| MKSC | Emulated fps | 59.7 | 59.7 | n/a | n/a |
+| MKSC | Frame cost avg / p95 / max ms | 5.3 / 10.3 / 21.7 | 4.0 / 9.6 / 22.4 | n/a | n/a |
+| MKSC | Rollbacks / max depth | – | 150 / 5 | n/a | n/a |
+| MKSC | Replay p95 ms (episode / per frame) | – | 25.0 / 7.7 | n/a | n/a |
+| MKSC | Stalls (count / ms) | 1 / 69 | 1 / 55 | n/a | n/a |
+| MKSC | Input-to-wire median / p95 ms | 13.1 / 22.4 | 13.8 / 20.3 | n/a | n/a |
+| MKSC | Long tasks >50 ms (count / ms) | 0 / 0 | 0 / 0 | n/a | n/a |
+| MKSC | JS heap max MiB | 18.2 | 21.1 | n/a | n/a |
+| MKSC | WASM memory MiB | 128 | 128 | n/a | n/a |
+| Kirby AM | Presented fps | n/a | n/a | 57.9 | 57.6 |
+| Kirby AM | Emulated fps | n/a | n/a | 59.5 | 59.4 |
+| Kirby AM | Frame cost avg / p95 / max ms | n/a | n/a | 9.8 / 19.1 / 42.5 | 7.6 / 17.6 / 39.9 |
+| Kirby AM | Rollbacks / max depth | n/a | n/a | – | 364 / 7 |
+| Kirby AM | Replay p95 ms (episode / per frame) | n/a | n/a | – | 34.4 / 11.8 |
+| Kirby AM | Stalls (count / ms) | n/a | n/a | 2 / 116 | 18 / 1183 |
+| Kirby AM | Input-to-wire median / p95 ms | n/a | n/a | 15.1 / 24.2 | 14.8 / 25.9 |
+| Kirby AM | Long tasks >50 ms (count / ms) | n/a | n/a | 3 / 158 | 6 / 331 |
+| Kirby AM | JS heap max MiB | n/a | n/a | 20.0 | 21.6 |
+| Kirby AM | WASM memory MiB | n/a | n/a | 154 | 154 |
+
+### Recore (Phase 3/4)
+
+Measured with the same harness, matrix and network profile; every cell must be equal or better.
+
+| Game | Metric | 2P lock | 2P rb | 4P lock | 4P rb |
+| --- | --- | --- | --- | --- | --- |
+| | | | | | |
 
 Correctness gates: §2.1 single-player gates, the Phase 2 native proofs, cross-runtime and
 cross-browser confirmed-hash equality, the full Phase 4 E2E matrix, and the save export gate.
