@@ -11,12 +11,13 @@
  *
  * Needs Emscripten on the PATH (source emsdk_env.sh first).
  */
-import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { coreHeaderFlags, exportRecipeSource, recipeCheckout, sha256 } from './recipe-source.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const recipePath = process.argv[2];
@@ -34,10 +35,6 @@ const jobs = String(os.availableParallelism?.() ?? os.cpus().length);
 
 function run(command, args, options = {}) {
     return execFileSync(command, args, { stdio: options.capture ? 'pipe' : 'inherit', encoding: 'utf8', ...options });
-}
-
-function sha256(file) {
-    return createHash('sha256').update(readFileSync(file)).digest('hex');
 }
 
 function fail(message) {
@@ -64,6 +61,7 @@ const threadFlags = threaded ? ['-pthread'] : [];
 const patches = [];
 let coreArchive = null;
 let sourceDir = null;
+let coreFlags = [];
 rmSync(buildDir, { force: true, recursive: true });
 mkdirSync(buildDir, { recursive: true });
 const objects = [];
@@ -83,30 +81,19 @@ if (local) {
     }
 } else {
     // 1. the checkout must be clean and at the exact commit
-    const checkout = resolveFromRoot(recipe.source.checkout);
-    const head = run('git', ['-C', checkout, 'rev-parse', 'HEAD'], { capture: true }).trim();
-    if (head !== recipe.source.commit) {
-        fail(`${checkout} is at ${head}, the recipe needs ${recipe.source.commit}`);
-    }
-    const dirty = run('git', ['-C', checkout, 'status', '--porcelain', '--untracked-files=no'], { capture: true }).trim();
-    if (dirty) {
-        fail(`${checkout} has local changes; the artifact must come from the exact commit:\n${dirty}`);
+    let checkout;
+    try {
+        checkout = recipeCheckout(recipe, root);
+    } catch (error) {
+        fail(error.message);
     }
 
     // 2. fresh export at that commit, then patches
     sourceDir = path.join(buildDir, 'source');
-    mkdirSync(sourceDir, { recursive: true });
-    execFileSync('bash', ['-c', `git -C "$0" archive --format=tar "$1" | tar -x -C "$2"`, checkout, recipe.source.commit, sourceDir], {
-        stdio: 'inherit',
-    });
-    for (const patch of recipe.patches ?? []) {
-        const file = resolveFromRoot(patch.file);
-        const actual = sha256(file);
-        if (actual !== patch.sha256) {
-            fail(`${patch.file} has SHA-256 ${actual}, the recipe pins ${patch.sha256}`);
-        }
-        run('patch', ['-p1', '--forward', '--batch', '-d', sourceDir, '-i', file]);
-        patches.push({ file: path.basename(file), sha256: actual });
+    try {
+        patches.push(...exportRecipeSource(recipe, root, checkout, sourceDir));
+    } catch (error) {
+        fail(error.message);
     }
 
     // 3. the emulator core as a static archive
@@ -132,6 +119,18 @@ if (local) {
     // libretro makefiles name the emscripten archive .bc; em++ would read that as bitcode
     coreArchive = path.join(buildDir, `${recipe.emulatorCore}_core.a`);
     copyFileSync(builtArchive, coreArchive);
+
+    // native sources that drive the emulator core directly (the link-mgba extension) include its
+    // headers, so they are compiled with the core's own defines: its structs must match its objects
+    if (recipe.nativeCoreSources?.length) {
+        coreFlags = coreHeaderFlags({
+            command: 'emmake',
+            args: ['make', '-f', recipe.make.makefile, ...recipe.make.arguments, 'AR=emar', 'RANLIB=emranlib'],
+            cwd: makeDir,
+            env: makeEnv,
+        });
+        writeFileSync(path.join(buildDir, 'core-flags.json'), `${JSON.stringify(coreFlags, null, 2)}\n`);
+    }
 }
 
 if (recipe.libretroCommon) {
@@ -215,8 +214,18 @@ if (recipe.achievements) {
         buildCoresCommit: run('git', ['-C', rcheevosDir, 'rev-parse', 'HEAD'], { capture: true }).trim(),
     };
 }
+const nativeCoreSources = recipe.nativeCoreSources ?? [];
+for (const source of nativeCoreSources) {
+    if (!existsSync(path.join(root, 'native', 'src', source))) {
+        fail(`nativeCoreSources names ${source}, which is not in native/src`);
+    }
+}
+if (nativeCoreSources.length && !coreFlags.length) {
+    fail('nativeCoreSources needs an emulator core built from a checkout');
+}
 for (const source of readdirSync(path.join(root, 'native', 'src')).filter((file) => file.endsWith('.c')).sort()) {
-    compile(path.join(root, 'native', 'src', source), nativeFlags, 'recore');
+    const flags = nativeCoreSources.includes(source) ? [...nativeFlags, ...coreFlags] : nativeFlags;
+    compile(path.join(root, 'native', 'src', source), flags, 'recore');
 }
 
 // 5. link
@@ -302,7 +311,12 @@ const manifest = {
     profile: recipe.profile ?? 'st',
     ...(threaded ? { threads: { poolSize: recipe.threads.poolSize } } : {}),
     hwRender: recipe.hwRender === true,
-    flags: { cflags: recipe.cflags ?? ['-O2'], defines: recipe.defines ?? [], link: linkFlags.filter((flag) => !flag.startsWith('-sEXPORTED_')).map((flag) => flag.replace(root, '.')) },
+    flags: {
+        cflags: recipe.cflags ?? ['-O2'],
+        defines: recipe.defines ?? [],
+        link: linkFlags.filter((flag) => !flag.startsWith('-sEXPORTED_')).map((flag) => flag.replace(root, '.')),
+        ...(nativeCoreSources.length ? { nativeCoreSources, nativeCore: coreFlags.map((flag) => flag.replace(buildDir, '.')) } : {}),
+    },
     raConsoleId: recipe.raConsoleId ?? 0,
     ...(recipe.raContentConsoles ? { raContentConsoles: recipe.raContentConsoles } : {}),
     extensions: recipe.extensions ?? [],
