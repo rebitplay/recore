@@ -77,7 +77,7 @@ Recore mGBA artifact (one, single player and link): c758314 + Rebit link patch s
   snapshots, lazy private-slot hashing, only the visible player rasterized, only its audio
   produced, link-mode barrier coalescing, the PSG/VBlank/DMA/FIFO state, cartridge save bytes in
   the snapshot.
-- **New identity.** `recore-gba-link-1`: core build `mgba_recore_2`, runtime ABI
+- **New identity.** `recore-gba-link-1`: core build `mgba_recore_3` (build 2 plus the extension), runtime ABI
   `recore-abi-1+link-mgba-1`, snapshot ABI 3. The protocol name stays `gba-link-rollback-v1` only
   if the wire format is unchanged; any change to packets or state transfer gets `-v2`.
 
@@ -173,7 +173,8 @@ per repo, with the `flock` build and Chrome locks.
    `mgba_recore_1`), plus the existing Recore mGBA E2E (save follows state, cartridges, handoff).
 
 ### Phase 2: extension `link-mgba` (native)
-1. The extension in Recore's native layer and `abi.md`, built into `mgba_recore_2`.
+1. The extension in Recore's native layer and `abi.md`, built into `mgba_recore_3` (Phase 2a, branch
+   `gba-link-p2a`: single player identical to `mgba_recore_2`).
 2. Port the build-cores proofs to Recore native/WASM tests: the 2P/3P/4P SIO word oracle,
    snapshot mutation and import rejection, scheduler mutation, restore/replay convergence (state,
    audio, framebuffer), DMA/FIFO and mid-transfer fixtures, zero hot-path allocation.
@@ -199,7 +200,7 @@ per repo, with the `flock` build and Chrome locks.
 4. Preview on NetBird for the user: two devices, including the user's phone, both modes.
 
 ### Phase 5: release (each step needs the user's go)
-1. Upload `mgba_recore_2` and push the four repositories in contract order; Signal restart and
+1. Upload `mgba_recore_3` (or its successor) and push the four repositories in contract order; Signal restart and
    live env check before room tests (AGENTS.md).
 2. OTA with both runtimes; the server switch is off (old identity).
 3. Server switch: staff only → 10% → 50% → 100%, watching rollback telemetry and room abandon

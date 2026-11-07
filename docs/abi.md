@@ -227,7 +227,9 @@ In artifacts built with rcheevos (`RECORE_CAP_ACHIEVEMENTS`). The host carries t
 | 8 | `NO_GAME` |
 | 9 | `RUMBLE` |
 | 32+ | Extensions: `multi`, `mic`, `link-mgba`, `wireless-melonds`, `vice-trailer` (names in `recore_info_json`) |
+| 32 | `EXT_MULTI`: several consoles in one instance (mgba, through `link-mgba` below) |
 | 33 | `EXT_MIC`: the `mic` extension below (melonds) |
+| 34 | `EXT_LINK_MGBA`: the `link-mgba` extension below (mgba) |
 
 ## Microphone extension `mic`
 
@@ -242,6 +244,131 @@ In artifacts whose recipe names the emulator core's microphone entry points (`RE
 
 Both return `RECORE_E_UNSUPPORTED` in artifacts without a microphone and `RECORE_E_STATE` before
 `recore_init`. Microphone input is never part of states.
+
+## Link extension `link-mgba`
+
+2 to 4 GBAs linked by cable in one instance (with `multi`). Built into artifacts whose recipe
+defines `RECORE_EXT_LINK_MGBA` and names `recore_ext_link_mgba.c` in `nativeCoreSources` (that
+source is compiled with the emulator core's own make flags, so mGBA's structs match the core's
+objects); today `mgba_recore_3`. `recore_info_json` lists `"multi"` and `"link-mgba"` in
+`extensions` and adds `"link": {"version": "link-mgba-1", "snapshotAbi": 3, "minPlayers": 2,
+"maxPlayers": 4}`; capability bits 32 and 34 are set. Identity: `recore-abi-1+link-mgba-1`,
+snapshot ABI 3. Additive only: no existing export, struct or behaviour of `recore-abi-1` changes,
+and artifacts without the extension have the same exports, which answer `RECORE_E_UNSUPPORTED`
+(or 0, NULL, `RECORE_LINK_FRAME_NONE`), and free a ROM handed to them.
+
+The consoles are N mGBA `mCore` instances connected through mGBA's deterministic SIO lockstep
+coordinator, driven directly (the libretro single-player path is not involved). The runtime is
+the proven `mgba_link_rollback.c` of `gba-link-rollback-13` (`rebitplay/mgba_dual`,
+`rebit/emscripten/src`), ported to these entry points. It keeps build 13's frame loop (runLoop
+slices, transfer-drain passes, link-mode barrier coalescing in the SIO driver, 8 attempts per
+logical frame), its whole-link snapshots and lazily hashed ring, its PSG/VBlank/DMA/FIFO auxiliary
+state, its local-seat-only raster and audio, and its frame-counter RTC. Measured against build
+13: identical whole-link states, local-seat audio and SIO transfer counts on the same inputs
+(`tests/wasm/mgba-link.test.mjs`).
+
+### Session
+
+| Export | Notes |
+| --- | --- |
+| `const char *recore_ext_link_version(void)` | `"link-mgba-1"` |
+| `int recore_ext_link_open(uint32_t players, uint32_t local_seat)` | 2..4 seats; `local_seat` is this device's seat, or `RECORE_LINK_NO_SEAT` (`0xffffffff`, a spectator: every seat rasterized, seat 0's audio). Resets the RTC epoch to 2000-01-01 |
+| `int recore_ext_link_load(uint32_t seat, void *rom, uint32_t rom_size, const void *sram, uint32_t sram_size)` | One seat's cartridge (GBA only) and battery save. When the last seat is given, every console is created, gets its save and is reset together, in seat order (frame 0). Before that a seat may be given again (replaces it) |
+| `int recore_ext_link_close(void)` | Frees every console, the ring and the ROMs |
+| `int recore_ext_link_set_rtc_epoch(uint64_t epoch_ms)` | The cartridge clock at frame 0, ms since 1970 UTC (≤ 0: 2000-01-01). It advances with each console's frame counter (mGBA's fake-epoch RTC) and is read as UTC on every device, never the wall clock. Carried in snapshots |
+| `int recore_ext_link_render_mask(uint32_t mask)` | Seats rasterized besides the local one (spectator views, a screen grid); bit n = seat n. A seat switched on later may show a frame of renderer history from before; emulation is unaffected |
+| `int recore_ext_link_input(uint32_t seat, uint32_t frame, uint32_t held)` | The seat's held keys for the next frame. `frame` must be `recore_ext_link_logical_frame()`. `held` is GBA `KEYINPUT` with pressed = 1: A, B, Select, Start, Right, Left, Up, Down, R, L (bits 0..9, `RECORE_LINK_KEY_MASK`); keys stay held until changed |
+| `int recore_ext_link_run(uint32_t flags)` | Advances every console to the next logical frame. `RECORE_LINK_RUN_VIDEO` (1): publish the rasterized seats' frames (`serial`, `frame`). `RECORE_LINK_RUN_AUDIO` (2): the local seat's audio goes to `recore_audio_*`; without it no seat produces audio. `RECORE_LINK_RUN_REPLAY` (16): a rollback replay frame. The local seat is rasterized on every frame whatever the flags (build 8: renderer history must converge), and no flag changes emulation. `RECORE_E_CORE` if the consoles could not advance (`RECORE_LINK_ERROR_NO_PROGRESS`) |
+| `uint32_t recore_ext_link_logical_frame(void)` | Frames run since load, or the loaded snapshot's frame; `RECORE_LINK_FRAME_NONE` before the session starts |
+| `recore_frame_info *recore_ext_link_frame(uint32_t seat)` | The seat's framebuffer: RGB565 (`RETRO_PIXEL_FORMAT_RGB565`, the core's native format, as in single player), 240x160, tight rows; `data` is the live buffer, valid until close. `serial` counts published frames of that seat, `frame` is the logical frame of the last one |
+| `uint32_t recore_ext_link_last_error(void)` | `RECORE_LINK_ERROR_*`: why the last state, slot or run call failed (build 13's values; `SNAPSHOT` 8 = a snapshot was rejected) |
+| `uint32_t recore_ext_link_sio_transfers(void)`, `uint32_t recore_ext_link_slices(void)` | Diagnostics: SIO transfers since load; runLoop slices of the last frame |
+
+While a session is started, `recore_av()` describes it (240x160, the GBA's 59.7275 fps and the
+local seat's audio rate, `changed` set) and audio comes through `recore_audio_available/read/
+buffer/clear` as in single player. Loading a snapshot or slot clears queued audio.
+
+### Whole-link snapshots and the ring
+
+A snapshot is every console's `GBASerializedState`, SIO driver state and auxiliary state, the
+coordinator, the RTC epoch, and each cartridge's save bytes (Flash, EEPROM or SRAM; snapshot ABI
+2's rule: a rollback never combines an older save controller with newer save bytes). The layout is
+build 13's ABI 2 with version 3 in the header: a 96-byte header (magic `RBGA`, version, sizes,
+player count, frame, RTC epoch, per-seat frame counters and save capacities, canonical and
+integrity hashes), then the coordinator, the cores, the drivers, the auxiliary states and the save
+bytes. Snapshots of other versions, other geometry, another frame or with a wrong hash are
+rejected before anything is loaded.
+
+| Export | Notes |
+| --- | --- |
+| `uint32_t recore_ext_link_state_size(void)` | Bytes of one snapshot (depends on players and their save chips; fixed for a session) |
+| `uint32_t recore_ext_link_state_save(void *out, uint32_t size)` | Writes the snapshot of the current frame, hashes finalized; returns the bytes, 0 on failure |
+| `int recore_ext_link_state_load(const void *in, uint32_t size, uint32_t frame)` | Validates (version, geometry, both hashes, PSG ranges, header frame = `frame`), then loads. With a ring, the snapshot also becomes slot 0 and the other slots are emptied (build 13's import). `RECORE_E_CORE` + `RECORE_LINK_ERROR_SNAPSHOT` when rejected |
+| `uint64_t recore_ext_link_state_hash(uint64_t seed)` | Canonical hash of the current state |
+| `int recore_ext_link_slots_configure(uint32_t count)` | A ring of 3..34 snapshots in WASM memory (at most 64 MiB). Fixed until released: configuring again is `RECORE_E_STATE`; 0 releases it |
+| `int recore_ext_link_slot_save(uint32_t slot)` / `int recore_ext_link_slot_load(uint32_t slot)` | Save tags the slot with the logical frame. A private slot's hashes are computed only when it is observed (hash, data, export); a slot without them is validated structurally when loaded |
+| `uint64_t recore_ext_link_slot_hash(uint32_t slot, uint64_t seed)` | Seed 0: the canonical hash, computed once and kept in the slot; other seeds recompute. 0 for an empty slot |
+| `void *recore_ext_link_slot_data(uint32_t slot)` / `uint32_t recore_ext_link_slot_frame(uint32_t slot)` | The finalized snapshot in the ring (for sending), its frame or `RECORE_LINK_FRAME_NONE` |
+
+Link hashes are build 13's canonical hash (xxHash32 lanes over the header identity and the whole
+payload, seed = the low 32 bits of `seed`), zero-extended to 64 bits, because it is stored in each
+snapshot and checked on import. It is not `recore_state_hash`'s XXH3-64.
+
+### Battery saves
+
+| Export | Notes |
+| --- | --- |
+| `uint32_t recore_ext_link_save_size(uint32_t seat)` | The seat's live battery bytes (0 before the game uses a save chip) |
+| `void *recore_ext_link_save_data(uint32_t seat)` | A copy of them, valid until the next call or close. Single player loads it as SAVE_RAM. The host exports it from a confirmed frame (after restoring or reaching one), never from a predicted frame |
+
+### Rules
+
+- **Threading.** Single-threaded: every export is called between frames from the thread that runs
+  the module, as the rest of the ABI. Nothing runs in the background.
+- **Memory ownership.** `rom` comes from `recore_alloc` and is Recore's from the `load` call on,
+  also when it fails; the same buffer may be given for several seats (freed once). `sram`, `in` and
+  `out` stay the caller's. Returned pointers (`recore_frame_info`, slot data, save copies, audio)
+  are Recore's. The ring is allocated by `slots_configure`; `run`, `input` and the slot calls do
+  not allocate (`state_hash` keeps one scratch snapshot after its first call).
+- **Single player and link in one instance.** Never at the same time: `recore_ext_link_open` is
+  `RECORE_E_STATE` while content is loaded, and `recore_load_game` / `recore_load_no_game` are
+  `RECORE_E_STATE` (the content buffer is freed) while a session is open. After
+  `recore_ext_link_close` the instance loads single-player content again, and after
+  `recore_unload` it can open a session. `recore_deinit` closes an open session. Link snapshots
+  and single-player states are different formats; only battery saves cross over.
+- **Errors.** `RECORE_E_STATE`: not open, not started, already open, single player loaded, no ring,
+  empty slot, ring already configured. `RECORE_E_ARGUMENT`: player count, seat, frame, keys, mask,
+  slot index or count, not a GBA cartridge, snapshot size against the ring. `RECORE_E_MEMORY`: an
+  allocation failed. `RECORE_E_CORE`: mGBA refused (load, save chip), a snapshot was rejected or
+  could not be written, or the consoles did not advance.
+- **RetroAchievements** for the local seat are not in `link-mgba-1` yet (build 13 has them); the
+  `recore_ra_*` exports serve single player only.
+
+### From `gba-link-rollback-13`
+
+| Build 13 (`createMGBALinkRollbackModule`) | `link-mgba` |
+| --- | --- |
+| `mgba_demo_load_game_multi(roms, srams, players, visible)` | `recore_ext_link_open(players, seat)` + `recore_ext_link_load` per seat |
+| `mgba_demo_set_rtc_epoch(low, high)` | `recore_ext_link_set_rtc_epoch(ms)` |
+| `mgba_demo_set_keys(player, keys)` | `recore_ext_link_input(seat, frame, keys)` |
+| `mgba_link_rollback_set_output_flags`, `_set_replay`, `_run_frame` | `recore_ext_link_run(flags)` |
+| `mgba_link_rollback_frame` | `recore_ext_link_logical_frame` |
+| `mgba_demo_get_framebuffer`, `_get_width/height/stride` (32-bit colour) | `recore_ext_link_frame(seat)` (RGB565) |
+| `mgba_demo_audio_read/buffer/clear(player)` | `recore_audio_*` (the local seat) |
+| `mgba_link_rollback_configure/save_slot/load_slot/hash_slot/slot_data/slot_frame` | `recore_ext_link_slots_configure/slot_save/slot_load/slot_hash/slot_data/slot_frame` |
+| `mgba_link_rollback_import_snapshot(data, size, frame)` | `recore_ext_link_state_load(data, size, frame)` |
+| `mgba_link_rollback_state_size` | `recore_ext_link_state_size` |
+| `mgba_demo_export_save(player)`, `_export_save_size` | `recore_ext_link_save_data(seat)`, `recore_ext_link_save_size(seat)` |
+| `mgba_link_rollback_last_error`, `_sio_transfer_count`, `_slice_count` | `recore_ext_link_last_error`, `_sio_transfers`, `_slices` |
+| `mgba_link_rollback_reset_ring` | `recore_ext_link_slots_configure(0)` |
+| `mgba_demo_ra_*`, `mgba_link_rollback_ra_frame` | not yet |
+
+Differences from build 13 at the entry points: GBA only (the GB branch is `mgba_gb_link`'s); the
+ring is not needed to run (lockstep without rollback); the ROM is owned, not copied; snapshots are
+version 3; pictures are RGB565 (build 13's 32-bit colour rounds blends and fades differently, by
+at most one step of a 5-bit channel; build 13's source compiled for RGB565 gives identical
+pictures); teardown no longer reads the coordinator after detaching it (build 13 dereferenced a
+NULL pointer there, harmless only because WebAssembly can read address 0).
 
 ## Frontend symbols
 
