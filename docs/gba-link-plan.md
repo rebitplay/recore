@@ -260,6 +260,33 @@ Release 1 (lockstep on Recore) is implemented and verified locally; not shipped.
     the deployed Edge worker);
   - physical devices.
 
+### Lockstep perf: Recore vs `mgba_dual` (2026-11-08, real GPU, same machine)
+
+**One browser tab running the room's consoles** (Chromium; FireRed with its save; the same inputs;
+3,000 frames after 600 warm-up; two rounds, identical):
+
+| | avg | p95 | p99 | max |
+| --- | ---: | ---: | ---: | ---: |
+| 2P `mgba_dual` | 3.59 ms | 5.25 | 5.63 | 6.65 |
+| 2P Recore | **3.07** | **4.52** | **4.82** | **5.66** |
+| 4P `mgba_dual` | 7.32 ms | 9.11 | 9.54 | 10.81 |
+| 4P Recore | **6.04** | **7.59** | **8.05** | **9.40** |
+
+The same holds in Node with no browser.
+
+**Full loopback rooms** (every seat a browser context on this 6-core machine, medians of 3):
+- 2P (FireRed, Quetzal, MKSC): Recore is equal or better on every metric. Frame cost avg is
+  5–24% lower.
+- 4P (FireRed, Quetzal, Kirby): presented fps, frame-gap p99, stalls, long tasks and memory are
+  equal or better.
+- The core frame-cost p95 of FireRed 4P is dominated by the contention of 16 consoles on 6 cores:
+  `mgba_dual` alone measured 15–23 ms across runs, and Recore 19–24 ms.
+
+Two fixes came out of this:
+- `mgba_recore_4` builds with `NDEBUG` and `-O3` linking, as `mgba_dual`'s Release build (mGBA's
+  debug asserts sat on the SIO path);
+- the adapter looks exports up once and converts each new frame once, through a table.
+
 ## 4. Risks and how they're handled
 
 | Risk | Handling |
