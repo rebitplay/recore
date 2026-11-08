@@ -2,6 +2,15 @@
 
 - `build.mjs recipes/<emulator-core>.json`: builds `<emulator-core>_recore_<build>.{js,wasm,manifest.json}`
   into `build/out/`. Needs Emscripten 3.1.74 on the PATH (`source ~/Code/emsdk/emsdk_env.sh`).
+  Native sources a recipe lists in `nativeCoreSources` (the `link-mgba` extension) are compiled
+  with the emulator core's own make flags (`recipe-source.mjs`).
 - `test-native.sh`: native tests of the C layer against a stub core (gcc), then the same tests as
-  WASM with ASan, UBSan and LeakSanitizer when `emcc` is on the PATH.
-- Headless artifact tests: `node --test 'tests/wasm/*.test.mjs'` (after building).
+  WASM with ASan, UBSan and LeakSanitizer when `emcc` is on the PATH. With
+  `REBIT_FIXTURES=/tmp/rt-fixtures` it also tests the `link-mgba` extension against the real mGBA
+  core: natively (the mgba recipe's source built by `native-core.mjs`) and, after `build.mjs
+  recipes/mgba.json`, as WASM with the sanitizers.
+- `native-core.mjs recipes/<emulator-core>.json <dir> [cc]`: the recipe's emulator core built
+  natively with its `nativeTest` make arguments, for `test-native.sh`.
+- Headless artifact tests: `node --test 'tests/wasm/*.test.mjs'` (after building). The link test
+  `tests/wasm/mgba-link.test.mjs` needs `REBIT_FIXTURES` and, for its equivalence check, build-cores'
+  `gba-link-rollback-13` next to this checkout (or `REBIT_GBA_LINK_ROLLBACK_13`).

@@ -1,35 +1,64 @@
 {
     "emulatorCore": "mgba",
-    "build": 1,
+    "build": 3,
     "system": "game-boy-advance",
     "source": {
-        "repository": "https://github.com/rebitplay/mgba.git",
-        "commit": "c758314a639aa0066e7b65a8341448181b73c804",
-        "checkout": "../build-cores/cores/libretro-mgba",
-        "note": "Head of rebitplay/mgba, the last commit before the production 20251230 RetroArch build; save and state compatibility is proved in rebit-client e2e/recore-compat."
+        "repository": "https://github.com/rebitplay/mgba_dual.git",
+        "commit": "d881a25f90cd04b2ed5e0ce8db7854341d4dde01",
+        "checkout": "../mgba_recore_link_p1",
+        "note": "The reviewed recore-link branch of rebitplay/mgba_dual: c758314 plus the ordered GBA SIO/link and rollback emulation series through gba-link-rollback-13. Build 2 linked only Makefile.libretro; build 3 adds Recore's link-mgba extension (native/src/recore_ext_link_mgba.c, the ported rebit/emscripten/src/mgba_link_rollback.c of build 13) over the same core objects."
     },
     "patches": [
         {
             "file": "patches/mgba-state-save-writeback.patch",
             "sha256": "4f17af7074508163248f9397b2d896445a41364d9693ed73622d9c5714ca3041",
             "why": "Loading a state restores its save data as the game's save (SAVESTATE_SAVEDATA), so in-game saves made after a state load reach the battery file Rebit exports and uploads. Upstream masks the save into a temporary copy until reset, which lost those saves and made a cloud-state resume export an empty save. The state format is unchanged."
+        },
+        {
+            "file": "patches/mgba-link-rtc-utc.patch",
+            "sha256": "6f151b110aee603ca01c81c8cdd07d1677a6d3e439c9ba21b0c93d79a8b61e03",
+            "why": "Linked consoles read the cartridge RTC as UTC (GBA.rtcUtc, set only by the link-mgba extension), so every device in a room sees the same calendar from the frame-counter clock. Build 13 got this by compiling its own mGBA with REBIT_DETERMINISTIC_RTC; this artifact shares its core objects with single player, which keeps the player's local time (the flag defaults to false)."
         }
     ],
     "make": {
         "makefile": "Makefile.libretro",
         "directory": ".",
-        "archive": "mgba_libretro_emscripten.bc",
+        "archive": "mgba_dual_libretro_emscripten.bc",
         "arguments": [
             "platform=emscripten"
-        ]
+        ],
+        "gitFromCheckout": true
     },
     "cflags": [
         "-O2"
     ],
-    "defines": [],
+    "defines": [
+        "RECORE_EXT_LINK_MGBA"
+    ],
     "raConsoleId": 5,
     "raExtensionConsoles": "gb:4,gbc:6,sgb:4",
     "achievements": true,
     "profile": "st",
-    "extensions": []
+    "extensions": [
+        "multi",
+        "link-mgba"
+    ],
+    "nativeCoreSources": [
+        "recore_ext_link_mgba.c"
+    ],
+    "notes": [
+        "Build 3 (2026-11-07): the link-mgba extension (with multi) for 2-4 linked GBAs in one instance, built from the same mGBA objects as single player (decision 0004). It ports build 13's whole-link runtime (canonical snapshots, the lazily hashed ring, local-seat-only raster and audio, replay flag, link-mode barrier coalescing, PSG/VBlank/DMA/FIFO auxiliary state, save bytes in snapshots, frame-counter RTC) to Recore's conventions; snapshot ABI 3 keeps ABI 2's layout and save-in-snapshot rule. Single player is unchanged from build 2: the RTC patch is inert unless the extension sets GBA.rtcUtc.",
+        "nativeTest: the native build tools/test-native.sh tests the extension against (gcc, platform=unix)."
+    ],
+    "nativeTest": {
+        "makeArguments": [
+            "platform=unix",
+            "STATIC_LINKING=1"
+        ],
+        "archive": "mgba_dual_libretro.so",
+        "libs": [
+            "-lz",
+            "-lm"
+        ]
+    }
 }

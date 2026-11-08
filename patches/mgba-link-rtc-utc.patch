@@ -1,0 +1,38 @@
+--- a/include/mgba/internal/gba/gba.h
++++ b/include/mgba/internal/gba/gba.h
+@@ -125,6 +125,9 @@
+ 	bool debug;
+ 	char debugString[0x100];
+ 	GBADebugFlags debugFlags;
++
++	/* Rebit (Recore link-mgba): the RTC reads its clock as UTC instead of local time */
++	bool rtcUtc;
+ };
+ 
+ struct GBACartridge {
+--- a/src/gba/cart/gpio.c
++++ b/src/gba/cart/gpio.c
+@@ -315,7 +315,12 @@
+ #ifdef REBIT_DETERMINISTIC_RTC
+ 	gmtime_r(&t, &date);
+ #else
+-	localtime_r(&t, &date);
++	/* Rebit (Recore link-mgba): linked consoles must read the same calendar on every device */
++	if (hw->p->rtcUtc) {
++		gmtime_r(&t, &date);
++	} else {
++		localtime_r(&t, &date);
++	}
+ #endif
+ 	hw->rtc.time[0] = _rtcBCD(date.tm_year - 100);
+ 	hw->rtc.time[1] = _rtcBCD(date.tm_mon + 1);
+--- a/src/gba/gba.c
++++ b/src/gba/gba.c
+@@ -105,6 +105,7 @@
+ 	gba->rotationSource = NULL;
+ 	gba->luminanceSource = NULL;
+ 	gba->rtcSource = NULL;
++	gba->rtcUtc = false;
+ 	gba->rumble = NULL;
+ 
+ 	gba->romVf = NULL;

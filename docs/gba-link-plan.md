@@ -77,7 +77,7 @@ Recore mGBA artifact (one, single player and link): c758314 + Rebit link patch s
   snapshots, lazy private-slot hashing, only the visible player rasterized, only its audio
   produced, link-mode barrier coalescing, the PSG/VBlank/DMA/FIFO state, cartridge save bytes in
   the snapshot.
-- **New identity.** `recore-gba-link-1`: core build `mgba_recore_2`, runtime ABI
+- **New identity.** `recore-gba-link-1`: core build `mgba_recore_3` (build 2 plus the extension), runtime ABI
   `recore-abi-1+link-mgba-1`, snapshot ABI 3. The protocol name stays `gba-link-rollback-v1` only
   if the wire format is unchanged; any change to packets or state transfer gets `-v2`.
 
@@ -173,7 +173,8 @@ per repo, with the `flock` build and Chrome locks.
    `mgba_recore_1`), plus the existing Recore mGBA E2E (save follows state, cartridges, handoff).
 
 ### Phase 2: extension `link-mgba` (native)
-1. The extension in Recore's native layer and `abi.md`, built into `mgba_recore_2`.
+1. The extension in Recore's native layer and `abi.md`, built into `mgba_recore_3` (Phase 2a, branch
+   `gba-link-p2a`: single player identical to `mgba_recore_2`).
 2. Port the build-cores proofs to Recore native/WASM tests: the 2P/3P/4P SIO word oracle,
    snapshot mutation and import rejection, scheduler mutation, restore/replay convergence (state,
    audio, framebuffer), DMA/FIFO and mid-transfer fixtures, zero hot-path allocation.
@@ -199,7 +200,7 @@ per repo, with the `flock` build and Chrome locks.
 4. Preview on NetBird for the user: two devices, including the user's phone, both modes.
 
 ### Phase 5: release (each step needs the user's go)
-1. Upload `mgba_recore_2` and push the four repositories in contract order; Signal restart and
+1. Upload `mgba_recore_3` (or its successor) and push the four repositories in contract order; Signal restart and
    live env check before room tests (AGENTS.md).
 2. OTA with both runtimes; the server switch is off (old identity).
 3. Server switch: staff only → 10% → 50% → 100%, watching rollback telemetry and room abandon
@@ -232,3 +233,63 @@ stats overlay.
 
 Correctness gates: §2.1 single-player gates, the Phase 2 native proofs, cross-runtime and
 cross-browser confirmed-hash equality, the full Phase 4 E2E matrix, and the save export gate.
+
+## Appendix B: mGBA series
+
+Phase 1 uses branch `recore-link` at `d881a25f90cd04b2ed5e0ce8db7854341d4dde01`, branched from `rebit-gba-rollback`. It is the rollback line's reviewed base `1b09700095fc2cfb3dd1346147b71aafedc1c50d` plus the 29 rollback commits; the Phase 1 recipe links only `Makefile.libretro`, so `rebit/emscripten/` remains unlinked until Phase 2. The source is built as one tree for single player and the future `link-mgba` extension.
+
+The merge-base of `rebit-gba-rollback` and `rebit-gba-lockstep` is `1b09700095fc2cfb3dd1346147b71aafedc1c50d`. `git cherry rebit-gba-rollback rebit-gba-lockstep` reports four `+` commits (all four stable patch IDs are absent from the rollback tip):
+
+| lockstep commit | stable patch ID | files/meaning | link-mgba decision |
+| --- | --- | --- | --- |
+| `1a894af5c848f5c4b61b66d012eb3e6e157274de` | `8c808ebf1bca892bc600a25ffe9e7274379bad75` | `rebit/emscripten` read-only memory export | No new dependency. Recore's native memory/RA layer supplies this without the old wrapper export. |
+| `3537e90ff41e6a434857af79a9ed5c4e70924426` | `f348992851230695c0f99b0ae15c0b2762a60d46` | `src/gb/audio.c` GBA-only PSG interruption guard | No new GBA dependency; the same guard is already in rollback commit `231351046f`. |
+| `3190358c20205ede109af1ba4945dd867ed8e127` | `efd5dd2b4bf3f01a15536068e84c376f8e41359c` | `rebit/emscripten` RetroAchievements bridge | No. Recore's native `recore_ra_*` bridge is the Phase 2 integration point. |
+| `afd943a4c98c6f6935b3f606fc58b3ee7f2d6419` | `5962d6271f0bb5a2c3bf9fd1521e1f50872da8e8` | SIO driver serialization API, PSG/VBlank restore fixes, and the Classic spectator snapshot wrapper | Yes for the emulation behavior and caller-owned SIO serialization, but those source changes are already present in the rollback line (`231351046f`, `2a743a14ef`, `fb75ba136`); the spectator snapshot include is an old wrapper implementation and is not linked. |
+
+All commits from `c758314` through `recore-link` are classified below. Paths under `src/` and `include/` are the emulation-side series for the single artifact; paths under `rebit/emscripten/` are wrapper/build/runtime code and are not linked by the Phase 1 recipe. The last column records whether an emulation edit can affect single-player timing, audio, serialization, GPIO/RTC, I/O or video.
+
+| commit | subject | emulation paths (`src/`, `include/`) | wrapper paths (`rebit/emscripten/`) | single-player effect/risk |
+| --- | --- | --- | --- | --- |
+| `a418e3bc06` | Add mgba dual lockstep subsystem runtime and wrap-safe cycle handling | src/gba/sio/lockstep.c<br>src/platform/libretro/libretro.c | — | Timing/SIO plus the libretro dual frontend. Link-only branches are guarded; the ordinary single-player path is intended unchanged, with lifecycle/state gates covering the residual frontend risk. |
+| `3aac8119c5` | Fix link scheduler transfer drain at trade save boundary | src/platform/libretro/libretro.c | — | Link scheduler assist in the libretro dual frontend. It is reached only when the link subsystem is active; no ordinary single-player emulation change expected. |
+| `0748b49ec6` | wip | — | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/README.md<br>rebit/emscripten/src/mgba_demo.c<br>rebit/emscripten/src/mgba_remote.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `d2bdb60b9f` | wip | — | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/src/mgba_demo.c<br>rebit/emscripten/src/mgba_dual.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `a40cd24f27` | Add visible-player load mode | — | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/src/mgba_dual.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `5c17fd1557` | Make GBA link RTC deterministic | src/gba/cart/gpio.c | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/src/mgba_dual.c | GPIO/RTC: deterministic UTC is behind REBIT_DETERMINISTIC_RTC, which Phase 1 does not define. No GBA single-player change in this artifact; it is required by the future deterministic link wrapper. |
+| `c84eee9a6f` | Fix queued GBA link transfer starts | include/mgba/internal/gba/sio/lockstep.h<br>src/gba/sio/lockstep.c | rebit/emscripten/src/mgba_dual.c | GBA SIO timing/queue state. Link-driver only; no ordinary single-player path. |
+| `e9c5970575` | wip | — | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/src/mgba_dual.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `e319e96eb0` | Add mGBA link cable detach export | — | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/src/mgba_dual.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `c62575d527` | Handle sparse link cable player detach | — | rebit/emscripten/src/mgba_dual.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `e9323fb746` | Add GB SIO lockstep support to the web link runtime | — | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/src/mgba_dual.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `4a3a8fcc85` | Survive GB timing clock warps in the link runtime | — | rebit/emscripten/src/mgba_dual.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `1b09700095` | Complete real-game GB link scheduling | include/mgba/internal/gb/gb.h<br>src/gb/audio.c<br>src/gb/core.c<br>src/gb/gb.c<br>src/gb/sio/lockstep.c<br>src/gb/video.c | rebit/emscripten/src/mgba_dual.c | GB timing/audio/video interrupt scheduling and GB SIO. It can change GB/GBC single-player timing, audio, serialization-adjacent frame exits and video pacing; GBA single-player is unaffected by these GB paths. The GBA artifact still compiles the GB sources, so the GB compatibility gate is relevant. |
+| `d392c356e6` | GBA SIO: park a lockstep player that catches the shared clock | src/gba/sio/lockstep.c | — | GBA SIO timing: parks a secondary at the shared clock. Link-driver only. |
+| `c2b8d59cb6` | GBA SIO: clamp a non-positive lockstep reschedule as a backstop | src/gba/sio/lockstep.c | — | GBA SIO timing backstop. Link-driver only; superseded by the next commit. |
+| `132a1602f8` | GBA SIO: drop the lockstep underflow clamp; parking makes it dead code | src/gba/sio/lockstep.c | — | GBA SIO timing: removes the now-dead clamp. Link-driver only. |
+| `876195458e` | GBA: rebase negative CPU cycles when serializing | src/gba/serialize.c | — | Serialization: rebases a negative cooperative CPU offset into the saved timing fields. It changes bytes for rare mid-event states but preserves the timeline; single-player state-load compatibility is a required gate. |
+| `1a7f4010a1` | GBA IO: do not fire SIO driver mode switches on deserialize | src/gba/io.c | — | I/O/state restore: prevents a link-driver mode callback during deserialize. No visible ordinary single-player change, but it changes state-load sequencing and is covered by the state gate. |
+| `fe46a449e4` | GBA SIO: serialize the transfer-completion event exactly | include/mgba/internal/gba/serialize.h<br>src/gba/cart/gpio.c | — | GPIO/SIO serialization: records completion-event scheduling explicitly and restores signed offsets. It changes SIO state bytes/load behavior; ordinary single-player risk is limited to in-flight SIO states. |
+| `0c024fa50a` | GBA IO: serialize SIOMLT_SEND | src/gba/io.c | — | I/O serialization: includes SIOMLT_SEND. It can change serialized bytes and restored link latches; no ordinary gameplay path unless a state is taken mid-transfer. |
+| `21feb40a3a` | GBA SIO: deschedule the lockstep event before restoring it | src/gba/sio/lockstep.c | — | GBA SIO timing/state restore: deschedules before restoring the link event. Link-driver only. |
+| `6a6628c3f3` | GBA SIO: discard stale lockstep transfer starts | src/gba/sio/lockstep.c | — | GBA SIO timing: rejects stale transfer starts. Link-driver only. |
+| `231351046f` | Add isolated whole-link rollback runtime | include/mgba/internal/gba/sio/lockstep.h<br>src/gb/audio.c<br>src/gba/sio/lockstep.c | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/src/mgba_link_rollback.c | Adds caller-owned link-driver serialization and GBA-only early-exit handling for shared PSG code. The GBA SIO portion is link-only; the GB audio early-exit path can alter GB/GBC single-player frame pacing and is covered by the GB compatibility risk above. |
+| `8b7791412c` | Fix rollback framebuffer attachment | — | rebit/emscripten/src/mgba_link_rollback.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `dddc91a1db` | Revert "Fix rollback framebuffer attachment" | — | rebit/emscripten/src/mgba_link_rollback.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `2a743a14ef` | GBA Video: preserve VBlank stall state on deserialize | src/gba/video.c | rebit/emscripten/src/mgba_link_rollback.c | Video serialization: preserves the VBlank stall mask and VCOUNT on load. It can alter post-state-load GBA video timing; judged a targeted rollback/state bug fix and gated by frame/state traces. |
+| `fb75ba1362` | GBA Audio: restore exact PSG rollback state | src/gba/audio.c | — | Audio serialization: restores live PSG fields after register-derived reconstruction. It can alter post-state-load GBA audio trajectory; judged a targeted rollback/state bug fix and gated by audio hashes. |
+| `efc7b3050b` | Build: bump GBA rollback core identity | — | rebit/emscripten/src/mgba_link_rollback.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `c68f51887d` | Test: harden rollback ring and SIO proof access | — | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/src/mgba_link_rollback.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `33289e3394` | Test: prove mid-transfer state and hot-path allocation | — | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/src/mgba_link_rollback.c<br>rebit/emscripten/src/rebit_alloc_probe.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `dbf248b2bc` | Docs: record rollback provenance and MPL obligations | — | rebit/emscripten/PATCH_AUDIT.md<br>rebit/emscripten/README.md | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `56bf4d1e34` | GBA Audio: preserve omitted PSG rollback state | — | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/README.md<br>rebit/emscripten/src/mgba_link_rollback.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `a0e76067a6` | Docs: audit build 6 PSG rollback fix | — | rebit/emscripten/PATCH_AUDIT.md | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `9244404413` | GBA: optimize four-player rollback replay | include/mgba/internal/gba/audio.h<br>src/gba/audio.c | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/README.md<br>rebit/emscripten/src/mgba_link_rollback.c | Audio output optimization: adds a wrapper-controlled output-buffer disable flag. The default is false, so Phase 1 single-player output is unchanged; only rollback replay output work is affected. |
+| `59236d364e` | Docs: audit build 7 replay optimization | — | rebit/emscripten/PATCH_AUDIT.md<br>rebit/emscripten/README.md | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `8560297e62` | GBA Video: preserve visible rollback frames | — | rebit/emscripten/README.md<br>rebit/emscripten/src/mgba_link_rollback.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `e9e17d4f92` | Docs: audit build 8 replay rendering fix | — | rebit/emscripten/PATCH_AUDIT.md | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `f6987545d9` | GBA Video: skip non-visible normal frames | — | rebit/emscripten/src/mgba_link_rollback.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `07b1455fcd` | Docs: audit build 9 render optimization | — | rebit/emscripten/PATCH_AUDIT.md<br>rebit/emscripten/README.md | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `76f0fe088d` | Expose read-only emulator memory access | — | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/src/mgba_dual.c<br>rebit/emscripten/src/mgba_link_rollback.c | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
+| `734331ffcb` | Fix rollback across GBA save writes | src/gba/sio/lockstep.c | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/README.md<br>rebit/emscripten/src/mgba_link_rollback.c | GBA SIO timing: avoids re-waiting an already-waiting coordinator during save writes. Link-driver only. |
+| `d881a25f90` | Add RetroAchievements bridge to GBA rollback core | — | rebit/emscripten/CMakeLists.txt<br>rebit/emscripten/src/mgba_link_rollback.c<br>rebit/emscripten/src/mgba_ra_bridge.c<br>rebit/emscripten/src/mgba_ra_bridge.h | Wrapper/build/docs only; no emulation-code change and no single-player emulation effect. |
