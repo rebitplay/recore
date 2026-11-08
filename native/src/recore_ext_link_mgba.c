@@ -1630,6 +1630,22 @@ RECORE_API int recore_ext_link_input(uint32_t seat, uint32_t frame, uint32_t hel
 	return RECORE_OK;
 }
 
+/* A GBA game sets its own audio rate (SOUNDBIAS resolution: 32768 Hz at power-on, 65536 Hz in
+ * FireRed and others), so the published rate follows the audio seat's console; the host plays the
+ * samples at recore_av()'s rate. */
+static void _refreshAudioRate(void) {
+	const int player = _audioPlayer();
+	if (!_isAttachedPlayer(player)) {
+		return;
+	}
+	struct mCore* core = gSession.players[player].core;
+	const double rate = (double) core->audioSampleRate(core);
+	if (rate > 0.0 && rate != R.av.sample_rate) {
+		R.av.sample_rate = rate;
+		R.av.changed |= RECORE_AV_CHANGED_TIMING;
+	}
+}
+
 /* Classic lockstep: a seat leaves a running room and the others keep playing (mgba_dual's
  * mgba_demo_detach_player). Snapshots after this keep the seat's place, zeroed, and the ring is
  * released because its geometry changed. */
@@ -1726,6 +1742,7 @@ RECORE_API int recore_ext_link_audio_seat(uint32_t seat) {
 	}
 	gSession.audioPlayer = (int) seat;
 	recore_audio_reset();
+	_refreshAudioRate();
 	return RECORE_OK;
 }
 
@@ -1789,6 +1806,7 @@ RECORE_API int recore_ext_link_run(uint32_t flags) {
 	if (flags & RECORE_LINK_RUN_AUDIO) {
 		_drainLocalAudio();
 	}
+	_refreshAudioRate();
 	/* achievements evaluate the frames the player sees, never a rollback replay */
 	if ((flags & RECORE_LINK_RUN_ACHIEVEMENTS) && !(flags & RECORE_LINK_RUN_REPLAY)) {
 		recore_ra_do_frame();

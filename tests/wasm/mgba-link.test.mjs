@@ -512,3 +512,24 @@ test('a spectator picks whose audio it hears; emulation is unaffected', { skip: 
     }
     assert.equal(hashes[0], hashes[1]);
 });
+
+test('the published audio rate follows the game (FireRed switches to 65536 Hz)', { skip: !fireRed }, async () => {
+    const link = await session(fireRed, 2, 0);
+    const { call, core } = link;
+    let samples = 0;
+    let frames = 0;
+    for (let i = 0; i < 900; i += 1) {
+        play(link, 2, 1);
+        if (i >= 300) {
+            samples += call('recore_audio_available');
+            frames += 1;
+        }
+        call('recore_audio_read', 100000);
+    }
+    const av = core.av();
+    // what the core produced per frame must match the published rate
+    const produced = (samples / frames) * av.fps;
+    assert.ok(Math.abs(produced - av.sampleRate) / av.sampleRate < 0.02, `rate ${av.sampleRate}, produced ${produced.toFixed(0)} Hz`);
+    assert.equal(av.sampleRate, 65536);
+    link.close();
+});
