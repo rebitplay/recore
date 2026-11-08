@@ -1,10 +1,10 @@
 {
     "emulatorCore": "melonds",
-    "build": 2,
+    "build": 3,
     "system": "nintendo-ds",
     "source": {
         "repository": "https://github.com/rebitplay/melonDS.git",
-        "commit": "75f03e558e886df0fc83a77a3795cbd4feb09bd6",
+        "commit": "75ff3a9756a43f048a59595d7c840ffcb77101b1",
         "checkout": "../build-cores/cores/recore-melonds",
         "note": "The commit of production's melonds_libretro_wfc_2 (WFC + microphone). With melonds_wfc_online disabled it is the production single-player core melonds_libretro_20261028 (d47ffa8): the WFC commits only add that option, libslirp and the proxy transport, so one artifact covers both and states and saves are the same."
     },
@@ -51,6 +51,8 @@
         "RECORE_MIC_SET_ACTIVE=rebit_mic_set_active",
         "RECORE_MIC_SAMPLE_RATE=44100"
     ],
+    "linkOptimization": ["-O3", "-flto", "-msimd128"],
+    "linkOptimizationNote": "As production's RetroArch build (PERF_FLAGS -O3 -flto -msimd128 on the final link): the core's objects are LTO bitcode, so this link generates melonDS's code; the -O2 default produced it without SIMD.",
     "hwRender": true,
     "link": [
         "-sFULL_ES3=1"
