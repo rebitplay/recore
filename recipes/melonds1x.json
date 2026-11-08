@@ -15,16 +15,30 @@
         "archive": "melonds_recore.a",
         "arguments": []
     },
-    "cflags": ["-O3", "-flto", "-msimd128"],
+    "cflags": [
+        "-O3",
+        "-flto",
+        "-msimd128"
+    ],
     "defines": [
         "RECORE_MIC_PUSH=rebit_mic_push",
         "RECORE_MIC_SET_ACTIVE=rebit_mic_set_active",
         "RECORE_MIC_SAMPLE_RATE=44100"
     ],
-    "linkOptimization": ["-O3", "-flto", "-msimd128"],
+    "linkOptimization": [
+        "-O3",
+        "-flto",
+        "-msimd128"
+    ],
     "linkOptimizationNote": "As melonds.json: the objects are LTO bitcode, so the final link generates melonDS's code.",
     "raConsoleId": 18,
     "achievements": false,
     "profile": "st",
-    "extensions": ["mic"]
+    "extensions": [
+        "mic"
+    ],
+    "link": [
+        "-sALLOW_TABLE_GROWTH=1"
+    ],
+    "linkNote": "ALLOW_TABLE_GROWTH: the JIT puts each compiled block into the function table (src/ARMJIT_WASM)."
 }

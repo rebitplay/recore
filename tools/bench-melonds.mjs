@@ -35,6 +35,18 @@ for (const id of readdirSync(root).sort()) {
     for (const save of saves.filter((entry) => !onlyStates || onlyStates.some((state) => entry.file.includes(state)))) {
         const core = await loadArtifact(path.resolve(artifact));
         core.call('recore_init');
+        // BENCH_OPTIONS=melonds_jit=disabled,...: core options, set before the game loads
+        for (const pair of (process.env.BENCH_OPTIONS ?? '').split(',').filter(Boolean)) {
+            const [key, value] = pair.split('=');
+            const strings = [key, value].map((text) => {
+                const bytes = core.module.lengthBytesUTF8(text) + 1;
+                const pointer = core.call('recore_alloc', bytes);
+                core.module.stringToUTF8(text, pointer, bytes);
+                return pointer;
+            });
+            if (core.call('recore_option_set', ...strings) !== 0) throw new Error(`option ${pair}`);
+            strings.forEach((pointer) => core.call('recore_free', pointer));
+        }
         if (sceneDir) {
             for (const file of ['biosnds7.rom', 'biosnds9.rom', 'firmware.bin']) {
                 core.module.FS.writeFile(`/system/${file}`, readFileSync(path.join(path.dirname(root), 'bios/nds', file)));
