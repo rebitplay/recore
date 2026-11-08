@@ -74,3 +74,20 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   Fresh `melonds_recore_3` run today: total 143.7 ms (MKDS race 12.31 / 11.93), ~11% above the
   handover's 128.8 ms on the same machine with load ~1. Absolute numbers drift between sessions;
   only alternating A/B runs in one session are compared.
+- 2026-11-09: **Phase 1 done.** `recipes/melonds1x.json` → `melonds1x_recore_1` (fork `618cf564`): passes
+  `tests/wasm/melonds.test.mjs` (`MELONDS_ARTIFACT=…`; the 0.9.3 production-state tests are skipped
+  for 1.x). Benchmark scenes: 15 states, made for both cores from the battery saves with the same
+  scripted input (MKDS title menu and two Figure-8 race points, Tetris menu and two Marathon points,
+  Platinum Pokémon Center, its menu and walking, SoulSilver Violet City x3, KH 358/2 cutscene and
+  tutorial x2), in `/tmp/rt-fixtures/melonds-{1x,093}/`. `tools/bench-melonds.mjs` runs them
+  (`BENCH_SCENES=1` for 0.9.3). State hashes are stable run to run on both (1.x's RTC is emulated,
+  so Pokémon is deterministic too). 2 alternating rounds, min per scene:
+
+  | | `melonds_recore_3` (0.9.3 + Rebit) | plain 1.x |
+  | --- | --- | --- |
+  | Total, 15 scenes | 144.6 ms | 169.5 ms (+17%) |
+  | MKDS race 1 / 2 | 13.05 / 12.83 | 15.09 / 14.23 |
+  | Platinum (3) | ~9.2 | ~11.4 (+23%) |
+  | SoulSilver (3) | ~12.4 | ~15.1 (+21%) |
+
+  Plain 1.x is the honest starting point: 17% slower than today's core. Next: phase 2.

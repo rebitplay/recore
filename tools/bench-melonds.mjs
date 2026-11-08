@@ -15,18 +15,35 @@ const results = [];
 // BENCH_GAMES=1043 BENCH_STATES=956067,956053: only those (quick A/B on one game)
 const onlyGames = process.env.BENCH_GAMES?.split(',');
 const onlyStates = process.env.BENCH_STATES?.split(',');
+// Scenes: the melonDS 1.x experiment (melonds1x_*) cannot load production's 0.9.3 states, so both
+// cores also have raw states of the same scenes, reached from the games' battery saves by the same
+// scripted input (docs/melonds-1x-plan.md): melonds-1x/ and melonds-093/<gameId>-<scene>.state,
+// made with production's BIOS files (FreeBIOS with the real firmware), given to the core here too.
+// The 1.x core always runs its scenes; BENCH_SCENES=1 runs the 0.9.3 scenes on a 0.9.3 core.
+const is1x = path.basename(artifact).startsWith('melonds1x');
+const sceneDir = is1x || process.env.BENCH_SCENES === '1' ? path.join(path.dirname(root), is1x ? 'melonds-1x' : 'melonds-093') : null;
 for (const id of readdirSync(root).sort()) {
     if (onlyGames && !onlyGames.includes(id)) continue;
     const dir = path.join(root, id);
     const meta = JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8'));
-    for (const save of meta.saves.filter(
-        (entry) => entry.type === 'state' && (!onlyStates || onlyStates.some((state) => entry.file.includes(state))),
-    )) {
+    const saves = sceneDir
+        ? readdirSync(sceneDir)
+              .filter((file) => file.startsWith(`${id}-`) && file.endsWith('.state'))
+              .sort()
+              .map((file) => ({ file, path: path.join(sceneDir, file) }))
+        : meta.saves.filter((entry) => entry.type === 'state').map((entry) => ({ ...entry, path: path.join(dir, entry.file) }));
+    for (const save of saves.filter((entry) => !onlyStates || onlyStates.some((state) => entry.file.includes(state)))) {
         const core = await loadArtifact(path.resolve(artifact));
         core.call('recore_init');
+        if (sceneDir) {
+            for (const file of ['biosnds7.rom', 'biosnds9.rom', 'firmware.bin']) {
+                core.module.FS.writeFile(`/system/${file}`, readFileSync(path.join(path.dirname(root), 'bios/nds', file)));
+            }
+        }
         core.loadContent(`/content/${meta.rom}`, readFileSync(path.join(dir, meta.rom)));
         for (let i = 0; i < 5; i += 1) core.runFrame();
-        const decoded = decodeRetroArchState(new Uint8Array(readFileSync(path.join(dir, save.file))));
+        const bytes = new Uint8Array(readFileSync(save.path));
+        const decoded = sceneDir ? bytes : decodeRetroArchState(bytes);
         try {
             core.loadState(decoded.core ?? decoded);
         } catch {
@@ -55,7 +72,7 @@ for (const id of readdirSync(root).sort()) {
         const mean = times.reduce((sum, value) => sum + value, 0) / times.length;
         results.push({
             game: meta.name.split(' (')[0],
-            state: save.file.replace(/^state-(\d+).*/, '$1'),
+            state: sceneDir ? save.file.replace(/^\d+-(.*)\.state$/, '$1') : save.file.replace(/^state-(\d+).*/, '$1'),
             meanMs: +mean.toFixed(2),
             p95Ms: +times[Math.floor(times.length * 0.95)].toFixed(2),
             fps: +(1000 / mean).toFixed(1),
