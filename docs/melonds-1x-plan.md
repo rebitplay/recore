@@ -1,0 +1,61 @@
+# Plan: an optimized melonDS 1.x core for Recore
+
+Started 2026-11-09. Follows [melonds-1x-handover.md](melonds-1x-handover.md) (goal, repos, baseline,
+rules). This file is the working plan; each phase ends with a measured result written here.
+
+## Decisions
+
+- **Source.** `rebitplay/melonDS`, new branch `feat/recore-1x` from upstream `497aa6cd`, checked out
+  as a new worktree `~/Code/rebitplay/melonds-recore-1x` (same repository as `melonds-cross-rom`).
+  The 0.9.3 branch `perf/wasm-speed` and the room branch `feat/nds-stream-host` are only read.
+- **Frontend.** A new small libretro frontend for 1.x in the fork, `src/libretro/` (Recore's ABI is
+  libretro-shaped, so Recore itself needs no new native code). It takes over from the 0.9.3
+  frontend only what single player uses: the four options the client sets (`melonds_screen_layout`,
+  `melonds_touch_mode`, `melonds_opengl_renderer`, `melonds_wfc_online`) plus BIOS/firmware choice,
+  screen layouts, touch, mic (`rebit_mic.h`), `.sav` saves through `Platform::WriteNDSSave`,
+  RASTATE states (1.x `Savestate`), Reset via `retro_game_info`, hidden-frame skip. WFC: 1.x has
+  its own `net/Net_Slirp` + libslirp; the Rebit proxy socket layer (`rebit_wfc_sock.c`) is moved
+  onto it instead of carrying a second libslirp.
+- **Build.** A `Makefile.recore` in the fork that builds the 1.x core (interpreter only, no JIT,
+  no DSi-only parts we can drop safely, single thread, `profile: st`) into one archive. During
+  development a separate recipe `recipes/melonds-1x.json` (emulatorCore `melonds`, next build
+  number when it ships) so `melonds.json` keeps building `melonds_recore_3` for A/B.
+- **Measure.** Every step: `tools/bench-melonds.mjs` on all 15 states, alternating A/B runs, no game
+  slower, same state hash (Pokémon: picture hash). Hashes change once at the 0.9.3 → 1.x switch
+  (different emulator); from then on the plain 1.x build is the reference hash. Browser check on the
+  real GPU with `e2e/recore-nds-perf.spec.ts` before a phase is called done.
+
+## Phases
+
+1. **Plain 1.x on Recore (correctness first).** Branch, Makefile, frontend, recipe;
+   `tests/wasm/melonds.test.mjs` passes against the 1.x artifact (extended where 1.x behaves
+   differently). Benchmark plain 1.x vs `melonds_recore_3`: expected slower, this is the honest
+   starting point for 1.x.
+2. **Port the known wins, one commit each, each measured.** From `feat/nds-stream-host`: generated
+   ARM dispatch, per-CPU (ARM9/ARM7) handler specialization, NDS-only RAM bus fast paths, ARM7
+   shared-WRAM fast fetch. From 0.9.3: hidden-frame skip, lazy 3D, double divide, `-O3 -flto
+   -msimd128` link. Target: 1.x at least as fast as `melonds_recore_3` on every game.
+3. **WebGL2 renderer on 1.x.** 1.x's GL path is GLSL 140 and now also draws 2D in GL
+   (`GPU2D_OpenGL`); port the classic (non-compute) renderer to GLSL ES 3.00 / WebGL2, checking
+   features WebGL2 lacks (texture buffers, some integer formats, `glReadPixels` formats). Picture
+   compared against software render; browser timing on the real GPU.
+4. **ARM9 JIT prototype (time-boxed ~1 week of work, then a go/no-go with numbers).** Basic
+   blocks of ARM9 code compiled at runtime to WASM functions (batched into one module per many
+   blocks to bound `WebAssembly.Module` cost), called through the function table, guest registers
+   in linear memory, memory accesses through the existing fast helpers, cycle counts per block,
+   invalidation on code writes (1.x's JIT already tracks this for x64/A64; reuse its block
+   bookkeeping and the interpreter as fallback). Gate: MKDS race CPU share down by a large margin,
+   bit-identical state hashes vs the interpreter. Then ARM7 and Thumb.
+5. **Software 3D rasterizer**, if WebGL is not available everywhere we care about (phones'
+   WebViews): profile-driven work on `RenderPolygonScanline` / `RenderPixel`.
+6. **Report to the user with numbers.** Release questions (below) answered before any upload.
+
+## Open questions for the user (later, not blocking phase 1)
+
+- 0.9.3 save states do not load in 1.x. Keep `melonds_recore_3` for old states, or warn and drop?
+- Whether a threaded build (`profile: mt`, needs cross-origin isolation) is acceptable for NDS
+  (1.x's threaded software 3D) on the platforms Rebit ships to.
+
+## Log
+
+- 2026-11-09: plan written.
