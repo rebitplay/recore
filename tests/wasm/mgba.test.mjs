@@ -3,7 +3,7 @@
  * Uses the generated GBA test cartridge from tests/fixtures/gba-test-rom.mjs.
  */
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -12,11 +12,13 @@ import { gbaTestRom } from '../fixtures/gba-test-rom.mjs';
 import { loadArtifact } from './harness.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const artifact = path.join(root, 'build/out/mgba_recore_1.js');
+// the recipe's current build (RECORE_MGBA_BUILD tests another one)
+const build = process.env.RECORE_MGBA_BUILD || String(JSON.parse(readFileSync(path.join(root, 'recipes/mgba.json'), 'utf8')).build);
+const artifact = path.join(root, `build/out/mgba_recore_${build}.js`);
 const RETRO_MEMORY_SAVE_RAM = 0;
 const JOYPAD_A = 8;
 
-test('mgba_recore_1 boots a GBA cartridge with picture, sound, input, SRAM and determinism', { skip: !existsSync(artifact) }, async () => {
+test(`mgba_recore_${build} boots a GBA cartridge with picture, sound, input, SRAM and determinism`, { skip: !existsSync(artifact) }, async () => {
     const core = await loadArtifact(artifact);
     assert.equal(core.call('recore_init'), 0);
     const info = core.info();

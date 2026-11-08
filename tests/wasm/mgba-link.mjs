@@ -18,11 +18,11 @@ export const RUN_REPLAY = 16;
 export const NO_SEAT = 0xffffffff;
 export const HEADER_SIZE = 96;
 
-/** The first cartridge and battery save of a fixture game (REBIT_FIXTURES/mgba/<id>), or null. */
-export function fixtureGame(id) {
+/** The first cartridge and battery save of a fixture game (REBIT_FIXTURES/<core>/<id>), or null. */
+export function fixtureGame(id, core = 'mgba') {
     const fixtures = process.env.REBIT_FIXTURES;
     if (!fixtures) return null;
-    const dir = path.join(fixtures, 'mgba', String(id));
+    const dir = path.join(fixtures, core, String(id));
     if (!existsSync(path.join(dir, 'meta.json'))) return null;
     const meta = JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8'));
     const rom = path.join(dir, meta.rom);
@@ -284,3 +284,156 @@ export function scriptedKeys(seat, frame) {
     return keys;
 }
 
+
+/**
+ * A generated Game Boy link-cable cartridge (no commercial content; the same program as
+ * tests/native/test_link.c's gb_link_rom): MBC1+RAM+BATTERY, 32 KiB ROM, 8 KiB RAM. It sends 256
+ * bytes over the serial port, `i ^ key` for transfer i (master 0x5a, slave 0xa5), and stores each
+ * received byte at cartridge RAM $A000 + i. The master clocks each transfer after a short delay;
+ * the slave arms each one on the external clock.
+ */
+export function gbLinkTestRom(master) {
+    const rom = new Uint8Array(32768);
+    rom.set([0x00, 0xc3, 0x50, 0x01], 0x100);
+    rom.set(
+        Buffer.from('ceed6666cc0d000b03730083000c000d0008111f8889000edccc6ee6ddddd999bbbb67636e0eecccdddc999fbbb9333e', 'hex'),
+        0x104,
+    );
+    rom.set(Buffer.from(master ? 'LINK MASTER' : 'LINK SLAVE', 'ascii'), 0x134);
+    rom[0x147] = 0x03;
+    rom[0x148] = 0x00;
+    rom[0x149] = 0x02;
+    let checksum = 0;
+    for (let i = 0x134; i <= 0x14c; i += 1) checksum = (checksum - rom[i] - 1) & 0xff;
+    rom[0x14d] = checksum;
+    rom.set(
+        [
+            0xf3, 0x31, 0xfe, 0xff, 0x3e, 0x0a, 0xea, 0x00, 0x00, 0x21, 0x00, 0xa0, 0x0e, 0x00, 0x79, 0xee,
+            master ? 0x5a : 0xa5, 0xe0, 0x01, 0x06, master ? 0x40 : 0x01, 0x05, 0x20, 0xfd, 0x3e, master ? 0x81 : 0x80,
+            0xe0, 0x02, 0xf0, 0x02, 0xcb, 0x7f, 0x20, 0xfa, 0xf0, 0x01, 0x22, 0x0c, 0x20, 0xe6, 0x18, 0xfe,
+        ],
+        0x150,
+    );
+    return rom;
+}
+
+/** XXH32, as recore_ext_link_seat_hash computes over a console's savestate. */
+export function xxh32(bytes, seed = 0) {
+    const p1 = 0x9e3779b1, p2 = 0x85ebca77, p3 = 0xc2b2ae3d, p4 = 0x27d4eb2f, p5 = 0x165667b1;
+    const rotl = (x, r) => ((x << r) | (x >>> (32 - r))) >>> 0;
+    const mul = (a, b) => Math.imul(a, b) >>> 0;
+    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const length = bytes.byteLength;
+    let at = 0;
+    let h;
+    if (length >= 16) {
+        let a = (seed + p1 + p2) >>> 0, b = (seed + p2) >>> 0, c = seed >>> 0, d = (seed - p1) >>> 0;
+        const limit = length - 16;
+        do {
+            a = mul(rotl((a + mul(v.getUint32(at, true), p2)) >>> 0, 13), p1);
+            b = mul(rotl((b + mul(v.getUint32(at + 4, true), p2)) >>> 0, 13), p1);
+            c = mul(rotl((c + mul(v.getUint32(at + 8, true), p2)) >>> 0, 13), p1);
+            d = mul(rotl((d + mul(v.getUint32(at + 12, true), p2)) >>> 0, 13), p1);
+            at += 16;
+        } while (at <= limit);
+        h = (rotl(a, 1) + rotl(b, 7) + rotl(c, 12) + rotl(d, 18)) >>> 0;
+    } else {
+        h = (seed + p5) >>> 0;
+    }
+    h = (h + length) >>> 0;
+    for (; length - at >= 4; at += 4) h = mul(rotl((h + mul(v.getUint32(at, true), p3)) >>> 0, 17), p4);
+    for (; at < length; at += 1) h = mul(rotl((h + mul(bytes[at], p5)) >>> 0, 11), p1);
+    h = mul((h ^ (h >>> 15)) >>> 0, p2);
+    h = mul((h ^ (h >>> 13)) >>> 0, p3);
+    return (h ^ (h >>> 16)) >>> 0;
+}
+
+/** Where build-cores keeps the GB link core GB/GBC rooms ran before Recore (REBIT_MGBA_GB_LINK overrides). */
+export function gbLinkDirectory(root) {
+    const directory = process.env.REBIT_MGBA_GB_LINK || path.resolve(root, '../build-cores/build/mgba_gb_link-emscripten/dist');
+    return existsSync(path.join(directory, 'mgba_gb_link_libretro.wasm')) ? directory : null;
+}
+
+/**
+ * The GB link core GB/GBC rooms ran before Recore (mgba_gb_link_libretro, mgba_dual's wrapper with
+ * the GB core), driven as the room hook drove it: keys, then up to 8 mgba_demo_run_frame calls until
+ * every console has passed the frame.
+ */
+export async function gbLinkOld(directory, { localSeat, games, srams = [], rtcEpochMs }) {
+    const source = readFileSync(path.join(directory, 'mgba_gb_link_libretro.js'), 'utf8');
+    const factory = new Function(`${source}\nreturn createMGBAModule;`)();
+    const module = await factory({ wasmBinary: readFileSync(path.join(directory, 'mgba_gb_link_libretro.wasm')), print() {}, printErr() {} });
+    module._mgba_demo_set_rtc_epoch(rtcEpochMs % 2 ** 32, Math.floor(rtcEpochMs / 2 ** 32));
+    const args = [];
+    const block = (bytes) => {
+        if (!bytes) return [0, 0];
+        const pointer = module._malloc(bytes.length);
+        module.HEAPU8.set(bytes, pointer);
+        return [pointer, bytes.length];
+    };
+    for (let seat = 0; seat < 4; seat += 1) args.push(...(seat < 2 ? block(games[seat]) : [0, 0]));
+    for (let seat = 0; seat < 4; seat += 1) args.push(...(seat < 2 ? block(srams[seat]) : [0, 0]));
+    if (module._mgba_demo_load_game_multi(...args, 2, localSeat) !== 1) throw new Error('mgba_demo_load_game_multi failed');
+    const keys = [0, 0];
+    let frame = 0;
+    const minimum = () => Math.min(module._mgba_demo_get_frame(0), module._mgba_demo_get_frame(1));
+    return {
+        module,
+        frameNumber: () => frame,
+        input(seat, held) {
+            keys[seat] = held;
+        },
+        run() {
+            const before = minimum();
+            for (let attempt = 0; attempt < 8 && minimum() <= before; attempt += 1) {
+                module._mgba_demo_set_keys(0, keys[0]);
+                module._mgba_demo_set_keys(1, keys[1]);
+                if (module._mgba_demo_run_frame() === 0) break;
+            }
+            if (minimum() <= before) throw new Error(`mgba_gb_link did not advance past frame ${frame}`);
+            frame += 1;
+        },
+        /** XXH32 of the console's savestate in a zeroed buffer, as recore_ext_link_seat_hash: the old
+         * export writes into a reused allocation, whose fields mGBA doesn't serialize (reserved words,
+         * the Super Game Boy block of a DMG/CGB console) keep earlier heap bytes. */
+        seatHash(seat, seed) {
+            let pointer = module._mgba_demo_export_state(seat);
+            const size = module._mgba_demo_export_state_size();
+            for (let attempt = 0; attempt < 4; attempt += 1) {
+                module.HEAPU8.fill(0, pointer, pointer + size);
+                const again = module._mgba_demo_export_state(seat);
+                if (again === pointer) return xxh32(module.HEAPU8.subarray(pointer, pointer + size), seed);
+                pointer = again;
+            }
+            throw new Error('mgba_gb_link moved its state export between calls');
+        },
+        localFrame() {
+            const pointer = module._mgba_demo_get_framebuffer(localSeat);
+            const stride = module._mgba_demo_get_stride();
+            const v = new DataView(module.HEAPU8.buffer);
+            const pixels = new Uint16Array(160 * 144);
+            for (let y = 0; y < 144; y += 1) {
+                for (let x = 0; x < 160; x += 1) pixels[y * 160 + x] = rgb555From8888(v.getUint32(pointer + (y * stride + x) * 4, true));
+            }
+            return pixels;
+        },
+        audio() {
+            const chunks = [];
+            for (;;) {
+                const frames = module._mgba_demo_audio_read(localSeat, 8192);
+                if (!frames) break;
+                const pointer = module._mgba_demo_audio_buffer();
+                chunks.push(module.HEAPU8.slice(pointer, pointer + frames * 4));
+            }
+            return Buffer.concat(chunks);
+        },
+        save(seat) {
+            const pointer = module._mgba_demo_export_save(seat);
+            const size = module._mgba_demo_export_save_size();
+            return module.HEAPU8.slice(pointer, pointer + size);
+        },
+        close() {
+            module._mgba_demo_destroy();
+        },
+    };
+}

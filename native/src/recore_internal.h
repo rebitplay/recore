@@ -180,9 +180,10 @@ void recore_ra_unload(void);
 void recore_ra_on_reset(void);
 void recore_ra_do_frame(void);
 /* RetroAchievements for the local seat of a link session (link-mgba): `rom` stays valid until
- * recore_ra_link_end; `reader` reads the local console's bus (bytes read). */
+ * recore_ra_link_end; `console` is the rcheevos console id (GBA 5, GB 4, GBC 6); `reader` reads
+ * the local console at an rcheevos region's real address (bytes read). */
 typedef uint32_t (*recore_ra_link_reader)(uint32_t address, uint8_t *buffer, uint32_t size);
-void recore_ra_link_begin(const uint8_t *rom, uint32_t size, recore_ra_link_reader reader);
+void recore_ra_link_begin(const uint8_t *rom, uint32_t size, uint32_t console, recore_ra_link_reader reader);
 void recore_ra_link_end(void);
 
 /* recore_ext_mic.c: 0 when the artifact has no microphone */

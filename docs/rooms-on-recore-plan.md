@@ -102,6 +102,8 @@ Phases 0 to 5 there. It delivers F1 to F4 as the first users of them. New identi
 `recore-gba-link-1`.
 
 ### P2. GB/GBC link
+Status (2026-11-08): built in `mgba_recore_5` (`docs/abi.md`, "Game Boy rooms"); equivalent to
+`mgba_gb_link` and faster; GB/GBC rooms on Recore speak link protocol 5.
 - Same `link-mgba` extension, in GB mode (the mGBA tree already has GB link scheduling:
   `e9323fb74`, `4a3a8fcc8`, `1b0970009`).
 - Single player stays on SameBoy (decision in `waves-2-5-plan.md`). Battery saves cross between

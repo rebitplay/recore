@@ -247,10 +247,11 @@ Both return `RECORE_E_UNSUPPORTED` in artifacts without a microphone and `RECORE
 
 ## Link extension `link-mgba`
 
-2 to 4 GBAs linked by cable in one instance (with `multi`). Built into artifacts whose recipe
-defines `RECORE_EXT_LINK_MGBA` and names `recore_ext_link_mgba.c` in `nativeCoreSources` (that
-source is compiled with the emulator core's own make flags, so mGBA's structs match the core's
-objects); today `mgba_recore_4`. `recore_info_json` lists `"multi"` and `"link-mgba"` in
+2 to 4 GBAs linked by cable in one instance (with `multi`), or two Game Boy / Game Boy Color
+consoles (build 5; see "Game Boy rooms" below). Built into artifacts whose recipe defines
+`RECORE_EXT_LINK_MGBA` and names `recore_ext_link_mgba.c` in `nativeCoreSources` (that source is
+compiled with the emulator core's own make flags, so mGBA's structs match the core's objects);
+today `mgba_recore_5`. `recore_info_json` lists `"multi"` and `"link-mgba"` in
 `extensions` and adds `"link": {"version": "link-mgba-2", "snapshotAbi": 3, "minPlayers": 2,
 "maxPlayers": 4}`; capability bits 32 and 34 are set. Identity: `recore-abi-1+link-mgba-2`,
 snapshot ABI 3. Additive only: no existing export, struct or behaviour of `recore-abi-1` changes,
@@ -273,7 +274,7 @@ state, its local-seat-only raster and audio, and its frame-counter RTC. Measured
 | --- | --- |
 | `const char *recore_ext_link_version(void)` | `"link-mgba-2"` (`-1` in build 3: no classic lockstep calls) |
 | `int recore_ext_link_open(uint32_t players, uint32_t local_seat)` | 2..4 seats; `local_seat` is this device's seat, or `RECORE_LINK_NO_SEAT` (`0xffffffff`, a spectator: every seat rasterized, seat 0's audio). Resets the RTC epoch to 2000-01-01 |
-| `int recore_ext_link_load(uint32_t seat, void *rom, uint32_t rom_size, const void *sram, uint32_t sram_size)` | One seat's cartridge (GBA only) and battery save. When the last seat is given, every console is created, gets its save and is reset together, in seat order (frame 0). Before that a seat may be given again (replaces it) |
+| `int recore_ext_link_load(uint32_t seat, void *rom, uint32_t rom_size, const void *sram, uint32_t sram_size)` | One seat's cartridge and battery save: GBA, or GB/GBC in a 2-seat session; every seat of a session is the same platform (`RECORE_E_ARGUMENT` otherwise). When the last seat is given, every console is created, gets its save and is reset together, in seat order (frame 0). Before that a seat may be given again (replaces it) |
 | `int recore_ext_link_close(void)` | Frees every console, the ring and the ROMs |
 | `int recore_ext_link_set_rtc_epoch(uint64_t epoch_ms)` | The cartridge clock at frame 0, ms since 1970 UTC (≤ 0: 2000-01-01). It advances with each console's frame counter (mGBA's fake-epoch RTC) and is read as UTC on every device, never the wall clock. Carried in snapshots |
 | `int recore_ext_link_render_mask(uint32_t mask)` | Seats rasterized besides the local one (spectator views, a screen grid); bit n = seat n. A seat switched on later may show a frame of renderer history from before; emulation is unaffected |
@@ -293,6 +294,30 @@ state, its local-seat-only raster and audio, and its frame-counter RTC. Measured
 While a session is started, `recore_av()` describes it (240x160, the GBA's 59.7275 fps and the
 local seat's audio rate, `changed` set) and audio comes through `recore_audio_available/read/
 buffer/clear` as in single player. Loading a snapshot or slot clears queued audio.
+
+### Game Boy rooms
+
+Build 5 runs two GB/GBC consoles when the seats' cartridges are Game Boy ROMs. The runtime is
+`mgba_dual`'s GB link (`mgba_gb_link_libretro`, the GB/GBC room core before Recore), unchanged:
+mGBA's node-based GB SIO lockstep, whose mLockstep callbacks this frontend implements with an
+exact cycle ledger measured off each console's clock, the one-frame parity cap on the slave, the
+starved-slave wake and the between-frame node heal (HALT fast-forward clock warps). The model is
+resolved from the cartridge (CGB carts run as CGB, SGB-flagged carts as DMG, never SGB).
+
+- Frames are 160x144 RGB565, tight rows (pitch 320); `recore_av()` reports 160x144, the GB's
+  59.7275 fps and 131072 Hz audio. Only the audio seat's sound is kept.
+- Saves are the battery RAM followed, once the game latches it, by mGBA's 48-byte cartridge clock
+  footer (MBC3), as `mgba_gb_link` exported them.
+- No whole-link snapshots or ring: `recore_ext_link_state_size` and `_state_hash` answer 0,
+  `_state_load` and `_slots_configure` `RECORE_E_UNSUPPORTED` (GB rooms have no recovery points,
+  spectators or replays). Detach, reset, seat hashes, memory reads and the audio seat work as for
+  GBA. RetroAchievements use the GB or GBC console (rcheevos 4 / 6), with rcheevos' fixed banks:
+  cartridge RAM bank 0 at `$A000`, work RAM bank 1 at `$D000`, banks 2-7 at `$10000`, cartridge
+  RAM banks 1-15 at `$16000`.
+- Measured against `mgba_gb_link` (`mgba-gb-link-3`, the production artifact): identical consoles
+  (every seat's savestate), local-seat audio, picture and battery save on the same inputs over 3600
+  frames for generated link cartridges, Pokémon Gold, Link's Awakening and Metal Gear Solid, and
+  7-10% less time per frame (`tests/wasm/mgba-gb-link.test.mjs`).
 
 ### Whole-link snapshots and the ring
 

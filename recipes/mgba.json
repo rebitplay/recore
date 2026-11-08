@@ -1,12 +1,12 @@
 {
     "emulatorCore": "mgba",
-    "build": 4,
+    "build": 5,
     "system": "game-boy-advance",
     "source": {
         "repository": "https://github.com/rebitplay/mgba_dual.git",
-        "commit": "d881a25f90cd04b2ed5e0ce8db7854341d4dde01",
+        "commit": "2636d8038642ccb10135fbb5fd868b0f6796f0b9",
         "checkout": "../mgba_recore_link_p1",
-        "note": "The reviewed recore-link branch of rebitplay/mgba_dual: c758314 plus the ordered GBA SIO/link and rollback emulation series through gba-link-rollback-13. Build 2 linked only Makefile.libretro; build 3 adds Recore's link-mgba extension (native/src/recore_ext_link_mgba.c, the ported rebit/emscripten/src/mgba_link_rollback.c of build 13) over the same core objects."
+        "note": "The reviewed recore-link branch of rebitplay/mgba_dual: c758314 plus the ordered GBA SIO/link and rollback emulation series through gba-link-rollback-13. Build 2 linked only Makefile.libretro; build 3 adds Recore's link-mgba extension (native/src/recore_ext_link_mgba.c, the ported rebit/emscripten/src/mgba_link_rollback.c of build 13) over the same core objects; build 5 adds the GB SIO lockstep (src/gb/sio/lockstep.c) to the libretro make, for GB/GBC rooms."
     },
     "patches": [
         {
@@ -48,6 +48,7 @@
         "recore_ext_link_mgba.c"
     ],
     "notes": [
+        "Build 5 (2026-11-08): GB/GBC rooms in link-mgba (two consoles, mgba_dual's GB link scheduler unchanged; equivalent to mgba_gb_link over 3600 frames and 7-10% faster). The mGBA checkout adds src/gb/sio/lockstep.c to the libretro make. GBA link and single player are unchanged (the gba-link-rollback-13 equivalence tests pass); version stays link-mgba-2, snapshot ABI 3.",
         "Build 4 (2026-11-08): link-mgba-2 for classic lockstep rooms: recore_ext_link_detach (a seat leaves a running session and the others keep playing, as mgba_dual), recore_ext_link_attached, recore_ext_link_read_memory, recore_ext_link_reset and recore_ext_link_seat_hash. Whole-link snapshots of a session with a seat gone keep that seat's place zeroed and record the seats in attachedMask (snapshot ABI 3, same layout when every seat is present). Single player is unchanged.",
         "Build 3 (2026-11-07): the link-mgba extension (with multi) for 2-4 linked GBAs in one instance, built from the same mGBA objects as single player (decision 0004). It ports build 13's whole-link runtime (canonical snapshots, the lazily hashed ring, local-seat-only raster and audio, replay flag, link-mode barrier coalescing, PSG/VBlank/DMA/FIFO auxiliary state, save bytes in snapshots, frame-counter RTC) to Recore's conventions; snapshot ABI 3 keeps ABI 2's layout and save-in-snapshot rule. Single player is unchanged from build 2: the RTC patch is inert unless the extension sets GBA.rtcUtc.",
         "nativeTest: the native build tools/test-native.sh tests the extension against (gcc, platform=unix)."

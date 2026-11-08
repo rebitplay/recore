@@ -198,9 +198,10 @@ RECORE_API void recore_event_pop(void);
 RECORE_API int recore_ext_mic_push(const int16_t *pcm, uint32_t frames);
 RECORE_API int recore_ext_mic_set_active(uint32_t active);
 
-/* ---- GBA link cable extension `link-mgba` (with `multi`; RECORE_CAP_EXT_LINK_MGBA) ----
- * 2 to 4 GBAs linked by cable in this instance, through mGBA's SIO lockstep coordinator, outside the
- * libretro single-player path (docs/abi.md, "Link extension `link-mgba`"). Single-threaded: call
+/* ---- Link cable extension `link-mgba` (with `multi`; RECORE_CAP_EXT_LINK_MGBA) ----
+ * 2 to 4 GBAs linked by cable in this instance, through mGBA's SIO lockstep coordinator, or two Game
+ * Boy / Game Boy Color consoles through mGBA's GB SIO lockstep (build 5), outside the libretro
+ * single-player path (docs/abi.md, "Link extension `link-mgba`"). Single-threaded: call
  * between frames, from the thread that runs the module. Not while single-player content is loaded,
  * and recore_load_game / recore_load_no_game return RECORE_E_STATE while a link session is open.
  * Artifacts without the extension return RECORE_E_UNSUPPORTED (or 0 / NULL / RECORE_LINK_FRAME_NONE).

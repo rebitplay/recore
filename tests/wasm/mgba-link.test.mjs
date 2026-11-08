@@ -17,7 +17,7 @@
  *     "-DCMAKE_C_FLAGS=-DCOLOR_16_BIT -DCOLOR_5_6_5" && emmake cmake --build <dir>   (output in <dir>/dist)
  */
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -40,7 +40,8 @@ import {
 } from './mgba-link.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const build = process.env.RECORE_MGBA_BUILD || '3';
+// the recipe's current build (RECORE_MGBA_BUILD tests another one)
+const build = process.env.RECORE_MGBA_BUILD || String(JSON.parse(readFileSync(path.join(root, 'recipes/mgba.json'), 'utf8')).build);
 const artifact = path.join(root, `build/out/mgba_recore_${build}.js`);
 const haveArtifact = existsSync(artifact);
 const fireRed = haveArtifact ? fixtureGame(246) : null;

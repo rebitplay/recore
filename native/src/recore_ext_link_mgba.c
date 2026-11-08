@@ -14,9 +14,15 @@
  *   - the ring of private slots with lazy hash finalization;
  *   - only the local seat rasterized and only its audio produced, during normal and replay frames;
  *   - the RTC from a fake epoch advanced by the frame counter, read as UTC.
- * Differences, all at the entry points: GBA only (the old GB branch is not here), the ROM is
- * owned instead of copied, seats load one call each and start together, audio goes to Recore's
- * audio ring, frames are described by recore_frame_info, and results are RECORE_E_* codes.
+ * Differences, all at the entry points: the ROM is owned instead of copied, seats load one call
+ * each and start together, audio goes to Recore's audio ring, frames are described by
+ * recore_frame_info, and results are RECORE_E_* codes.
+ *
+ * Game Boy / Game Boy Color rooms (two consoles) run mgba_dual's GB link unchanged: mGBA's
+ * node-based GB SIO lockstep with this frontend's exact cycle ledger, the frame-parity cap, the
+ * starved-slave wake and the between-frame node heal. They have no whole-link snapshots or slot
+ * ring (GB rooms have no recovery points, spectators or replays): those calls answer
+ * RECORE_E_UNSUPPORTED or 0.
  *
  * Built only into artifacts whose recipe defines RECORE_EXT_LINK_MGBA; it is then compiled with
  * the emulator core's own make flags so the mGBA structs match the core's objects. Without it,
@@ -36,6 +42,10 @@
 #include <mgba/internal/gba/io.h>
 #include <mgba/internal/gba/serialize.h>
 #include <mgba/internal/gba/sio/lockstep.h>
+#include <mgba/gb/interface.h>
+#include <mgba/internal/gb/gb.h>
+#include <mgba/internal/gb/sio.h>
+#include <mgba/internal/gb/sio/lockstep.h>
 #include <mgba-util/audio-buffer.h>
 #include <mgba-util/hash.h>
 #include <mgba-util/vfs.h>
@@ -55,6 +65,16 @@
 #define TRANSFER_ASSIST_PASSES 1024
 #define AUDIO_BUFFER_SAMPLES 4096
 #define AUDIO_READ_MAX_SAMPLES 4096
+/* Game Boy / Game Boy Color rooms (mgba_dual's GB link, two consoles only) */
+#define GB_LINK_WIDTH 160
+#define GB_LINK_HEIGHT 144
+/* SGB video is 256x224; the model policy forces DMG/CGB, but the buffer holds a stray SGB frame */
+#define GB_VIDEO_BUFFER_PIXELS (256 * 224)
+#define GB_VIDEO_STRIDE GB_LINK_WIDTH
+/* GB audio runs at 131072 Hz (about 2194 frames a video frame) */
+#define GB_AUDIO_BUFFER_SAMPLES 8192
+/* Upper bound on a plausible single GB ledger accounting step (a few double-speed frames) */
+#define GB_LEDGER_MAX_STEP (1 << 20)
 #define RENDER_ALL_PLAYERS -1
 #define DEFAULT_RTC_EPOCH_MS 946684800000LL
 #define REBIT_ROLLBACK_MAGIC 0x52424741U /* RBGA */
@@ -211,6 +231,13 @@ struct DemoPlayer {
 	bool loaded;
 	bool configReady;
 	bool renderVideo;
+	/* GB rooms: mGBA's node-based GB lockstep and this frontend's cycle ledger */
+	struct GBSIOLockstepNode gbNode;
+	int32_t gbCyclesPosted;
+	int32_t gbCyclesShadow;
+	int32_t gbClockAnchor;
+	unsigned gbWaitMask;
+	bool gbAttached;
 };
 
 struct DemoSession {
@@ -226,6 +253,8 @@ struct DemoSession {
 	int audioPlayer;
 	bool loaded;
 	bool coordinatorReady;
+	struct GBSIOLockstep gbLockstep;
+	bool gbLockstepReady;
 };
 
 /* Seats given to recore_ext_link_load before the session starts */
@@ -234,6 +263,7 @@ struct LinkPending {
 	uint32_t romSize;
 	uint8_t* sram;
 	uint32_t sramSize;
+	enum mPlatform platform;
 	bool given;
 };
 
@@ -329,9 +359,302 @@ static void _playerIdChanged(struct mLockstepUser* user, int id) {
 	_demoUser(user)->requestedId = id;
 }
 
+static bool _isGbSession(void) {
+	return gSession.platform == mPLATFORM_GB;
+}
+
+/* ---- Game Boy / Game Boy Color rooms ----
+ * mgba_dual's GB link, unchanged: GB uses mGBA's older node-based lockstep API, which delegates
+ * scheduling to these mLockstep callbacks. The Qt frontend implements them with thread blocking
+ * (MultiplayerController.cpp); here the DemoUser sleeping flag stands in for the thread state and
+ * the frame loop's round-robin honors it. Node ids are NOT stable per seat: whichever GB claims
+ * master swaps itself to node id 0 (GBSIOLockstepNodeWriteSC), so players are always resolved by
+ * their node's current id. */
+
+static struct DemoPlayer* _gbPlayerByNodeId(int id) {
+	for (int i = 0; i < _activePlayerCount(); ++i) {
+		struct DemoPlayer* player = &gSession.players[i];
+		if (player->loaded && player->core && player->gbAttached && player->gbNode.id == id) {
+			return player;
+		}
+	}
+	return NULL;
+}
+
+// The cycle amounts the lockstep driver passes to addCycles/useCycles are derived from its event
+// scheduling windows, which drop "late" cycles a few at a time. Measuring elapsed cycles straight
+// off each core's emulated clock makes the credit/consume ledger exact, which the frame-locked
+// round-robin depends on. The GB timing clock can jump by ~2^31 in one observation (halt
+// fast-forward paths and core resets rebase it), so any implausible delta is treated as zero
+// progress and the anchor re-seated. gGbClockWarped flags that this observation was a warp.
+static bool gGbClockWarped;
+
+static int32_t _gbTakeElapsed(struct DemoPlayer* player) {
+	struct GB* gb = (struct GB*) player->core->board;
+	int32_t now = mTimingCurrentTime(&gb->timing);
+	int64_t elapsed = (int64_t) now - (int64_t) player->gbClockAnchor;
+	player->gbClockAnchor = now;
+	gGbClockWarped = elapsed < 0 || elapsed > GB_LEDGER_MAX_STEP;
+	if (gGbClockWarped) {
+		return 0;
+	}
+	return (int32_t) elapsed;
+}
+
+static bool _gbSignal(struct mLockstep* lockstep, unsigned mask) {
+	(void) lockstep;
+	struct DemoPlayer* master = _gbPlayerByNodeId(0);
+	if (!master) {
+		return false;
+	}
+	master->gbWaitMask &= ~mask;
+	if (!master->gbWaitMask && master->user.sleeping) {
+		master->user.sleeping = false;
+		return true;
+	}
+	return false;
+}
+
+static bool _gbWait(struct mLockstep* lockstep, unsigned mask) {
+	(void) lockstep;
+	struct DemoPlayer* master = _gbPlayerByNodeId(0);
+	if (!master) {
+		return true;
+	}
+	master->gbWaitMask |= mask;
+	master->user.sleeping = true;
+	// _masterUpdate aborts if wait() reports failure; sleeping is always honored by the run loop,
+	// so waiting never fails here.
+	return true;
+}
+
+static void _gbAddCycles(struct mLockstep* lockstep, int id, int32_t cycles) {
+	(void) lockstep;
+	if (cycles < 0) {
+		return;
+	}
+	// Deviations from the Qt frontend (which tolerates loose pacing because its threads are
+	// throttled in real time): the slave's idle self-credit (id != 0) is ignored, and the
+	// master's credit is measured off its emulated clock instead of the driver-supplied window.
+	// The slave is funded exclusively by the master's actual progress, cycle-locking the pair.
+	if (id == 0) {
+		struct DemoPlayer* master = _gbPlayerByNodeId(0);
+		struct DemoPlayer* slave = _gbPlayerByNodeId(1);
+		if (!master || !slave) {
+			return;
+		}
+		int32_t credit = _gbTakeElapsed(master);
+		slave->gbCyclesPosted += credit;
+		// Cap the pooled budget. The slave's transfer-signal point sits at budget exhaustion, so
+		// an unbounded pool can push it several frames out and deadlock against the frame-parity
+		// cap. The cap is derived from deterministic emulated state, so both clients agree on it.
+		if (slave->gbCyclesPosted > 4096) {
+			slave->gbCyclesPosted = 4096;
+		}
+		slave->gbCyclesShadow = slave->gbCyclesPosted;
+		slave->user.sleeping = false;
+	}
+}
+
+static int32_t _gbUseCycles(struct mLockstep* lockstep, int id, int32_t cycles) {
+	(void) lockstep;
+	(void) cycles;
+	struct DemoPlayer* player = _gbPlayerByNodeId(id);
+	if (!player) {
+		return 0;
+	}
+	int32_t consumed = _gbTakeElapsed(player);
+	bool warped = gGbClockWarped;
+	player->gbCyclesPosted -= consumed;
+	if (player->gbCyclesPosted <= 0) {
+		// Floor the ledger: consumption beyond funding is accounting noise from clock warps.
+		player->gbCyclesPosted = 0;
+		// An idle link must not put the slave to sleep (it keeps running until its video frame
+		// completes); active transfers still need the exact budget-exhaustion brake.
+		bool transferActive = gSession.gbLockstepReady && gSession.gbLockstep.d.transferActive != TRANSFER_IDLE;
+		player->user.sleeping = transferActive && !warped;
+	}
+	player->gbCyclesShadow = player->gbCyclesPosted;
+	// The return value is the node's reschedule distance: a small positive boundary so SM83Run can
+	// yield; idle links use the normal 512-cycle cadence. Never apply the transfer brake during a
+	// clock warp, where rescheduling from cyclesLate can wrap.
+	if (player->gbCyclesPosted <= 0) {
+		bool transferActive = gSession.gbLockstepReady && gSession.gbLockstep.d.transferActive != TRANSFER_IDLE;
+		if (transferActive && !warped) {
+			// A zero-distance SIO event cannot yield cleanly from a HALTed SM83 core. Loan exactly
+			// one machine cycle (8 clocks normally, 4 in double-speed mode) so the slave can reach
+			// and signal the next boundary without running ahead of the transfer.
+			struct GB* gb = (struct GB*) player->core->board;
+			player->gbCyclesPosted = 4 * (2 - gb->doubleSpeed);
+			player->gbCyclesShadow = player->gbCyclesPosted;
+			return player->gbCyclesPosted;
+		}
+		return 512;
+	}
+	if (player->gbCyclesPosted > GB_LEDGER_MAX_STEP) {
+		return GB_LEDGER_MAX_STEP;
+	}
+	return player->gbCyclesPosted;
+}
+
+static int32_t _gbUnusedCycles(struct mLockstep* lockstep, int id) {
+	(void) lockstep;
+	struct DemoPlayer* player = _gbPlayerByNodeId(id);
+	if (!player) {
+		return 0;
+	}
+	return player->gbCyclesPosted;
+}
+
+static void _gbUnload(struct mLockstep* lockstep, int id) {
+	if (id) {
+		struct DemoPlayer* player = _gbPlayerByNodeId(id);
+		if (player) {
+			player->gbCyclesPosted = 0;
+			player->gbCyclesShadow = 0;
+		}
+		struct DemoPlayer* master = _gbPlayerByNodeId(0);
+		if (master) {
+			master->gbWaitMask &= ~(1u << id);
+			if (!master->gbWaitMask) {
+				master->user.sleeping = false;
+			}
+		}
+	} else {
+		struct GBSIOLockstep* gbLockstep = (struct GBSIOLockstep*) lockstep;
+		int32_t masterEventDiff = gbLockstep->players[0] ? gbLockstep->players[0]->eventDiff : 0;
+		for (int i = 1; i < lockstep->attached; ++i) {
+			struct DemoPlayer* player = _gbPlayerByNodeId(i);
+			if (!player) {
+				continue;
+			}
+			player->gbCyclesPosted += masterEventDiff;
+			player->gbCyclesShadow = player->gbCyclesPosted;
+			if (player->user.sleeping) {
+				player->gbNode.nextEvent += player->gbCyclesPosted;
+			}
+			player->user.sleeping = false;
+		}
+	}
+}
+
+static void _gbLockstepInit(void) {
+	mLockstepInit(&gSession.gbLockstep.d);
+	gSession.gbLockstep.d.signal = _gbSignal;
+	gSession.gbLockstep.d.wait = _gbWait;
+	gSession.gbLockstep.d.addCycles = _gbAddCycles;
+	gSession.gbLockstep.d.useCycles = _gbUseCycles;
+	gSession.gbLockstep.d.unusedCycles = _gbUnusedCycles;
+	gSession.gbLockstep.d.unload = _gbUnload;
+	GBSIOLockstepInit(&gSession.gbLockstep);
+	gSession.gbLockstepReady = true;
+}
+
+static void _gbDetachPlayer(struct DemoPlayer* player) {
+	if (!player->gbAttached) {
+		return;
+	}
+	if (player->core) {
+		GBSIOSetDriver(&((struct GB*) player->core->board)->sio, NULL);
+	}
+	GBSIOLockstepDetachNode(&gSession.gbLockstep, &player->gbNode);
+	player->gbAttached = false;
+}
+
+// While the master is blocked in wait() it cannot post credits, so a slave whose budget ran dry
+// would sleep forever: wake any slave the master is waiting on so it can reach its signal point.
+static void _gbWakeStarvedSlaves(void) {
+	if (!gSession.gbLockstepReady) {
+		return;
+	}
+	struct DemoPlayer* master = _gbPlayerByNodeId(0);
+	if (!master || !master->user.sleeping || !master->gbWaitMask) {
+		return;
+	}
+	for (int i = 0; i < _activePlayerCount(); ++i) {
+		struct DemoPlayer* player = &gSession.players[i];
+		if (player == master || !player->gbAttached) {
+			continue;
+		}
+		if (master->gbWaitMask & (1u << player->gbNode.id)) {
+			player->user.sleeping = false;
+		}
+	}
+}
+
+// Pokemon Gold (and other HALT-heavy games) can process timing events while the CPU's relative
+// clock is transiently INT_MAX (halt fast-forward). A SIO node event handled during such a warp
+// gets rescheduled ~2^31 cycles in the future with a wrecked ledger, permanently detaching that
+// player from the link. Both sides of the warp are deterministic, so healing between frames (when
+// the clock is sane again) is deterministic too.
+static void _gbHealNodes(void) {
+	if (!gSession.gbLockstepReady) {
+		return;
+	}
+	for (int i = 0; i < _activePlayerCount(); ++i) {
+		struct DemoPlayer* player = &gSession.players[i];
+		if (!_isAttachedPlayer(i) || !player->gbAttached) {
+			continue;
+		}
+		struct GBSIOLockstepNode* node = &player->gbNode;
+		if (node->nextEvent > -GB_LEDGER_MAX_STEP && node->nextEvent < GB_LEDGER_MAX_STEP &&
+		    node->eventDiff > -GB_LEDGER_MAX_STEP && node->eventDiff < GB_LEDGER_MAX_STEP) {
+			continue;
+		}
+		struct GB* gb = (struct GB*) player->core->board;
+		node->nextEvent = 0;
+		node->eventDiff = 0;
+		player->gbCyclesPosted = 0;
+		player->gbCyclesShadow = 0;
+		player->gbWaitMask = 0;
+		player->gbClockAnchor = mTimingCurrentTime(&gb->timing);
+		player->user.sleeping = false;
+		mTimingDeschedule(&gb->timing, &node->event);
+		mTimingSchedule(&gb->timing, &node->event, 0);
+	}
+}
+
+static void _gbAttachPlayer(struct DemoPlayer* player) {
+	player->gbCyclesPosted = 0;
+	player->gbCyclesShadow = 0;
+	player->gbWaitMask = 0;
+	player->gbClockAnchor = mTimingCurrentTime(&((struct GB*) player->core->board)->timing);
+	GBSIOLockstepNodeCreate(&player->gbNode);
+	GBSIOLockstepAttachNode(&gSession.gbLockstep, &player->gbNode);
+	GBSIOSetDriver(&((struct GB*) player->core->board)->sio, &player->gbNode.d);
+	player->gbAttached = true;
+}
+
+/* A room reset re-runs each GB's SIO driver deinit/init pair, whose unload callback mutates the
+ * cycle bookkeeping; restore a clean idle lockstep once every console has been reset. */
+static void _gbResetLedger(void) {
+	if (!gSession.gbLockstepReady) {
+		return;
+	}
+	gSession.gbLockstep.d.transferActive = TRANSFER_IDLE;
+	gSession.gbLockstep.pendingSB[0] = 0xFF;
+	gSession.gbLockstep.pendingSB[1] = 0xFF;
+	gSession.gbLockstep.masterClaimed = false;
+	for (int i = 0; i < _activePlayerCount(); ++i) {
+		if (!_isAttachedPlayer(i)) {
+			continue;
+		}
+		struct DemoPlayer* player = &gSession.players[i];
+		player->gbCyclesPosted = 0;
+		player->gbCyclesShadow = 0;
+		player->gbWaitMask = 0;
+		player->gbClockAnchor = mTimingCurrentTime(&((struct GB*) player->core->board)->timing);
+		player->user.sleeping = false;
+	}
+}
+
 static void _clearPlayer(struct DemoPlayer* player) {
 	if (player->core) {
-		player->core->setPeripheral(player->core, mPERIPH_GBA_LINK_PORT, NULL);
+		if (_isGbSession()) {
+			_gbDetachPlayer(player);
+		} else {
+			player->core->setPeripheral(player->core, mPERIPH_GBA_LINK_PORT, NULL);
+		}
 		player->core->unloadROM(player->core);
 		if (player->configReady) {
 			mCoreConfigDeinit(&player->core->config);
@@ -375,6 +698,16 @@ static struct GBASIOLockstepPlayer* _linkPlayerForSlot(int slot) {
 }
 
 static bool _linkTransferPending(void) {
+	if (_isGbSession()) {
+		if (!gSession.gbLockstepReady) {
+			return false;
+		}
+		if (gSession.gbLockstep.d.transferActive != TRANSFER_IDLE) {
+			return true;
+		}
+		struct DemoPlayer* master = _gbPlayerByNodeId(0);
+		return master && master->gbWaitMask != 0;
+	}
 	if (!gSession.coordinatorReady || (!gSession.coordinator.transferActive && !gSession.coordinator.pendingTransferStart)) {
 		return false;
 	}
@@ -391,6 +724,32 @@ static bool _linkTransferPending(void) {
 }
 
 static bool _linkPlayerCanDrainTransfer(int slot) {
+	if (_isGbSession()) {
+		if (!gSession.gbLockstepReady || !_isAttachedPlayer(slot)) {
+			return false;
+		}
+		struct DemoPlayer* player = &gSession.players[slot];
+		if (!player->gbAttached || player->user.sleeping) {
+			return false;
+		}
+		struct DemoPlayer* master = _gbPlayerByNodeId(0);
+		if (!master) {
+			return false;
+		}
+		if (player == master) {
+			// The master may run extra passes only to feed cycles to a starved slave. No
+			// frame-parity cap here: the slave is funded exclusively by the master's clock.
+			struct DemoPlayer* slave = _gbPlayerByNodeId(1);
+			return slave && slave->user.sleeping;
+		}
+		// A slave may run extra passes only while the master is blocked waiting on its signal,
+		// and never more than one frame ahead of the master. This parity cap bounds lockstep skew.
+		int32_t lead = (int32_t) (player->core->frameCounter(player->core) - master->core->frameCounter(master->core));
+		if (lead > 1) {
+			return false;
+		}
+		return master->user.sleeping && (master->gbWaitMask & (1u << player->gbNode.id)) != 0;
+	}
 	if (!gSession.coordinatorReady || (!gSession.coordinator.transferActive && !gSession.coordinator.pendingTransferStart)) {
 		return false;
 	}
@@ -488,8 +847,10 @@ static bool _initPlayer(int id, const uint8_t* sram, int sramSize) {
 	}
 	/* Recore: the fake-epoch RTC is read as UTC on every device (build 13 compiled its mGBA with
 	   REBIT_DETERMINISTIC_RTC; this artifact shares its objects with single player, which keeps
-	   local time) */
-	((struct GBA*) player->core->board)->rtcUtc = true;
+	   local time). A GB cartridge clock (MBC3) counts Unix seconds and has no time zone. */
+	if (!_isGbSession()) {
+		((struct GBA*) player->core->board)->rtcUtc = true;
+	}
 
 	mCoreInitConfig(player->core, "mgba-web-link");
 	mCoreConfigSetDefaultIntValue(&player->core->config, "skipBios", true);
@@ -497,6 +858,9 @@ static bool _initPlayer(int id, const uint8_t* sram, int sramSize) {
 	mCoreConfigSetDefaultIntValue(&player->core->config, "mute", false);
 	mCoreConfigSetDefaultIntValue(&player->core->config, "volume", 0x100);
 	mCoreConfigSetDefaultValue(&player->core->config, "idleOptimization", "remove");
+	if (_isGbSession()) {
+		mCoreConfigSetDefaultIntValue(&player->core->config, "sgb.borders", 0);
+	}
 	mCoreLoadConfig(player->core);
 	mCoreConfigSetIntValue(&player->core->config, "mute", false);
 	mCoreConfigSetIntValue(&player->core->config, "volume", 0x100);
@@ -509,13 +873,14 @@ static bool _initPlayer(int id, const uint8_t* sram, int sramSize) {
 
 	player->renderVideo = _shouldRenderPlayer(id);
 	if (player->renderVideo) {
-		player->video = calloc(VIDEO_STRIDE * GBA_HEIGHT, sizeof(mColor));
+		const bool gb = _isGbSession();
+		player->video = calloc(gb ? GB_VIDEO_BUFFER_PIXELS : VIDEO_STRIDE * GBA_HEIGHT, sizeof(mColor));
 		if (!player->video) {
 			return false;
 		}
-		player->core->setVideoBuffer(player->core, player->video, VIDEO_STRIDE);
+		player->core->setVideoBuffer(player->core, player->video, gb ? GB_VIDEO_STRIDE : VIDEO_STRIDE);
 	}
-	player->core->setAudioBufferSize(player->core, AUDIO_BUFFER_SAMPLES);
+	player->core->setAudioBufferSize(player->core, _isGbSession() ? GB_AUDIO_BUFFER_SAMPLES : AUDIO_BUFFER_SAMPLES);
 
 	struct VFile* rom = VFileFromConstMemory(player->rom, player->romSize);
 	if (!rom || !player->core->loadROM(player->core, rom)) {
@@ -525,12 +890,27 @@ static bool _initPlayer(int id, const uint8_t* sram, int sramSize) {
 		return false;
 	}
 
+	if (_isGbSession()) {
+		// Resolve the model from cart flags now so the choice is deterministic across clients, and
+		// never run SGB (256x224 video, different timing). CGB carts stay CGB; SGB-flagged carts
+		// (Pokemon Red/Blue) run as DMG. GBDetectModel checks CGB support before SGB, so an SGB
+		// result never carries the CGB bit.
+		struct GB* gb = (struct GB*) player->core->board;
+		GBDetectModel(gb);
+		if (gb->model & GB_MODEL_SGB) {
+			gb->model = GB_MODEL_DMG;
+		}
+	}
+
 	if (!_loadPlayerSave(player, sram, sramSize)) {
 		return false;
 	}
-	player->savedataCapacity = _rollbackSavedataCapacity(player);
-	if (!player->savedataCapacity && ((struct GBA*) player->core->board)->memory.savedata.type != GBA_SAVEDATA_FORCE_NONE) {
-		return false;
+	if (!_isGbSession()) {
+		/* whole-link snapshots carry each GBA cartridge's save bytes (GB rooms have no snapshots) */
+		player->savedataCapacity = _rollbackSavedataCapacity(player);
+		if (!player->savedataCapacity && ((struct GBA*) player->core->board)->memory.savedata.type != GBA_SAVEDATA_FORCE_NONE) {
+			return false;
+		}
 	}
 	_applyRtcEpoch(player);
 
@@ -541,9 +921,13 @@ static bool _initPlayer(int id, const uint8_t* sram, int sramSize) {
 	player->user.d.playerIdChanged = _playerIdChanged;
 	player->user.requestedId = id;
 
-	GBASIOLockstepDriverCreate(&player->link, &player->user.d);
-	GBASIOLockstepCoordinatorAttach(&gSession.coordinator, &player->link);
-	player->core->setPeripheral(player->core, mPERIPH_GBA_LINK_PORT, &player->link.d);
+	if (_isGbSession()) {
+		_gbAttachPlayer(player);
+	} else {
+		GBASIOLockstepDriverCreate(&player->link, &player->user.d);
+		GBASIOLockstepCoordinatorAttach(&gSession.coordinator, &player->link);
+		player->core->setPeripheral(player->core, mPERIPH_GBA_LINK_PORT, &player->link.d);
+	}
 	player->loaded = true;
 	return true;
 }
@@ -558,14 +942,15 @@ static enum mPlatform _detectPlatform(const uint8_t* data, uint32_t size) {
 	return platform;
 }
 
-/* Build 13's _loadGameMulti, for seats whose content is already validated as GBA. */
-static bool _startSession(int playerCount, int visiblePlayer) {
+/* Build 13's _loadGameMulti (mgba_dual's for GB), for seats whose content is already validated as
+ * one platform. */
+static bool _startSession(enum mPlatform platform, int playerCount, int visiblePlayer) {
 	mLogSetDefaultLogger(&gLogger);
 	mLogSetThreadLogger(&gLogger);
 	_destroySession();
-	gSession.platform = mPLATFORM_GBA;
-	gSession.width = GBA_WIDTH;
-	gSession.height = GBA_HEIGHT;
+	gSession.platform = platform;
+	gSession.width = platform == mPLATFORM_GB ? GB_LINK_WIDTH : GBA_WIDTH;
+	gSession.height = platform == mPLATFORM_GB ? GB_LINK_HEIGHT : GBA_HEIGHT;
 	gSession.playerCount = playerCount;
 	gSession.visiblePlayer = visiblePlayer;
 	gSession.audioPlayer = visiblePlayer == RENDER_ALL_PLAYERS ? 0 : visiblePlayer;
@@ -575,8 +960,12 @@ static bool _startSession(int playerCount, int visiblePlayer) {
 		gSession.players[i].romSize = gPending[i].romSize;
 	}
 
-	GBASIOLockstepCoordinatorInit(&gSession.coordinator);
-	gSession.coordinatorReady = true;
+	if (platform == mPLATFORM_GB) {
+		_gbLockstepInit();
+	} else {
+		GBASIOLockstepCoordinatorInit(&gSession.coordinator);
+		gSession.coordinatorReady = true;
+	}
 
 	for (int i = 0; i < playerCount; ++i) {
 		if (!_initPlayer(i, gPending[i].sram, (int) gPending[i].sramSize)) {
@@ -1202,9 +1591,15 @@ static bool _rollbackWriteSnapshot(uint8_t* data, uint32_t stateSize, uint32_t f
 }
 
 static void _rollbackFinalizeFrameOutput(void) {
-	if (!(gRollback.outputFlags & REBIT_ROLLBACK_OUTPUT_AUDIO)) {
+	/* GB audio has no output switch: every console mixes, and only the audio seat's is kept */
+	const bool gb = _isGbSession();
+	const int audioPlayer = _audioPlayer();
+	if (gb || !(gRollback.outputFlags & REBIT_ROLLBACK_OUTPUT_AUDIO)) {
 		for (int i = 0; i < _activePlayerCount(); ++i) {
 			if (!_isAttachedPlayer(i)) {
+				continue;
+			}
+			if (gb && (gRollback.outputFlags & REBIT_ROLLBACK_OUTPUT_AUDIO) && i == audioPlayer) {
 				continue;
 			}
 			struct mAudioBuffer* buffer = gSession.players[i].core->getAudioBuffer(gSession.players[i].core);
@@ -1235,6 +1630,11 @@ static void _rollbackPrepareFrameOutput(void) {
 		}
 		const bool renderPlayer = _renderSeat(i);
 		const int frameskipCounter = renderPlayer ? 0 : 1;
+		if (_isGbSession()) {
+			/* GB's frameskip gates only the renderer (scanlines and frame finish), not emulation */
+			((struct GB*) gSession.players[i].core->board)->video.frameskipCounter = frameskipCounter;
+			continue;
+		}
 		struct GBA* gba = (struct GBA*) gSession.players[i].core->board;
 		gba->video.frameskipCounter = frameskipCounter;
 		gba->audio.outputBufferDisabled = !(gRollback.outputFlags & REBIT_ROLLBACK_OUTPUT_AUDIO) || i != audioPlayer;
@@ -1246,6 +1646,10 @@ static int _runFrameSlices(void) {
 	if (!gSession.loaded) {
 		gRollback.lastSliceCount = 0;
 		return 0;
+	}
+
+	if (_isGbSession()) {
+		_gbHealNodes();
 	}
 
 	const int playerCount = _activePlayerCount();
@@ -1269,8 +1673,17 @@ static int _runFrameSlices(void) {
 	int transferAssistPasses = 0;
 	int maxLoops = MAX_RUN_LOOPS_PER_FRAME;
 	int maxAssistPasses = TRANSFER_ASSIST_PASSES;
+	if (_isGbSession()) {
+		// GB transfer phases can need far more fine-grained scheduler passes than GBA. The parity
+		// cap in _linkPlayerCanDrainTransfer bounds runaway instead of these counters.
+		maxLoops = MAX_RUN_LOOPS_PER_FRAME * 4;
+		maxAssistPasses = maxLoops;
+	}
 	while (loops < maxLoops) {
 		bool ran = false;
+		if (_isGbSession()) {
+			_gbWakeStarvedSlaves();
+		}
 		for (int i = 0; i < playerCount; ++i) {
 			if (!_isAttachedPlayer(i)) {
 				continue;
@@ -1410,14 +1823,16 @@ static void _resetFrames(void) {
 
 static void _publishAv(void) {
 	struct mCore* core = gSession.players[0].core;
+	const uint32_t width = (uint32_t) gSession.width;
+	const uint32_t height = (uint32_t) gSession.height;
 	R.av.struct_size = (uint32_t) sizeof(R.av);
 	R.av.fps = (double) core->frequency(core) / (double) core->frameCycles(core);
 	R.av.sample_rate = (double) core->audioSampleRate(core);
-	R.av.base_width = GBA_WIDTH;
-	R.av.base_height = GBA_HEIGHT;
-	R.av.max_width = GBA_WIDTH;
-	R.av.max_height = GBA_HEIGHT;
-	R.av.aspect = (float) GBA_WIDTH / (float) GBA_HEIGHT;
+	R.av.base_width = width;
+	R.av.base_height = height;
+	R.av.max_width = width;
+	R.av.max_height = height;
+	R.av.aspect = (float) width / (float) height;
 	R.av.rotation = 0;
 	R.av.changed = RECORE_AV_CHANGED_GEOMETRY | RECORE_AV_CHANGED_TIMING;
 }
@@ -1469,12 +1884,58 @@ RECORE_API int recore_ext_link_open(uint32_t players, uint32_t local_seat) {
 	return RECORE_OK;
 }
 
-/* RetroAchievements' reads of the local seat's bus */
+/* rcheevos console ids */
+#define RA_CONSOLE_GB 4u
+#define RA_CONSOLE_GBA 5u
+#define RA_CONSOLE_GBC 6u
+
+static uint32_t _raConsole(enum mPlatform platform, uint32_t seat) {
+	if (platform != mPLATFORM_GB) {
+		return RA_CONSOLE_GBA;
+	}
+	const struct GB* gb = (const struct GB*) gSession.players[seat].core->board;
+	return (gb->model & GB_MODEL_CGB) ? RA_CONSOLE_GBC : RA_CONSOLE_GB;
+}
+
+/* One byte at an rcheevos GB/GBC real address. The banked regions are fixed banks, as rcheevos
+ * defines them (not whatever bank the game has paged in): $A000 cartridge RAM bank 0, $D000 work
+ * RAM bank 1, $10000-$15FFF work RAM banks 2-7 (GBC), $16000-$33FFF cartridge RAM banks 1-15. */
+static uint8_t _readGbByte(struct mCore* core, uint32_t address) {
+	const struct GB* gb = (const struct GB*) core->board;
+	uint32_t offset;
+	if (address >= 0xA000u && address < 0xC000u) {
+		offset = address - 0xA000u;
+		return gb->memory.sram && offset < gb->sramSize ? gb->memory.sram[offset] : 0;
+	}
+	if (address >= 0xC000u && address < 0xE000u) {
+		return gb->memory.wram[address - 0xC000u];
+	}
+	if (address >= 0x10000u && address < 0x16000u) {
+		offset = 0x2000u + (address - 0x10000u);
+		return offset < GB_SIZE_WORKING_RAM ? gb->memory.wram[offset] : 0;
+	}
+	if (address >= 0x16000u && address < 0x34000u) {
+		offset = 0x2000u + (address - 0x16000u);
+		return gb->memory.sram && offset < gb->sramSize ? gb->memory.sram[offset] : 0;
+	}
+	if (address <= 0xFFFFu && core->rawRead8) {
+		return (uint8_t) core->rawRead8(core, address, -1);
+	}
+	return 0;
+}
+
+/* RetroAchievements' reads of the local seat (GBA: its bus) */
 static uint32_t _readLocalSeat(uint32_t address, uint8_t *buffer, uint32_t size) {
 	if (gLocalSeat == RECORE_LINK_NO_SEAT || !_isAttachedPlayer((int) gLocalSeat)) {
 		return 0;
 	}
 	struct mCore* core = gSession.players[gLocalSeat].core;
+	if (_isGbSession()) {
+		for (uint32_t i = 0; i < size; ++i) {
+			buffer[i] = _readGbByte(core, address + i);
+		}
+		return size;
+	}
 	if (!core->rawRead8) {
 		return 0;
 	}
@@ -1496,8 +1957,14 @@ RECORE_API int recore_ext_link_load(uint32_t seat, void *rom, uint32_t rom_size,
 		}
 		return RECORE_E_STATE;
 	}
-	if (seat >= gPlayers || !rom || rom_size == 0 || (sram_size > 0 && !sram)
-			|| _detectPlatform(rom, rom_size) != mPLATFORM_GBA) {
+	/* GBA rooms take 2-4 seats; GB/GBC rooms two (GB's link and mGBA's GB lockstep are 2-player).
+	   Every seat runs the same platform. */
+	const enum mPlatform platform = rom && rom_size ? _detectPlatform(rom, rom_size) : mPLATFORM_NONE;
+	bool platformOk = platform == mPLATFORM_GBA || (platform == mPLATFORM_GB && gPlayers <= MAX_GBS);
+	for (uint32_t i = 0; i < gPlayers && platformOk; ++i) {
+		platformOk = i == seat || !gPending[i].given || gPending[i].platform == platform;
+	}
+	if (seat >= gPlayers || !rom || rom_size == 0 || (sram_size > 0 && !sram) || !platformOk) {
 		if (!shared) {
 			free(rom);
 		}
@@ -1529,6 +1996,7 @@ RECORE_API int recore_ext_link_load(uint32_t seat, void *rom, uint32_t rom_size,
 	gPending[seat].romSize = rom_size;
 	gPending[seat].sram = sram_copy;
 	gPending[seat].sramSize = sram_size;
+	gPending[seat].platform = platform;
 	gPending[seat].given = true;
 	for (uint32_t i = 0; i < gPlayers; ++i) {
 		if (!gPending[i].given) {
@@ -1537,7 +2005,7 @@ RECORE_API int recore_ext_link_load(uint32_t seat, void *rom, uint32_t rom_size,
 	}
 	/* every seat has its cartridge: start the linked consoles together, as build 13 does */
 	const int visible = gLocalSeat == RECORE_LINK_NO_SEAT ? RENDER_ALL_PLAYERS : (int) gLocalSeat;
-	if (!_startSession((int) gPlayers, visible)) {
+	if (!_startSession(platform, (int) gPlayers, visible)) {
 		_freePending();
 		mLogSetDefaultLogger(gPreviousLogger);
 		mLogSetThreadLogger(NULL);
@@ -1551,12 +2019,15 @@ RECORE_API int recore_ext_link_load(uint32_t seat, void *rom, uint32_t rom_size,
 	}
 	for (uint32_t i = 0; i < gPlayers; ++i) {
 		gFrames[i].data = (uint32_t) (uintptr_t) gSession.players[i].video;
+		gFrames[i].width = (uint32_t) gSession.width;
+		gFrames[i].height = (uint32_t) gSession.height;
+		gFrames[i].pitch = (uint32_t) ((platform == mPLATFORM_GB ? GB_VIDEO_STRIDE : VIDEO_STRIDE) * sizeof(mColor));
 	}
 	_publishAv();
 	recore_audio_reset();
 	/* RetroAchievements follow the local seat's cartridge (the ROM stays in gPending until close) */
 	if (gLocalSeat != RECORE_LINK_NO_SEAT) {
-		recore_ra_link_begin(gPending[gLocalSeat].rom, gPending[gLocalSeat].romSize, _readLocalSeat);
+		recore_ra_link_begin(gPending[gLocalSeat].rom, gPending[gLocalSeat].romSize, _raConsole(platform, gLocalSeat), _readLocalSeat);
 	}
 	return RECORE_OK;
 }
@@ -1664,7 +2135,7 @@ RECORE_API int recore_ext_link_detach(uint32_t seat) {
 		return RECORE_E_STATE;
 	}
 	struct DemoPlayer* detached = &gSession.players[seat];
-	if (detached->link.coordinator != &gSession.coordinator) {
+	if (!_isGbSession() && detached->link.coordinator != &gSession.coordinator) {
 		return RECORE_E_CORE;
 	}
 	/* mgba_dual detached the driver from the coordinator first; removing the link port then ran
@@ -1728,6 +2199,9 @@ RECORE_API int recore_ext_link_reset(void) {
 		gSession.players[i].user.sleeping = false;
 		_applyRtcEpoch(&gSession.players[i]);
 		gSession.players[i].core->reset(gSession.players[i].core);
+	}
+	if (_isGbSession()) {
+		_gbResetLedger();
 	}
 	_rollbackResetRing();
 	recore_audio_reset();
@@ -1864,6 +2338,9 @@ RECORE_API int recore_ext_link_state_load(const void *in, uint32_t size, uint32_
 	if (!gOpen || !gSession.loaded) {
 		return RECORE_E_STATE;
 	}
+	if (_isGbSession()) {
+		return RECORE_E_UNSUPPORTED; /* GB rooms have no whole-link snapshots */
+	}
 	if (!in || (gRollback.data && size != gRollback.stateSize)) {
 		_rollbackSetError(REBIT_ROLLBACK_INVALID_SNAPSHOT);
 		return RECORE_E_ARGUMENT;
@@ -1907,6 +2384,9 @@ RECORE_API uint64_t recore_ext_link_state_hash(uint64_t seed) {
 RECORE_API int recore_ext_link_slots_configure(uint32_t count) {
 	if (!gOpen || !gSession.loaded) {
 		return RECORE_E_STATE;
+	}
+	if (_isGbSession()) {
+		return RECORE_E_UNSUPPORTED; /* GB rooms have no whole-link snapshots */
 	}
 	if (count == 0) {
 		/* releases the ring; the logical frame and output state stay */
@@ -2032,6 +2512,18 @@ RECORE_API uint32_t recore_ext_link_slot_frame(uint32_t slot) {
 RECORE_API uint32_t recore_ext_link_save_size(uint32_t seat) {
 	if (!gOpen || !gSession.loaded || seat >= gPlayers || !_isAttachedPlayer((int) seat)) {
 		return 0;
+	}
+	if (_isGbSession()) {
+		/* the battery RAM and, after it, a cartridge clock's state (mGBA's savedataClone layout) */
+		const struct GB* gb = (const struct GB*) gSession.players[seat].core->board;
+		size_t size = gb->sramSize;
+		if (gb->sramVf) {
+			const size_t vfSize = (size_t) gb->sramVf->size(gb->sramVf);
+			if (vfSize > size) {
+				size = vfSize;
+			}
+		}
+		return (uint32_t) size;
 	}
 	const struct GBA* gba = (const struct GBA*) gSession.players[seat].core->board;
 	return (uint32_t) GBASavedataSize(&gba->memory.savedata);
