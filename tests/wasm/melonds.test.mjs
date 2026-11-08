@@ -24,7 +24,7 @@ import { decodeRetroArchState } from '../local/retroarch-state.mjs';
 import { loadArtifact } from './harness.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const artifact = path.join(root, 'build/out/melonds_recore_1.js');
+const artifact = path.join(root, 'build/out/melonds_recore_2.js');
 const fixtures = process.env.REBIT_FIXTURES;
 const biosDir = fixtures ? path.join(fixtures, 'bios/nds') : null;
 const gamesDir = fixtures ? path.join(fixtures, 'melonds') : null;
@@ -134,7 +134,7 @@ async function untilSaveWritten(core, file, previous, timeoutMs = 8000) {
     return core.saveFile(file);
 }
 
-test('melonds_recore_1 describes itself', { skip: !existsSync(artifact) }, async () => {
+test('melonds_recore_2 describes itself', { skip: !existsSync(artifact) }, async () => {
     const core = await melonds();
     const info = core.info();
     assert.equal(info.emulatorCore, 'melonds');
@@ -244,6 +244,23 @@ test('the DS test cartridge: picture on both screens, buttons, sound, touch, mic
     assert.equal(written[0], 0x52);
     assert.ok(Math.abs(written[1] - (counter & 0xff)) <= 2, `save byte 1 ${written[1]} ≈ frame ${counter & 0xff}`);
     assert.ok(written.subarray(2).every((byte) => byte === 0xff), 'the rest of the save is untouched');
+    core.call('recore_deinit');
+});
+
+test('reset boots the game again from the content Recore keeps for the session', { skip: !existsSync(artifact) }, async () => {
+    const core = await melonds();
+    core.load();
+    core.frames(60);
+    assert.ok(core.shared().frames >= 59);
+    // melonDS reloads the ROM through the retro_game_info it got at load (cached_info); Recore keeps
+    // it alive. Reuse the stack the load ran on before resetting, as a running page does.
+    for (let i = 0; i < 20; i += 1) core.saveState();
+    core.options();
+    core.call('recore_reset');
+    core.frames(30);
+    const frames = core.shared().frames;
+    assert.ok(frames >= 29 && frames <= 31, `the game restarted and runs (${frames} frames)`);
+    assert.ok(close(core.pixel(core.frame(), 128, 96), rgb(NDS_TEST_TOP)), 'top screen drawn again');
     core.call('recore_deinit');
 });
 

@@ -1,6 +1,6 @@
 {
     "emulatorCore": "melonds",
-    "build": 1,
+    "build": 2,
     "system": "nintendo-ds",
     "source": {
         "repository": "https://github.com/rebitplay/melonDS.git",

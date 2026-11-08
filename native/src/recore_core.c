@@ -58,6 +58,7 @@ static void recore_free_content(void) {
     R.content_data = NULL;
     R.content_size = 0;
     memset(&R.game_info_ext, 0, sizeof(R.game_info_ext));
+    memset(&R.game_info, 0, sizeof(R.game_info));
     R.content_path[0] = '\0';
     R.content_dir[0] = '\0';
     R.content_name[0] = '\0';
@@ -204,17 +205,17 @@ RECORE_API int recore_load_game(const char *path, void *data, uint32_t size) {
     bool persistent_data = false;
     recore_content_rules(R.content_ext, &need_fullpath, &persistent_data);
 
-    struct retro_game_info game;
-    memset(&game, 0, sizeof(game));
-    game.path = R.content_path;
-    game.data = need_fullpath ? NULL : R.content_data;
-    game.size = need_fullpath ? 0u : R.content_size;
+    struct retro_game_info *game = &R.game_info;
+    memset(game, 0, sizeof(*game));
+    game->path = R.content_path;
+    game->data = need_fullpath ? NULL : R.content_data;
+    game->size = need_fullpath ? 0u : R.content_size;
     if (!need_fullpath && !R.content_data) {
         recore_free_content();
         return RECORE_E_ARGUMENT;
     }
 
-    if (!retro_load_game(&game)) {
+    if (!retro_load_game(game)) {
         recore_free_content();
         return RECORE_E_CORE;
     }

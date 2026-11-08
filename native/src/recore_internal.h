@@ -54,6 +54,9 @@ typedef struct recore_context {
     char content_name[256];
     char content_ext[32];
     struct retro_game_info_ext game_info_ext;
+    /* What retro_load_game received. Cores may keep the pointer for the whole session
+       (melonDS reloads the ROM through it on retro_reset), as RetroArch's lives that long. */
+    struct retro_game_info game_info;
     struct retro_system_info system_info;
 
     /* video */
