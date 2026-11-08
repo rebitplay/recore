@@ -10,6 +10,9 @@
  * 5. Links <emulator-core>_recore_<build>.{js,wasm} and writes the manifest next to them.
  *
  * Needs Emscripten on the PATH (source emsdk_env.sh first).
+ *
+ * RECORE_DEV_CHECKOUT=1 (experiments only, never published): skips 1 and 2 and builds the recipe's
+ * checkout in place, at whatever commit and changes it has, incrementally, as <name>_dev.
  */
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -28,7 +31,8 @@ if (!recipePath) {
 
 const recipe = JSON.parse(readFileSync(recipePath, 'utf8'));
 const resolveFromRoot = (relative) => path.resolve(root, relative);
-const name = `${recipe.emulatorCore}_recore_${recipe.build}`;
+const devCheckout = process.env.RECORE_DEV_CHECKOUT === '1';
+const name = `${recipe.emulatorCore}_recore_${recipe.build}${devCheckout ? '_dev' : ''}`;
 const buildDir = path.join(root, 'build', name);
 const outDir = path.join(root, 'build', 'out');
 const jobs = String(os.availableParallelism?.() ?? os.cpus().length);
@@ -82,18 +86,23 @@ if (local) {
 } else {
     // 1. the checkout must be clean and at the exact commit
     let checkout;
-    try {
-        checkout = recipeCheckout(recipe, root);
-    } catch (error) {
-        fail(error.message);
-    }
+    if (devCheckout) {
+        checkout = path.resolve(root, recipe.source.checkout);
+        sourceDir = checkout;
+    } else {
+        try {
+            checkout = recipeCheckout(recipe, root);
+        } catch (error) {
+            fail(error.message);
+        }
 
-    // 2. fresh export at that commit, then patches
-    sourceDir = path.join(buildDir, 'source');
-    try {
-        patches.push(...exportRecipeSource(recipe, root, checkout, sourceDir));
-    } catch (error) {
-        fail(error.message);
+        // 2. fresh export at that commit, then patches
+        sourceDir = path.join(buildDir, 'source');
+        try {
+            patches.push(...exportRecipeSource(recipe, root, checkout, sourceDir));
+        } catch (error) {
+            fail(error.message);
+        }
     }
 
     // 3. the emulator core as a static archive
@@ -103,7 +112,9 @@ if (local) {
     // does; without this, git would describe whatever repository the build directory sits in.
     // __DATE__ and __TIME__ (pcsx_rearmed logs its build time) come from the emulator core commit, so
     // rebuilding the same commits gives the same bytes
-    const sourceDateEpoch = run('git', ['-C', checkout, 'log', '-1', '--format=%ct', recipe.source.commit], { capture: true }).trim();
+    const sourceDateEpoch = run('git', ['-C', checkout, 'log', '-1', '--format=%ct', devCheckout ? 'HEAD' : recipe.source.commit], {
+        capture: true,
+    }).trim();
     const makeEnv = { ...process.env, CFLAGS: cflags, CXXFLAGS: cflags, SOURCE_DATE_EPOCH: sourceDateEpoch };
     if (recipe.make.gitFromCheckout) {
         makeEnv.GIT_DIR = run('git', ['-C', checkout, 'rev-parse', '--absolute-git-dir'], { capture: true }).trim();
@@ -304,7 +315,9 @@ const manifest = {
     system: recipe.system,
     source: local
         ? { local: recipe.source.local, commit: recoreCommit, files: recipe.source.files }
-        : { repository: recipe.source.repository, commit: recipe.source.commit, patches },
+        : devCheckout
+          ? { repository: recipe.source.repository, dev: true, commit: run('git', ['-C', sourceDir, 'rev-parse', 'HEAD'], { capture: true }).trim() }
+          : { repository: recipe.source.repository, commit: recipe.source.commit, patches },
     recore: { commit: recoreCommit, dirty: recoreDirty },
     rcheevos,
     toolchain,

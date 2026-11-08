@@ -1,0 +1,30 @@
+{
+    "emulatorCore": "melonds1x",
+    "build": 1,
+    "system": "nintendo-ds",
+    "source": {
+        "repository": "https://github.com/rebitplay/melonDS.git",
+        "commit": "618cf5646ce5a90341e0f85fb2d6217c08b62423",
+        "checkout": "../melonds-recore-1x",
+        "note": "Experiment (docs/melonds-1x-plan.md): upstream melonDS 1.x (497aa6cd) on branch feat/recore-1x with the small Recore frontend in rebit/recore. Not used by rebit-client."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "rebit/recore/Makefile",
+        "directory": ".",
+        "archive": "melonds_recore.a",
+        "arguments": []
+    },
+    "cflags": ["-O3", "-flto", "-msimd128"],
+    "defines": [
+        "RECORE_MIC_PUSH=rebit_mic_push",
+        "RECORE_MIC_SET_ACTIVE=rebit_mic_set_active",
+        "RECORE_MIC_SAMPLE_RATE=44100"
+    ],
+    "linkOptimization": ["-O3", "-flto", "-msimd128"],
+    "linkOptimizationNote": "As melonds.json: the objects are LTO bitcode, so the final link generates melonDS's code.",
+    "raConsoleId": 18,
+    "achievements": false,
+    "profile": "st",
+    "extensions": ["mic"]
+}

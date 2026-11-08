@@ -24,7 +24,10 @@ import { decodeRetroArchState } from '../local/retroarch-state.mjs';
 import { loadArtifact } from './harness.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const artifact = path.join(root, 'build/out/melonds_recore_2.js');
+// MELONDS_ARTIFACT=build/out/melonds1x_recore_1.js: the melonDS 1.x experiment (docs/melonds-1x-plan.md),
+// which cannot load production's 0.9.3 states
+const artifact = process.env.MELONDS_ARTIFACT ? path.resolve(process.env.MELONDS_ARTIFACT) : path.join(root, 'build/out/melonds_recore_2.js');
+const is1x = path.basename(artifact).startsWith('melonds1x');
 const fixtures = process.env.REBIT_FIXTURES;
 const biosDir = fixtures ? path.join(fixtures, 'bios/nds') : null;
 const gamesDir = fixtures ? path.join(fixtures, 'melonds') : null;
@@ -137,9 +140,9 @@ async function untilSaveWritten(core, file, previous, timeoutMs = 8000) {
 test('melonds_recore_2 describes itself', { skip: !existsSync(artifact) }, async () => {
     const core = await melonds();
     const info = core.info();
-    assert.equal(info.emulatorCore, 'melonds');
+    assert.equal(info.emulatorCore, is1x ? 'melonds1x' : 'melonds');
     assert.equal(info.libraryName, 'melonDS');
-    assert.equal(info.libraryVersion, '0.9.3 75f03e5', 'the version production reports');
+    assert.equal(info.libraryVersion, is1x ? '1.1' : '0.9.3 75f03e5', 'the version production reports');
     assert.equal(info.raConsoleId, 18);
     assert.deepEqual(info.extensions, ['mic']);
     assert.equal(info.micSampleRate, 44100);
@@ -152,7 +155,7 @@ test('melonds_recore_2 describes itself', { skip: !existsSync(artifact) }, async
     assert.equal(option('melonds_screen_layout')?.default, 'Top/Bottom');
     // one artifact for both renderers: OpenGL when enabled (read at load), software by default
     assert.equal(option('melonds_opengl_renderer')?.default, 'disabled');
-    assert.ok((BigInt(core.call('recore_capabilities')) & (1n << 5n)) !== 0n, 'RECORE_CAP_HW_RENDER');
+    if (!is1x) assert.ok((BigInt(core.call('recore_capabilities')) & (1n << 5n)) !== 0n, 'RECORE_CAP_HW_RENDER');
     core.call('recore_deinit');
 });
 
@@ -349,7 +352,7 @@ function distinctColors(core, frame, y0, y1) {
 }
 
 for (const game of games) {
-    test(`production saves and states: ${game.meta.name}`, { skip: !existsSync(artifact) || !haveBios }, async () => {
+    test(`production saves and states: ${game.meta.name}`, { skip: !existsSync(artifact) || !haveBios || is1x }, async () => {
         const base = game.meta.rom.replace(/\.[^.]+$/, '');
         const sramEntry = game.meta.saves.find((entry) => entry.type === 'sram');
         const sram = sramEntry ? readFileSync(path.join(game.dir, sramEntry.file)) : null;
@@ -377,7 +380,7 @@ for (const game of games) {
 }
 
 const heavy = games.find((game) => /Platinum/.test(game.meta.name)) ?? games.find((game) => /Kingdom Hearts/.test(game.meta.name));
-test('frame time on a heavy game', { skip: !existsSync(artifact) || !haveBios || !heavy }, async () => {
+test('frame time on a heavy game', { skip: !existsSync(artifact) || !haveBios || !heavy || is1x }, async () => {
     const core = await melonds({ bios: true, name: heavy.meta.rom.replace(/\.[^.]+$/, '') });
     core.load(readFileSync(path.join(heavy.dir, heavy.meta.rom)), `/content/${heavy.meta.rom}`);
     const states = heavy.meta.saves.filter((save) => save.type === 'state');

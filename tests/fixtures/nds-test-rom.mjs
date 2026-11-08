@@ -142,6 +142,11 @@ function arm9Program() {
         a.strh(0, 2);
         a.const(shared, NDS_TEST_SHARED);
 
+        // EXMEMCNT: the DS card slot to the ARM9, as retail games do before using save memory
+        // (melonDS 1.x leaves it with the ARM7 after a direct boot; 0.9.3 did not check it)
+        a.const(2, 0x04000204);
+        a.mov(0, 0);
+        a.strh(0, 2);
         // read save bytes 0 and 1: READ (03), address 0000, two data bytes
         a.const(0, 0xa040); // AUXSPICNT: slot enabled, SPI mode, chip select held
         a.strh(0, io100, 0xa0);
