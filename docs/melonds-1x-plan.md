@@ -91,3 +91,10 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   | SoulSilver (3) | ~12.4 | ~15.1 (+21%) |
 
   Plain 1.x is the honest starting point: 17% slower than today's core. Next: phase 2.
+- 2026-11-09: **JIT, first working version** (fork `src/ARMJIT_WASM`, melonDS's JIT front end with a
+  WebAssembly back end: each block is a small module in the function table). Native: data
+  processing, branches, loads/stores with DTCM/main RAM/WRAM fast paths, block transfers; the
+  rest calls interpreter handlers. All 15 scenes are reached from boot with the same input and
+  boot screens match the interpreter; JIT runs are deterministic. Same artifact, 2 alternating
+  rounds: interpreter 171.1 ms → JIT 120.7 ms total (-29%); Pokémon -37..-42%, MKDS race -16..-18%,
+  KH -17..-22%. For reference `melonds_recore_3` (0.9.3 + Rebit) was 144.6 ms on these scenes.
