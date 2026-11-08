@@ -40,6 +40,7 @@
 #define RECORE_CAP_EXT_MULTI (1ull << 32)
 #define RECORE_CAP_EXT_MIC (1ull << 33)
 #define RECORE_CAP_EXT_LINK_MGBA (1ull << 34)
+#define RECORE_CAP_EXT_VICE_TRAILER (1ull << 35)
 
 /* Flags for recore_run_frame */
 #define RECORE_RUN_VIDEO (1u << 0)
@@ -197,6 +198,13 @@ RECORE_API void recore_event_pop(void);
  * with RECORE_E_UNSUPPORTED in artifacts without a microphone. */
 RECORE_API int recore_ext_mic_push(const int16_t *pcm, uint32_t frames);
 RECORE_API int recore_ext_mic_set_active(uint32_t active);
+
+/* ---- VICE frontend clock `vice-trailer` (RECORE_CAP_EXT_VICE_TRAILER; vice_x64 only) ----
+ * VICE's libretro clock `retro_now` (microseconds, outside the machine snapshot), which C64 room peers
+ * carry next to the snapshot (docs/abi.md, "VICE clock extension"). Other artifacts: 0 and
+ * RECORE_E_UNSUPPORTED. */
+RECORE_API int64_t recore_ext_vice_now(void);
+RECORE_API int recore_ext_vice_set_now(int64_t now);
 
 /* ---- Link cable extension `link-mgba` (with `multi`; RECORE_CAP_EXT_LINK_MGBA) ----
  * 2 to 4 GBAs linked by cable in this instance, through mGBA's SIO lockstep coordinator, or two Game

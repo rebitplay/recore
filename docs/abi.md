@@ -408,6 +408,22 @@ libretro-common leaves `retro_sleep` to the frontend under Emscripten. Recore de
 core's own wins) as RetroArch's web build without Asyncify does: it waits on the spot
 (`emscripten_thread_sleep`). PUAE calls it.
 
+## VICE clock extension `vice-trailer`
+
+`vice_x64_recore_2` and later (recipe define `RECORE_EXT_VICE_TRAILER`; capability bit 35). VICE's
+libretro frontend keeps its own microsecond clock, `retro_now`, outside the machine snapshot; it
+advances a frame's worth on each `retro_run` and times autostart. C64 room peers carry it next to the
+snapshot, as retro_lockstep's 32-byte "RV64" trailer did (clock, frame counter, both held key masks).
+
+| Export | Notes |
+| --- | --- |
+| `int64_t recore_ext_vice_now(void)` | The clock; 0 in other artifacts |
+| `int recore_ext_vice_set_now(int64_t now)` | Sets it (after a snapshot load); `RECORE_E_STATE` before a game is loaded, `RECORE_E_UNSUPPORTED` elsewhere |
+
+VICE's `retro_serialize_size` and `retro_serialize` each run the CPU to the next instruction
+boundary, so a snapshot moves the machine a few cycles past the frame's end; the next frame still
+ends on the same raster boundary on every peer.
+
 ## Migration from `retro_lockstep`
 
 | Today (`RetroLockstepApi`) | Recore |

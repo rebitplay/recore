@@ -217,6 +217,8 @@ const char *recore_json_finish(recore_json *json, char **owner);
 /* recore_ext_link_mgba.c: false / 0 / nothing in artifacts without the extension */
 bool recore_ext_link_active(void);
 uint64_t recore_ext_link_capabilities(void);
+/* the vice-trailer extension's bit, or 0 (recore_ext_vice.c) */
+uint64_t recore_ext_vice_capabilities(void);
 void recore_ext_link_info(recore_json *json);
 
 /* small helpers */

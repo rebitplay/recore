@@ -1,6 +1,6 @@
 {
     "emulatorCore": "vice_x64",
-    "build": 1,
+    "build": 2,
     "system": "commodore-64",
     "source": {
         "repository": "https://github.com/rebitplay/vice-libretro.git",
@@ -67,7 +67,9 @@
         "-O3",
         "-flto"
     ],
-    "defines": [],
+    "defines": [
+        "RECORE_EXT_VICE_TRAILER"
+    ],
     "linkOptimization": [
         "-O3",
         "-flto"
@@ -75,5 +77,10 @@
     "raConsoleId": 30,
     "achievements": true,
     "profile": "st",
-    "extensions": []
+    "extensions": [
+        "vice-trailer"
+    ],
+    "notes": [
+        "Build 2 (2026-11-08): the vice-trailer extension (recore_ext_vice_now / recore_ext_vice_set_now) for C64 rooms on Recore: VICE's libretro clock retro_now, which room peers carry next to the machine snapshot as retro_lockstep's RV64 trailer did. Emulation and single player are unchanged."
+    ]
 }

@@ -101,6 +101,7 @@ RECORE_API uint64_t recore_capabilities(void) {
         capabilities |= RECORE_CAP_EXT_MIC;
     }
     capabilities |= recore_ext_link_capabilities();
+    capabilities |= recore_ext_vice_capabilities();
     return capabilities;
 }
 
