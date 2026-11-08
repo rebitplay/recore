@@ -250,9 +250,9 @@ Both return `RECORE_E_UNSUPPORTED` in artifacts without a microphone and `RECORE
 2 to 4 GBAs linked by cable in one instance (with `multi`). Built into artifacts whose recipe
 defines `RECORE_EXT_LINK_MGBA` and names `recore_ext_link_mgba.c` in `nativeCoreSources` (that
 source is compiled with the emulator core's own make flags, so mGBA's structs match the core's
-objects); today `mgba_recore_3`. `recore_info_json` lists `"multi"` and `"link-mgba"` in
-`extensions` and adds `"link": {"version": "link-mgba-1", "snapshotAbi": 3, "minPlayers": 2,
-"maxPlayers": 4}`; capability bits 32 and 34 are set. Identity: `recore-abi-1+link-mgba-1`,
+objects); today `mgba_recore_4`. `recore_info_json` lists `"multi"` and `"link-mgba"` in
+`extensions` and adds `"link": {"version": "link-mgba-2", "snapshotAbi": 3, "minPlayers": 2,
+"maxPlayers": 4}`; capability bits 32 and 34 are set. Identity: `recore-abi-1+link-mgba-2`,
 snapshot ABI 3. Additive only: no existing export, struct or behaviour of `recore-abi-1` changes,
 and artifacts without the extension have the same exports, which answer `RECORE_E_UNSUPPORTED`
 (or 0, NULL, `RECORE_LINK_FRAME_NONE`), and free a ROM handed to them.
@@ -271,7 +271,7 @@ state, its local-seat-only raster and audio, and its frame-counter RTC. Measured
 
 | Export | Notes |
 | --- | --- |
-| `const char *recore_ext_link_version(void)` | `"link-mgba-1"` |
+| `const char *recore_ext_link_version(void)` | `"link-mgba-2"` (`-1` in build 3: no classic lockstep calls) |
 | `int recore_ext_link_open(uint32_t players, uint32_t local_seat)` | 2..4 seats; `local_seat` is this device's seat, or `RECORE_LINK_NO_SEAT` (`0xffffffff`, a spectator: every seat rasterized, seat 0's audio). Resets the RTC epoch to 2000-01-01 |
 | `int recore_ext_link_load(uint32_t seat, void *rom, uint32_t rom_size, const void *sram, uint32_t sram_size)` | One seat's cartridge (GBA only) and battery save. When the last seat is given, every console is created, gets its save and is reset together, in seat order (frame 0). Before that a seat may be given again (replaces it) |
 | `int recore_ext_link_close(void)` | Frees every console, the ring and the ROMs |
@@ -283,6 +283,11 @@ state, its local-seat-only raster and audio, and its frame-counter RTC. Measured
 | `recore_frame_info *recore_ext_link_frame(uint32_t seat)` | The seat's framebuffer: RGB565 (`RETRO_PIXEL_FORMAT_RGB565`, the core's native format, as in single player), 240x160, tight rows; `data` is the live buffer, valid until close. `serial` counts published frames of that seat, `frame` is the logical frame of the last one |
 | `uint32_t recore_ext_link_last_error(void)` | `RECORE_LINK_ERROR_*`: why the last state, slot or run call failed (build 13's values; `SNAPSHOT` 8 = a snapshot was rejected) |
 | `uint32_t recore_ext_link_sio_transfers(void)`, `uint32_t recore_ext_link_slices(void)` | Diagnostics: SIO transfers since load; runLoop slices of the last frame |
+| `int recore_ext_link_detach(uint32_t seat)` | Classic lockstep (link-mgba-2): the seat leaves the running session and the others keep playing, as `mgba_dual` did. Its console is freed, its input, save and frame calls answer for a missing seat, the visible and audio seat move to an attached one if needed, and the ring is released (its geometry changed). At least one seat stays (`RECORE_E_STATE`) |
+| `uint32_t recore_ext_link_attached(void)` | The seats still in the session, one bit per seat; 0 before the session starts |
+| `uint32_t recore_ext_link_read_memory(uint32_t seat, uint32_t address, uint32_t width)` | One seat's bus read of width 1, 2 or 4 (RetroAchievements, link-battle detection); 0 for a missing seat or another width. Never changes emulation |
+| `int recore_ext_link_reset(void)` | Every attached seat's console restarts with the room's RTC epoch (classic lockstep's room reset). The logical frame keeps counting; the ring is released and queued audio cleared |
+| `uint32_t recore_ext_link_seat_hash(uint32_t seat, uint32_t seed)` | One seat's `GBASerializedState` hash, to find where a desync started. The whole-link hash is the authority for sync |
 
 While a session is started, `recore_av()` describes it (240x160, the GBA's 59.7275 fps and the
 local seat's audio rate, `changed` set) and audio comes through `recore_audio_available/read/
@@ -297,7 +302,9 @@ build 13's ABI 2 with version 3 in the header: a 96-byte header (magic `RBGA`, v
 player count, frame, RTC epoch, per-seat frame counters and save capacities, canonical and
 integrity hashes), then the coordinator, the cores, the drivers, the auxiliary states and the save
 bytes. Snapshots of other versions, other geometry, another frame or with a wrong hash are
-rejected before anything is loaded.
+rejected before anything is loaded. After `recore_ext_link_detach` a seat that left keeps its
+place in the layout, zeroed, with no save bytes; the header's `attachedMask` records the seats
+present and must equal the session's (with every seat present the layout is unchanged).
 
 | Export | Notes |
 | --- | --- |
@@ -341,7 +348,7 @@ snapshot and checked on import. It is not `recore_state_hash`'s XXH3-64.
   slot index or count, not a GBA cartridge, snapshot size against the ring. `RECORE_E_MEMORY`: an
   allocation failed. `RECORE_E_CORE`: mGBA refused (load, save chip), a snapshot was rejected or
   could not be written, or the consoles did not advance.
-- **RetroAchievements** for the local seat are not in `link-mgba-1` yet (build 13 has them); the
+- **RetroAchievements** for the local seat are not in `link-mgba-2` yet (build 13 has them); the
   `recore_ra_*` exports serve single player only.
 
 ### From `gba-link-rollback-13`

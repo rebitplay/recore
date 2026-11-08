@@ -298,6 +298,17 @@ static int _firstAttachedPlayer(void) {
 	return -1;
 }
 
+/* Seats still in the session (Recore: a seat can leave a running lockstep room) */
+static uint32_t _attachedMask(void) {
+	uint32_t mask = 0;
+	for (int i = 0; i < _activePlayerCount(); ++i) {
+		if (_isAttachedPlayer(i)) {
+			mask |= 1U << i;
+		}
+	}
+	return mask;
+}
+
 static struct DemoUser* _demoUser(struct mLockstepUser* user) {
 	return (struct DemoUser*) user;
 }
@@ -618,8 +629,9 @@ static bool _rollbackStateGeometry(
 	uint64_t savedataSize = 0;
 	for (int i = 0; i < playerCount; ++i) {
 		if (!_isAttachedPlayer(i)) {
-			_rollbackSetError(REBIT_ROLLBACK_INVALID_SNAPSHOT);
-			return false;
+			/* a seat that left keeps its (zeroed) place in the layout and has no save data */
+			savedataCapacities[i] = 0;
+			continue;
 		}
 		struct mCore* core = gSession.players[i].core;
 		if (!core || !core->stateSize || !core->saveState || !core->loadState) {
@@ -637,6 +649,10 @@ static bool _rollbackStateGeometry(
 	}
 	for (int i = playerCount; i < DEMO_MAX_PLAYERS; ++i) {
 		savedataCapacities[i] = 0;
+	}
+	if (!coreSize) {
+		_rollbackSetError(REBIT_ROLLBACK_NOT_LOADED);
+		return false;
 	}
 
 	const size_t driverSizeValue = GBASIOLockstepDriverSerializedStateSize();
@@ -1021,7 +1037,7 @@ static bool _rollbackValidateSnapshot(const uint8_t* data, uint32_t size, uint32
 			|| header->totalSize != size
 			|| header->totalSize != expectedSize
 			|| header->playerCount != (uint32_t) _activePlayerCount()
-			|| header->attachedMask != ((1U << header->playerCount) - 1U)
+			|| header->attachedMask != _attachedMask()
 			|| header->coreStateSize != coreSize
 			|| header->driverStateSize != driverSize
 			|| header->playerAuxSize != sizeof(struct RebitRollbackPlayerAux)
@@ -1043,6 +1059,9 @@ static bool _rollbackValidateSnapshot(const uint8_t* data, uint32_t size, uint32
 		return false;
 	}
 	for (uint32_t i = 0; i < header->playerCount; ++i) {
+		if (!(header->attachedMask & (1U << i))) {
+			continue;
+		}
 		if (!_rollbackValidatePsgAux(&_rollbackConstPlayerAux(data, header, (int) i)->psg)) {
 			_rollbackSetError(REBIT_ROLLBACK_INVALID_SNAPSHOT);
 			return false;
@@ -1057,6 +1076,9 @@ static bool _rollbackLoadSnapshot(const uint8_t* data, uint32_t size, uint32_t e
 	}
 	const struct RebitRollbackSnapshotHeader* header = _rollbackConstHeader(data);
 	for (uint32_t i = 0; i < header->playerCount; ++i) {
+		if (!(header->attachedMask & (1U << i))) {
+			continue;
+		}
 		struct DemoPlayer* player = &gSession.players[i];
 		if (!player->core->loadState(player->core, _rollbackConstCoreData(data, header, (int) i))) {
 			_rollbackSetError(REBIT_ROLLBACK_DESERIALIZE_FAILED);
@@ -1070,6 +1092,9 @@ static bool _rollbackLoadSnapshot(const uint8_t* data, uint32_t size, uint32_t e
 		_rollbackRestorePlayerAux(player, _rollbackConstPlayerAux(data, header, (int) i));
 	}
 	for (uint32_t i = 0; i < header->playerCount; ++i) {
+		if (!(header->attachedMask & (1U << i))) {
+			continue;
+		}
 		if (!GBASIOLockstepDriverDeserialize(
 				&gSession.players[i].link, _rollbackConstDriverData(data, header, (int) i), header->driverStateSize)) {
 			_rollbackSetError(REBIT_ROLLBACK_DESERIALIZE_FAILED);
@@ -1078,6 +1103,9 @@ static bool _rollbackLoadSnapshot(const uint8_t* data, uint32_t size, uint32_t e
 	}
 	_rollbackRestoreCoordinator((const struct RebitRollbackCoordinatorAux*) _rollbackConstCoordinatorData(data));
 	for (uint32_t i = 0; i < header->playerCount; ++i) {
+		if (!(header->attachedMask & (1U << i))) {
+			continue;
+		}
 		const struct RebitRollbackPlayerAux* aux = _rollbackConstPlayerAux(data, header, (int) i);
 		gSession.players[i].user.sleeping = aux->sleeping != 0;
 		if (gSession.players[i].core->frameCounter(gSession.players[i].core) != header->coreFrames[i]) {
@@ -1112,11 +1140,10 @@ static uint8_t* _rollbackSlot(uint32_t slot) {
  */
 static bool _rollbackWriteSnapshot(uint8_t* data, uint32_t stateSize, uint32_t frame) {
 	const uint32_t playerCount = (uint32_t) _activePlayerCount();
-	for (uint32_t i = 0; i < playerCount; ++i) {
-		if (!_isAttachedPlayer((int) i)) {
-			_rollbackSetError(REBIT_ROLLBACK_FRAME_MISMATCH);
-			return false;
-		}
+	const int firstPlayer = _firstAttachedPlayer();
+	if (firstPlayer < 0) {
+		_rollbackSetError(REBIT_ROLLBACK_NOT_LOADED);
+		return false;
 	}
 
 	// GBASerialize overwrites PRAM, OAM, VRAM, IWRAM, and EWRAM completely.
@@ -1130,12 +1157,12 @@ static bool _rollbackWriteSnapshot(uint8_t* data, uint32_t stateSize, uint32_t f
 	header->headerSize = sizeof(*header);
 	header->totalSize = stateSize;
 	header->playerCount = playerCount;
-	header->attachedMask = (1U << playerCount) - 1U;
+	header->attachedMask = _attachedMask();
 	header->frame = frame;
 	header->flags = 0;
 	header->rtcEpochLow = (uint32_t) (uint64_t) gRtcEpochMs;
 	header->rtcEpochHigh = (uint32_t) ((uint64_t) gRtcEpochMs >> 32);
-	header->coreStateSize = (uint32_t) gSession.players[0].core->stateSize(gSession.players[0].core);
+	header->coreStateSize = (uint32_t) gSession.players[firstPlayer].core->stateSize(gSession.players[firstPlayer].core);
 	header->driverStateSize = (uint32_t) GBASIOLockstepDriverSerializedStateSize();
 	header->playerAuxSize = sizeof(struct RebitRollbackPlayerAux);
 	header->coordinatorAuxSize = sizeof(struct RebitRollbackCoordinatorAux);
@@ -1150,6 +1177,13 @@ static bool _rollbackWriteSnapshot(uint8_t* data, uint32_t stateSize, uint32_t f
 		uint8_t* driverData = _rollbackDriverData(data, header, (int) i);
 		struct RebitRollbackPlayerAux* playerAux = _rollbackPlayerAux(data, header, (int) i);
 		uint8_t* savedataData = _rollbackSavedataData(data, header, (int) i);
+		if (!_isAttachedPlayer((int) i)) {
+			memset(coreData, 0, header->coreStateSize);
+			memset(driverData, 0, header->driverStateSize);
+			memset(playerAux, 0, sizeof(*playerAux));
+			header->coreFrames[i] = 0;
+			continue;
+		}
 		memset(coreData, 0, offsetof(struct GBASerializedState, pram));
 		memset(driverData, 0, header->driverStateSize);
 		memset(playerAux, 0, sizeof(*playerAux));
@@ -1568,9 +1602,122 @@ RECORE_API int recore_ext_link_input(uint32_t seat, uint32_t frame, uint32_t hel
 	if (seat >= gPlayers || frame != gRollback.logicalFrame || (held & ~RECORE_LINK_KEY_MASK)) {
 		return RECORE_E_ARGUMENT;
 	}
+	if (!_isAttachedPlayer((int) seat)) {
+		return RECORE_E_ARGUMENT;
+	}
 	struct mCore* core = gSession.players[seat].core;
 	core->setKeys(core, held);
 	return RECORE_OK;
+}
+
+/* Classic lockstep: a seat leaves a running room and the others keep playing (mgba_dual's
+ * mgba_demo_detach_player). Snapshots after this keep the seat's place, zeroed, and the ring is
+ * released because its geometry changed. */
+RECORE_API int recore_ext_link_detach(uint32_t seat) {
+	if (!gOpen || !gSession.loaded) {
+		return RECORE_E_STATE;
+	}
+	if (seat >= gPlayers || !_isAttachedPlayer((int) seat)) {
+		return RECORE_E_ARGUMENT;
+	}
+	int attached = 0;
+	for (int i = 0; i < _activePlayerCount(); ++i) {
+		attached += _isAttachedPlayer(i) ? 1 : 0;
+	}
+	if (attached <= 1) {
+		return RECORE_E_STATE;
+	}
+	struct DemoPlayer* detached = &gSession.players[seat];
+	if (detached->link.coordinator != &gSession.coordinator) {
+		return RECORE_E_CORE;
+	}
+	/* mgba_dual detached the driver from the coordinator first; removing the link port then ran
+	 * the driver's deinit on the cleared coordinator pointer (a NULL read WebAssembly tolerates).
+	 * The deinit removes the player from the coordinator and deschedules its event itself, so
+	 * _clearPlayer does it while the driver still has its coordinator, as _destroySession does. */
+	_clearPlayer(detached);
+	gFrames[seat].data = 0; /* the seat's framebuffer is gone */
+	gRenderMask &= ~(1U << seat);
+	if (!_isAttachedPlayer(gSession.visiblePlayer) && gSession.visiblePlayer != RENDER_ALL_PLAYERS) {
+		gSession.visiblePlayer = _firstAttachedPlayer();
+	}
+	if (!_isAttachedPlayer(gSession.audioPlayer)) {
+		gSession.audioPlayer = gSession.visiblePlayer == RENDER_ALL_PLAYERS ? _firstAttachedPlayer() : gSession.visiblePlayer;
+	}
+	for (int i = 0; i < _activePlayerCount(); ++i) {
+		if (_isAttachedPlayer(i)) {
+			gSession.players[i].user.sleeping = false;
+		}
+	}
+	_rollbackResetRing();
+	return RECORE_OK;
+}
+
+/* The seats still in the session, one bit per seat */
+RECORE_API uint32_t recore_ext_link_attached(void) {
+	return gOpen && gSession.loaded ? _attachedMask() : 0;
+}
+
+/* A seat's bus read (RetroAchievements, link-battle detection); 0 for a missing seat or width */
+RECORE_API uint32_t recore_ext_link_read_memory(uint32_t seat, uint32_t address, uint32_t width) {
+	if (!gOpen || !gSession.loaded || seat >= gPlayers || !_isAttachedPlayer((int) seat)) {
+		return 0;
+	}
+	struct mCore* core = gSession.players[seat].core;
+	switch (width) {
+	case 1:
+		return core->rawRead8 ? core->rawRead8(core, address, -1) & 0xFFU : 0;
+	case 2:
+		return core->rawRead16 ? core->rawRead16(core, address, -1) & 0xFFFFU : 0;
+	case 4:
+		return core->rawRead32 ? core->rawRead32(core, address, -1) : 0;
+	default:
+		return 0;
+	}
+}
+
+/* Classic lockstep's room reset (mgba_demo_reset): every seat's console restarts with the room's
+ * RTC epoch; the logical frame keeps counting and the ring is released. */
+RECORE_API int recore_ext_link_reset(void) {
+	if (!gOpen || !gSession.loaded) {
+		return RECORE_E_STATE;
+	}
+	for (int i = 0; i < _activePlayerCount(); ++i) {
+		if (!_isAttachedPlayer(i)) {
+			continue;
+		}
+		gSession.players[i].user.sleeping = false;
+		_applyRtcEpoch(&gSession.players[i]);
+		gSession.players[i].core->reset(gSession.players[i].core);
+	}
+	_rollbackResetRing();
+	recore_audio_reset();
+	return RECORE_OK;
+}
+
+/* One seat's console state hash (where a desync started); the whole-link hash is the authority */
+RECORE_API uint32_t recore_ext_link_seat_hash(uint32_t seat, uint32_t seed) {
+	if (!gOpen || !gSession.loaded || seat >= gPlayers || !_isAttachedPlayer((int) seat)) {
+		return 0;
+	}
+	struct mCore* core = gSession.players[seat].core;
+	const size_t size = core->stateSize(core);
+	if (!size || size > UINT32_MAX) {
+		return 0;
+	}
+	if (gStateScratchSize < size) {
+		uint8_t* scratch = realloc(gStateScratch, size);
+		if (!scratch) {
+			return 0;
+		}
+		gStateScratch = scratch;
+		gStateScratchSize = (uint32_t) size;
+	}
+	memset(gStateScratch, 0, size);
+	if (!core->saveState(core, gStateScratch)) {
+		return 0;
+	}
+	return _rollbackFastHash32(gStateScratch, size, seed);
 }
 
 static void _drainLocalAudio(void) {
@@ -1820,7 +1967,7 @@ RECORE_API uint32_t recore_ext_link_slot_frame(uint32_t slot) {
 }
 
 RECORE_API uint32_t recore_ext_link_save_size(uint32_t seat) {
-	if (!gOpen || !gSession.loaded || seat >= gPlayers) {
+	if (!gOpen || !gSession.loaded || seat >= gPlayers || !_isAttachedPlayer((int) seat)) {
 		return 0;
 	}
 	const struct GBA* gba = (const struct GBA*) gSession.players[seat].core->board;
@@ -1828,7 +1975,7 @@ RECORE_API uint32_t recore_ext_link_save_size(uint32_t seat) {
 }
 
 RECORE_API void *recore_ext_link_save_data(uint32_t seat) {
-	if (!gOpen || !gSession.loaded || seat >= gPlayers) {
+	if (!gOpen || !gSession.loaded || seat >= gPlayers || !_isAttachedPlayer((int) seat)) {
 		return NULL;
 	}
 	struct mCore* core = gSession.players[seat].core;
@@ -1996,6 +2143,32 @@ RECORE_API uint32_t recore_ext_link_sio_transfers(void) {
 }
 
 RECORE_API uint32_t recore_ext_link_slices(void) {
+	return 0;
+}
+
+RECORE_API int recore_ext_link_detach(uint32_t seat) {
+	(void) seat;
+	return RECORE_E_UNSUPPORTED;
+}
+
+RECORE_API uint32_t recore_ext_link_attached(void) {
+	return 0;
+}
+
+RECORE_API uint32_t recore_ext_link_read_memory(uint32_t seat, uint32_t address, uint32_t width) {
+	(void) seat;
+	(void) address;
+	(void) width;
+	return 0;
+}
+
+RECORE_API int recore_ext_link_reset(void) {
+	return RECORE_E_UNSUPPORTED;
+}
+
+RECORE_API uint32_t recore_ext_link_seat_hash(uint32_t seat, uint32_t seed) {
+	(void) seat;
+	(void) seed;
 	return 0;
 }
 

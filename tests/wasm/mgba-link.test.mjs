@@ -75,12 +75,12 @@ test('link-mgba is listed, and its lifecycle and arguments are checked', { skip:
     const { call } = core;
     const info = core.info();
     assert.deepEqual(info.extensions, ['multi', 'link-mgba']);
-    assert.deepEqual(info.link, { version: 'link-mgba-1', snapshotAbi: 3, minPlayers: 2, maxPlayers: 4 });
+    assert.deepEqual(info.link, { version: 'link-mgba-2', snapshotAbi: 3, minPlayers: 2, maxPlayers: 4 });
     const capabilities = BigInt(info.capabilities);
     assert.equal((capabilities >> 32n) & 1n, 1n, 'multi');
     assert.equal((capabilities >> 34n) & 1n, 1n, 'link-mgba');
     assert.equal((capabilities >> 33n) & 1n, 0n, 'no microphone');
-    assert.equal(core.text(call('recore_ext_link_version')), 'link-mgba-1');
+    assert.equal(core.text(call('recore_ext_link_version')), 'link-mgba-2');
 
     assert.equal(call('recore_ext_link_run', 3), E_STATE);
     assert.equal(call('recore_ext_link_close'), E_STATE);
@@ -438,3 +438,60 @@ for (const row of equivalence) {
         link.close();
     });
 }
+
+// Classic lockstep (link-mgba-2): a seat leaves a running room and the others keep playing.
+test('classic lockstep: a seat leaves, the others keep playing, snapshots and replay stay exact', { skip: !fireRed }, async () => {
+    const run = async () => {
+        const link = await session(fireRed, 3);
+        const { call } = link;
+        const playSeats = (seats, frames) => {
+            for (let i = 0; i < frames; i += 1) {
+                const frame = link.frameNumber();
+                for (const seat of seats) link.input(seat, scriptedKeys(seat, frame));
+                link.run(RUN_VIDEO | RUN_AUDIO);
+            }
+        };
+        playSeats([0, 1, 2], 300);
+        assert.equal(call('recore_ext_link_attached'), 0b111);
+        assert.equal(call('recore_ext_link_read_memory', 0, 0x080000b2, 1), 0x96, 'GBA header fixed byte');
+        assert.equal(call('recore_ext_link_read_memory', 0, 0x080000b2, 3), 0, 'bad width');
+        const sizeBefore = call('recore_ext_link_state_size');
+
+        assert.equal(call('recore_ext_link_detach', 2), 0);
+        assert.equal(call('recore_ext_link_attached'), 0b011);
+        assert.equal(call('recore_ext_link_detach', 2), E_ARGUMENT, 'already gone');
+        assert.equal(call('recore_ext_link_input', 2, link.frameNumber(), 0), E_ARGUMENT, 'no input for a gone seat');
+        assert.equal(call('recore_ext_link_read_memory', 2, 0x080000b2, 1), 0);
+        assert.equal(call('recore_ext_link_seat_hash', 2, 0), 0);
+        assert.equal(call('recore_ext_link_frame', 2) !== 0, true, 'frame info stays addressable');
+        assert.equal(call('recore_ext_link_state_size') < sizeBefore, true, 'the gone seat has no save bytes');
+
+        playSeats([0, 1], 300);
+        // snapshot round trip after the detach, and replay converges
+        const frame = link.frameNumber();
+        const snapshot = link.snapshot();
+        assert.equal(snapshotLayout(snapshot).attachedMask, 0b011);
+        const hash = call('recore_ext_link_state_hash', 0n);
+        playSeats([0, 1], 120);
+        const later = call('recore_ext_link_state_hash', 0n);
+        assert.equal(link.load(snapshot, frame), 0);
+        assert.equal(call('recore_ext_link_state_hash', 0n), hash);
+        playSeats([0, 1], 120);
+        assert.equal(call('recore_ext_link_state_hash', 0n), later, 'replay after the detach converges');
+
+        const seatHash = call('recore_ext_link_seat_hash', 0, 0);
+        assert.notEqual(seatHash, 0);
+        assert.equal(call('recore_ext_link_seat_hash', 0, 0), seatHash, 'seat hash is stable');
+
+        assert.equal(call('recore_ext_link_detach', 1), 0);
+        assert.equal(call('recore_ext_link_detach', 0), E_STATE, 'the last seat stays');
+        playSeats([0], 60);
+        assert.equal(call('recore_ext_link_reset'), 0);
+        playSeats([0], 60);
+        const result = { hash: call('recore_ext_link_state_hash', 0n), seatHash, later };
+        link.close();
+        return result;
+    };
+    // the same room on two peers: identical
+    assert.deepEqual(await run(), await run());
+});

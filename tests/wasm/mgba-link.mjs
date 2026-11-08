@@ -62,7 +62,7 @@ export function snapshotLayout(bytes) {
         const start = HEADER_SIZE + coordinator + i * coreSize;
         seats.push({ start, end: start + coreSize, frames: v.getUint32(56 + i * 4, true) });
     }
-    return { magic: v.getUint32(0, true), abi: v.getUint32(4, true), totalSize: v.getUint32(12, true), players, frame: v.getUint32(24, true), coreSize, seats };
+    return { magic: v.getUint32(0, true), abi: v.getUint32(4, true), totalSize: v.getUint32(12, true), players, attachedMask: v.getUint32(20, true), frame: v.getUint32(24, true), coreSize, seats };
 }
 
 const rgb555From565 = (value) => (((value >> 11) & 0x1f) << 10) | (((value >> 6) & 0x1f) << 5) | (value & 0x1f);

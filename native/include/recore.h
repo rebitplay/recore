@@ -205,7 +205,7 @@ RECORE_API int recore_ext_mic_set_active(uint32_t active);
  * and recore_load_game / recore_load_no_game return RECORE_E_STATE while a link session is open.
  * Artifacts without the extension return RECORE_E_UNSUPPORTED (or 0 / NULL / RECORE_LINK_FRAME_NONE).
  */
-#define RECORE_LINK_VERSION "link-mgba-1"
+#define RECORE_LINK_VERSION "link-mgba-2"
 #define RECORE_LINK_SNAPSHOT_ABI 3u
 #define RECORE_LINK_MIN_PLAYERS 2u
 #define RECORE_LINK_MAX_PLAYERS 4u
@@ -276,6 +276,18 @@ RECORE_API uint32_t recore_ext_link_last_error(void);
 /* Diagnostics: SIO transfers completed since load, runLoop slices of the last frame. */
 RECORE_API uint32_t recore_ext_link_sio_transfers(void);
 RECORE_API uint32_t recore_ext_link_slices(void);
+/* Classic lockstep (build 4): a seat leaves a running session and the others keep playing; at
+ * least one seat stays. Later snapshots keep the seat's place zeroed (attachedMask); the ring is
+ * released. */
+RECORE_API int recore_ext_link_detach(uint32_t seat);
+/* The seats still in the session, one bit per seat (0 before the session starts). */
+RECORE_API uint32_t recore_ext_link_attached(void);
+/* A seat's bus read, width 1, 2 or 4 (RetroAchievements, link-battle detection); 0 otherwise. */
+RECORE_API uint32_t recore_ext_link_read_memory(uint32_t seat, uint32_t address, uint32_t width);
+/* Restarts every seat's console with the room's RTC epoch; the logical frame keeps counting. */
+RECORE_API int recore_ext_link_reset(void);
+/* One seat's console state hash, to locate a desync; the whole-link hash is the authority. */
+RECORE_API uint32_t recore_ext_link_seat_hash(uint32_t seat, uint32_t seed);
 
 /* ---- RetroAchievements (only in artifacts built with RECORE_ENABLE_RCHEEVOS) ---- */
 RECORE_API int recore_ra_set_enabled(int enabled);

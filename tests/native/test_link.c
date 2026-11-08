@@ -294,6 +294,73 @@ static void test_saves(const game *red) {
     CHECK(recore_ext_link_close() == RECORE_OK);
 }
 
+/* Classic lockstep: a seat leaves and the others keep playing; snapshots and the ring after it. */
+static bool play_seats(uint32_t mask, uint32_t frames) {
+    for (uint32_t i = 0; i < frames; i += 1) {
+        uint32_t frame = recore_ext_link_logical_frame();
+        for (uint32_t seat = 0; seat < 4u; seat += 1) {
+            if ((mask & (1u << seat)) && recore_ext_link_input(seat, frame, keys_for(seat, frame)) != RECORE_OK) {
+                return false;
+            }
+        }
+        if (recore_ext_link_run(RECORE_LINK_RUN_VIDEO | RECORE_LINK_RUN_AUDIO) != RECORE_OK) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void test_detach(const game *red) {
+    CHECK(open_session(red, 3, 0, true));
+    CHECK(recore_ext_link_slots_configure(8) == RECORE_OK);
+    CHECK(play_seats(0x7u, 120));
+    CHECK(recore_ext_link_slot_save(0) == RECORE_OK);
+    CHECK(recore_ext_link_attached() == 0x7u);
+    CHECK(recore_ext_link_read_memory(0, 0x080000B2u, 1) == 0x96u);
+    CHECK(recore_ext_link_read_memory(1, 0x080000B2u, 2) != 0u);
+    CHECK(recore_ext_link_read_memory(0, 0x080000B2u, 3) == 0u);
+    uint32_t size_before = recore_ext_link_state_size();
+
+    CHECK(recore_ext_link_detach(9) == RECORE_E_ARGUMENT);
+    CHECK(recore_ext_link_detach(1) == RECORE_OK);
+    CHECK(recore_ext_link_attached() == 0x5u);
+    CHECK(recore_ext_link_detach(1) == RECORE_E_ARGUMENT);
+    CHECK(recore_ext_link_input(1, recore_ext_link_logical_frame(), 0) == RECORE_E_ARGUMENT);
+    CHECK(recore_ext_link_seat_hash(1, 0) == 0u);
+    CHECK(recore_ext_link_frame(1)->data == 0u);
+    CHECK(recore_ext_link_slot_load(0) != RECORE_OK); /* the ring was released */
+    CHECK(recore_ext_link_state_size() > 0u && recore_ext_link_state_size() < size_before);
+
+    CHECK(play_seats(0x5u, 120));
+    uint32_t size = recore_ext_link_state_size();
+    uint8_t *snapshot = malloc(size);
+    uint32_t frame = recore_ext_link_logical_frame();
+    CHECK(snapshot && recore_ext_link_state_save(snapshot, size) == size);
+    uint64_t hash = recore_ext_link_state_hash(0);
+    CHECK(play_seats(0x5u, 60));
+    uint64_t later = recore_ext_link_state_hash(0);
+    CHECK(recore_ext_link_state_load(snapshot, size, frame) == RECORE_OK);
+    CHECK(recore_ext_link_state_hash(0) == hash);
+    CHECK(play_seats(0x5u, 60));
+    CHECK(recore_ext_link_state_hash(0) == later);
+    CHECK(recore_ext_link_slots_configure(8) == RECORE_OK);
+    CHECK(recore_ext_link_slot_save(1) == RECORE_OK);
+    CHECK(recore_ext_link_slot_load(1) == RECORE_OK);
+    CHECK(recore_ext_link_seat_hash(0, 0) != 0u && recore_ext_link_seat_hash(0, 0) == recore_ext_link_seat_hash(0, 0));
+    CHECK(recore_ext_link_save_size(1) == 0u);
+
+    CHECK(recore_ext_link_detach(2) == RECORE_OK);
+    CHECK(recore_ext_link_detach(0) == RECORE_E_STATE); /* the last seat stays */
+    CHECK(play_seats(0x1u, 30));
+    CHECK(recore_ext_link_reset() == RECORE_OK);
+    CHECK(play_seats(0x1u, 30));
+    free(snapshot);
+    CHECK(recore_ext_link_close() == RECORE_OK);
+    CHECK(recore_ext_link_detach(0) == RECORE_E_STATE);
+    CHECK(recore_ext_link_reset() == RECORE_E_STATE);
+    CHECK(recore_ext_link_attached() == 0u);
+}
+
 static void test_single_player_exclusion(const game *red) {
     /* (one successful single-player load per recore_init: mGBA's libretro frontend frees its
        audio buffers in retro_deinit, not retro_unload_game, so a second load would leak 8 KiB
@@ -335,6 +402,7 @@ int main(int argc, char **argv) {
     test_input_and_flags(&red);
     test_states_and_slots(&red);
     test_saves(&red);
+    test_detach(&red);
     test_single_player_exclusion(&red);
     free(red.rom);
     free(red.sram);

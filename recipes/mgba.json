@@ -1,6 +1,6 @@
 {
     "emulatorCore": "mgba",
-    "build": 3,
+    "build": 4,
     "system": "game-boy-advance",
     "source": {
         "repository": "https://github.com/rebitplay/mgba_dual.git",
@@ -47,6 +47,7 @@
         "recore_ext_link_mgba.c"
     ],
     "notes": [
+        "Build 4 (2026-11-08): link-mgba-2 for classic lockstep rooms: recore_ext_link_detach (a seat leaves a running session and the others keep playing, as mgba_dual), recore_ext_link_attached, recore_ext_link_read_memory, recore_ext_link_reset and recore_ext_link_seat_hash. Whole-link snapshots of a session with a seat gone keep that seat's place zeroed and record the seats in attachedMask (snapshot ABI 3, same layout when every seat is present). Single player is unchanged.",
         "Build 3 (2026-11-07): the link-mgba extension (with multi) for 2-4 linked GBAs in one instance, built from the same mGBA objects as single player (decision 0004). It ports build 13's whole-link runtime (canonical snapshots, the lazily hashed ring, local-seat-only raster and audio, replay flag, link-mode barrier coalescing, PSG/VBlank/DMA/FIFO auxiliary state, save bytes in snapshots, frame-counter RTC) to Recore's conventions; snapshot ABI 3 keeps ABI 2's layout and save-in-snapshot rule. Single player is unchanged from build 2: the RTC patch is inert unless the extension sets GBA.rtcUtc.",
         "nativeTest: the native build tools/test-native.sh tests the extension against (gcc, platform=unix)."
     ],
