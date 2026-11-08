@@ -59,3 +59,7 @@ rules). This file is the working plan; each phase ends with a measured result wr
 ## Log
 
 - 2026-11-09: plan written.
+- 2026-11-09: branch `feat/recore-1x` (upstream `497aa6cd`) as worktree `~/Code/rebitplay/melonds-recore-1x`.
+  Fresh `melonds_recore_3` run today: total 143.7 ms (MKDS race 12.31 / 11.93), ~11% above the
+  handover's 128.8 ms on the same machine with load ~1. Absolute numbers drift between sessions;
+  only alternating A/B runs in one session are compared.
