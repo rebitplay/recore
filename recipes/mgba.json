@@ -30,7 +30,8 @@
         "gitFromCheckout": true
     },
     "cflags": [
-        "-O2"
+        "-O3",
+        "-DNDEBUG"
     ],
     "defines": [
         "RECORE_EXT_LINK_MGBA"
@@ -61,5 +62,8 @@
             "-lz",
             "-lm"
         ]
-    }
+    },
+    "linkOptimization": [
+        "-O3"
+    ]
 }
