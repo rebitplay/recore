@@ -278,7 +278,7 @@ state, its local-seat-only raster and audio, and its frame-counter RTC. Measured
 | `int recore_ext_link_set_rtc_epoch(uint64_t epoch_ms)` | The cartridge clock at frame 0, ms since 1970 UTC (≤ 0: 2000-01-01). It advances with each console's frame counter (mGBA's fake-epoch RTC) and is read as UTC on every device, never the wall clock. Carried in snapshots |
 | `int recore_ext_link_render_mask(uint32_t mask)` | Seats rasterized besides the local one (spectator views, a screen grid); bit n = seat n. A seat switched on later may show a frame of renderer history from before; emulation is unaffected |
 | `int recore_ext_link_input(uint32_t seat, uint32_t frame, uint32_t held)` | The seat's held keys for the next frame. `frame` must be `recore_ext_link_logical_frame()`. `held` is GBA `KEYINPUT` with pressed = 1: A, B, Select, Start, Right, Left, Up, Down, R, L (bits 0..9, `RECORE_LINK_KEY_MASK`); keys stay held until changed |
-| `int recore_ext_link_run(uint32_t flags)` | Advances every console to the next logical frame. `RECORE_LINK_RUN_VIDEO` (1): publish the rasterized seats' frames (`serial`, `frame`). `RECORE_LINK_RUN_AUDIO` (2): the local seat's audio goes to `recore_audio_*`; without it no seat produces audio. `RECORE_LINK_RUN_REPLAY` (16): a rollback replay frame. The local seat is rasterized on every frame whatever the flags (build 8: renderer history must converge), and no flag changes emulation. `RECORE_E_CORE` if the consoles could not advance (`RECORE_LINK_ERROR_NO_PROGRESS`) |
+| `int recore_ext_link_run(uint32_t flags)` | Advances every console to the next logical frame. `RECORE_LINK_RUN_VIDEO` (1): publish the rasterized seats' frames (`serial`, `frame`). `RECORE_LINK_RUN_AUDIO` (2): the local seat's audio goes to `recore_audio_*`; without it no seat produces audio. `RECORE_LINK_RUN_ACHIEVEMENTS` (4): evaluate RetroAchievements for the local seat, never on a replay frame. `RECORE_LINK_RUN_REPLAY` (16): a rollback replay frame. The local seat is rasterized on every frame whatever the flags (build 8: renderer history must converge), and no flag changes emulation. `RECORE_E_CORE` if the consoles could not advance (`RECORE_LINK_ERROR_NO_PROGRESS`) |
 | `uint32_t recore_ext_link_logical_frame(void)` | Frames run since load, or the loaded snapshot's frame; `RECORE_LINK_FRAME_NONE` before the session starts |
 | `recore_frame_info *recore_ext_link_frame(uint32_t seat)` | The seat's framebuffer: RGB565 (`RETRO_PIXEL_FORMAT_RGB565`, the core's native format, as in single player), 240x160, tight rows; `data` is the live buffer, valid until close. `serial` counts published frames of that seat, `frame` is the logical frame of the last one |
 | `uint32_t recore_ext_link_last_error(void)` | `RECORE_LINK_ERROR_*`: why the last state, slot or run call failed (build 13's values; `SNAPSHOT` 8 = a snapshot was rejected) |
@@ -288,6 +288,7 @@ state, its local-seat-only raster and audio, and its frame-counter RTC. Measured
 | `uint32_t recore_ext_link_read_memory(uint32_t seat, uint32_t address, uint32_t width)` | One seat's bus read of width 1, 2 or 4 (RetroAchievements, link-battle detection); 0 for a missing seat or another width. Never changes emulation |
 | `int recore_ext_link_reset(void)` | Every attached seat's console restarts with the room's RTC epoch (classic lockstep's room reset). The logical frame keeps counting; the ring is released and queued audio cleared |
 | `uint32_t recore_ext_link_seat_hash(uint32_t seat, uint32_t seed)` | One seat's `GBASerializedState` hash, to find where a desync started. The whole-link hash is the authority for sync |
+| `int recore_ext_link_audio_seat(uint32_t seat)`, `uint32_t recore_ext_link_audio_seat_get(void)` | Whose audio the session produces (a spectator picking a seat; the local seat, or seat 0 for a spectator, by default). Clears queued audio; never changes emulation |
 
 While a session is started, `recore_av()` describes it (240x160, the GBA's 59.7275 fps and the
 local seat's audio rate, `changed` set) and audio comes through `recore_audio_available/read/
@@ -348,8 +349,7 @@ snapshot and checked on import. It is not `recore_state_hash`'s XXH3-64.
   slot index or count, not a GBA cartridge, snapshot size against the ring. `RECORE_E_MEMORY`: an
   allocation failed. `RECORE_E_CORE`: mGBA refused (load, save chip), a snapshot was rejected or
   could not be written, or the consoles did not advance.
-- **RetroAchievements** for the local seat are not in `link-mgba-2` yet (build 13 has them); the
-  `recore_ra_*` exports serve single player only.
+- **RetroAchievements** (link-mgba-2, artifacts with `RECORE_ENABLE_RCHEEVOS`): when the session starts, the `recore_ra_*` client identifies the local seat's cartridge (console 5) and reads that console's bus through rcheevos' GBA regions; frames run with `RECORE_LINK_RUN_ACHIEVEMENTS` are evaluated, a room reset resets the runtime, and close unloads it.
 
 ### From `gba-link-rollback-13`
 

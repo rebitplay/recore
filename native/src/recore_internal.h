@@ -179,6 +179,11 @@ void recore_ra_after_load(void);
 void recore_ra_unload(void);
 void recore_ra_on_reset(void);
 void recore_ra_do_frame(void);
+/* RetroAchievements for the local seat of a link session (link-mgba): `rom` stays valid until
+ * recore_ra_link_end; `reader` reads the local console's bus (bytes read). */
+typedef uint32_t (*recore_ra_link_reader)(uint32_t address, uint8_t *buffer, uint32_t size);
+void recore_ra_link_begin(const uint8_t *rom, uint32_t size, recore_ra_link_reader reader);
+void recore_ra_link_end(void);
 
 /* recore_ext_mic.c: 0 when the artifact has no microphone */
 uint32_t recore_ext_mic_sample_rate(void);

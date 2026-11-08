@@ -217,6 +217,7 @@ RECORE_API int recore_ext_mic_set_active(uint32_t active);
 /* Flags for recore_ext_link_run */
 #define RECORE_LINK_RUN_VIDEO (1u << 0)  /* publish the rasterized seats' frames (serial, frame) */
 #define RECORE_LINK_RUN_AUDIO (1u << 1)  /* produce the local seat's audio into recore_audio_* */
+#define RECORE_LINK_RUN_ACHIEVEMENTS (1u << 2) /* evaluate RetroAchievements for the local seat (never on replay frames) */
 #define RECORE_LINK_RUN_REPLAY (1u << 4) /* a rollback replay frame (not a new confirmed or predicted frame) */
 /* recore_ext_link_last_error: why the last call failed (diagnostics; build 13's values) */
 #define RECORE_LINK_ERROR_NONE 0u
@@ -288,6 +289,9 @@ RECORE_API uint32_t recore_ext_link_read_memory(uint32_t seat, uint32_t address,
 RECORE_API int recore_ext_link_reset(void);
 /* One seat's console state hash, to locate a desync; the whole-link hash is the authority. */
 RECORE_API uint32_t recore_ext_link_seat_hash(uint32_t seat, uint32_t seed);
+/* Whose audio the session produces (spectators pick a seat); the local seat (seat 0 for a spectator) by default. */
+RECORE_API int recore_ext_link_audio_seat(uint32_t seat);
+RECORE_API uint32_t recore_ext_link_audio_seat_get(void);
 
 /* ---- RetroAchievements (only in artifacts built with RECORE_ENABLE_RCHEEVOS) ---- */
 RECORE_API int recore_ra_set_enabled(int enabled);

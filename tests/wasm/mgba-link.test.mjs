@@ -495,3 +495,20 @@ test('classic lockstep: a seat leaves, the others keep playing, snapshots and re
     // the same room on two peers: identical
     assert.deepEqual(await run(), await run());
 });
+
+test('a spectator picks whose audio it hears; emulation is unaffected', { skip: !fireRed }, async () => {
+    const hashes = [];
+    for (const audioSeat of [0, 1]) {
+        const link = await session(fireRed, 2, NO_SEAT);
+        const { call } = link;
+        assert.equal(call('recore_ext_link_audio_seat_get'), 0, 'a spectator hears seat 0 by default');
+        assert.equal(call('recore_ext_link_audio_seat', 5), E_ARGUMENT);
+        assert.equal(call('recore_ext_link_audio_seat', audioSeat), 0);
+        assert.equal(call('recore_ext_link_audio_seat_get'), audioSeat);
+        play(link, 2, 240);
+        assert.ok(link.audio().length > 0, 'audio is produced');
+        hashes.push(call('recore_ext_link_state_hash', 0n));
+        link.close();
+    }
+    assert.equal(hashes[0], hashes[1]);
+});

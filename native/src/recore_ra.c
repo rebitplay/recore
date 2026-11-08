@@ -56,6 +56,11 @@ static uint32_t g_next_request_id = 1;
 static recore_ra_event_entry g_events[RECORE_RA_MAX_EVENTS];
 static uint32_t g_event_read;
 static uint32_t g_event_count;
+/* A link session (link-mgba) instead of the libretro single-player game: the local seat's
+ * cartridge and a bus reader for its console */
+static recore_ra_link_reader g_link_reader;
+static const uint8_t *g_link_rom;
+static uint32_t g_link_rom_size;
 
 static void recore_ra_set_result(int result, const char *message) {
     g_last_result = result;
@@ -116,10 +121,42 @@ static void recore_ra_core_memory(uint32_t id, rc_libretro_core_memory_info_t *i
     info->size = retro_get_memory_size(id);
 }
 
+/* rcheevos GBA addresses (IWRAM, EWRAM, ...) to bus addresses of the local seat's console, as
+ * gba-link-rollback-13's bridge does */
+static uint32_t recore_ra_read_link(uint32_t address, uint8_t *buffer, uint32_t size) {
+    const rc_memory_regions_t *regions = rc_console_memory_regions(RC_CONSOLE_GAMEBOY_ADVANCE);
+    uint32_t total = 0;
+    while (regions && total < size) {
+        const uint32_t at = address + total;
+        const rc_memory_region_t *region = NULL;
+        for (uint32_t i = 0; i < regions->num_regions && !region; i += 1u) {
+            if (at >= regions->region[i].start_address && at <= regions->region[i].end_address) {
+                region = &regions->region[i];
+            }
+        }
+        if (!region || region->type == RC_MEMORY_TYPE_UNUSED) {
+            break;
+        }
+        uint32_t count = region->end_address - at + 1u;
+        if (count > size - total) {
+            count = size - total;
+        }
+        const uint32_t read = g_link_reader(region->real_address + (at - region->start_address), buffer + total, count);
+        total += read;
+        if (read < count) {
+            break;
+        }
+    }
+    return total;
+}
+
 static uint32_t RC_CCONV recore_ra_read_memory(uint32_t address, uint8_t *buffer, uint32_t size, rc_client_t *client) {
     (void)client;
     if (!g_memory_ready || !buffer || size == 0) {
         return 0;
+    }
+    if (g_link_reader) {
+        return recore_ra_read_link(address, buffer, size);
     }
     return rc_libretro_memory_read(&g_memory, address, buffer, size);
 }
@@ -169,6 +206,10 @@ static void RC_CCONV recore_ra_server_call(const rc_api_request_t *request, rc_c
 
 static bool recore_ra_init_memory(void) {
     recore_ra_destroy_memory();
+    if (g_link_reader) {
+        g_memory_ready = true; /* reads go to the local seat's console */
+        return true;
+    }
     if (!R.loaded) {
         return false;
     }
@@ -209,7 +250,7 @@ static void RC_CCONV recore_ra_load_game_callback(int result, const char *error_
 }
 
 static void recore_ra_start_load_game(void) {
-    if (!g_enabled || !g_logged_in || !R.loaded || g_game_load_pending || g_game_loaded) {
+    if (!g_enabled || !g_logged_in || !(R.loaded || g_link_reader) || g_game_load_pending || g_game_loaded) {
         return;
     }
     if (!recore_ra_ensure_client() || (!g_memory_ready && !recore_ra_init_memory())) {
@@ -218,8 +259,31 @@ static void recore_ra_start_load_game(void) {
     g_game_load_pending = true;
     recore_copy_string(g_status, sizeof(g_status), "RetroAchievements loading game.");
     /* in-memory content is hashed directly; need_fullpath content is hashed from its file */
+    if (g_link_reader) {
+        rc_client_begin_identify_and_load_game(g_client, RC_CONSOLE_GAMEBOY_ADVANCE, NULL, g_link_rom, g_link_rom_size,
+                                               recore_ra_load_game_callback, NULL);
+        return;
+    }
     rc_client_begin_identify_and_load_game(g_client, recore_ra_game_console_id(), R.content_path, (const uint8_t *)R.content_data,
                                            R.content_size, recore_ra_load_game_callback, NULL);
+}
+
+void recore_ra_link_begin(const uint8_t *rom, uint32_t size, recore_ra_link_reader reader) {
+    recore_ra_unload();
+    g_link_reader = reader;
+    g_link_rom = rom;
+    g_link_rom_size = size;
+    recore_ra_after_load();
+}
+
+void recore_ra_link_end(void) {
+    if (!g_link_reader) {
+        return;
+    }
+    recore_ra_unload();
+    g_link_reader = NULL;
+    g_link_rom = NULL;
+    g_link_rom_size = 0;
 }
 
 static void RC_CCONV recore_ra_login_callback(int result, const char *error_message, rc_client_t *client, void *userdata) {
@@ -442,6 +506,12 @@ RECORE_API int recore_ra_progress_load(const void *in, uint32_t size) {
 #else /* artifacts without RetroAchievements keep the same exports */
 
 void recore_ra_after_load(void) {}
+void recore_ra_link_begin(const uint8_t *rom, uint32_t size, recore_ra_link_reader reader) {
+    (void)rom;
+    (void)size;
+    (void)reader;
+}
+void recore_ra_link_end(void) {}
 void recore_ra_unload(void) {}
 void recore_ra_on_reset(void) {}
 void recore_ra_do_frame(void) {}

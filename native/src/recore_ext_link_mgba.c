@@ -1469,6 +1469,21 @@ RECORE_API int recore_ext_link_open(uint32_t players, uint32_t local_seat) {
 	return RECORE_OK;
 }
 
+/* RetroAchievements' reads of the local seat's bus */
+static uint32_t _readLocalSeat(uint32_t address, uint8_t *buffer, uint32_t size) {
+	if (gLocalSeat == RECORE_LINK_NO_SEAT || !_isAttachedPlayer((int) gLocalSeat)) {
+		return 0;
+	}
+	struct mCore* core = gSession.players[gLocalSeat].core;
+	if (!core->rawRead8) {
+		return 0;
+	}
+	for (uint32_t i = 0; i < size; ++i) {
+		buffer[i] = (uint8_t) core->rawRead8(core, address + i, -1);
+	}
+	return size;
+}
+
 RECORE_API int recore_ext_link_load(uint32_t seat, void *rom, uint32_t rom_size, const void *sram, uint32_t sram_size) {
 	bool shared = false;
 	for (uint32_t i = 0; i < DEMO_MAX_PLAYERS && rom; ++i) {
@@ -1539,6 +1554,10 @@ RECORE_API int recore_ext_link_load(uint32_t seat, void *rom, uint32_t rom_size,
 	}
 	_publishAv();
 	recore_audio_reset();
+	/* RetroAchievements follow the local seat's cartridge (the ROM stays in gPending until close) */
+	if (gLocalSeat != RECORE_LINK_NO_SEAT) {
+		recore_ra_link_begin(gPending[gLocalSeat].rom, gPending[gLocalSeat].romSize, _readLocalSeat);
+	}
 	return RECORE_OK;
 }
 
@@ -1547,6 +1566,7 @@ RECORE_API int recore_ext_link_close(void) {
 		return RECORE_E_STATE;
 	}
 	bool started = gSession.loaded;
+	recore_ra_link_end();
 	_destroySession();
 	_freePending();
 	free(gStateScratch);
@@ -1692,7 +1712,25 @@ RECORE_API int recore_ext_link_reset(void) {
 	}
 	_rollbackResetRing();
 	recore_audio_reset();
+	recore_ra_on_reset();
 	return RECORE_OK;
+}
+
+/* Whose audio the session produces (a spectator choosing a seat); the local seat by default */
+RECORE_API int recore_ext_link_audio_seat(uint32_t seat) {
+	if (!gOpen || !gSession.loaded) {
+		return RECORE_E_STATE;
+	}
+	if (seat >= gPlayers || !_isAttachedPlayer((int) seat)) {
+		return RECORE_E_ARGUMENT;
+	}
+	gSession.audioPlayer = (int) seat;
+	recore_audio_reset();
+	return RECORE_OK;
+}
+
+RECORE_API uint32_t recore_ext_link_audio_seat_get(void) {
+	return gOpen && gSession.loaded ? (uint32_t) _audioPlayer() : 0;
 }
 
 /* One seat's console state hash (where a desync started); the whole-link hash is the authority */
@@ -1750,6 +1788,10 @@ RECORE_API int recore_ext_link_run(uint32_t flags) {
 	}
 	if (flags & RECORE_LINK_RUN_AUDIO) {
 		_drainLocalAudio();
+	}
+	/* achievements evaluate the frames the player sees, never a rollback replay */
+	if ((flags & RECORE_LINK_RUN_ACHIEVEMENTS) && !(flags & RECORE_LINK_RUN_REPLAY)) {
+		recore_ra_do_frame();
 	}
 	if (flags & RECORE_LINK_RUN_VIDEO) {
 		for (int i = 0; i < _activePlayerCount(); ++i) {
@@ -2169,6 +2211,15 @@ RECORE_API int recore_ext_link_reset(void) {
 RECORE_API uint32_t recore_ext_link_seat_hash(uint32_t seat, uint32_t seed) {
 	(void) seat;
 	(void) seed;
+	return 0;
+}
+
+RECORE_API int recore_ext_link_audio_seat(uint32_t seat) {
+	(void) seat;
+	return RECORE_E_UNSUPPORTED;
+}
+
+RECORE_API uint32_t recore_ext_link_audio_seat_get(void) {
 	return 0;
 }
 
