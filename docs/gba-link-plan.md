@@ -220,6 +220,46 @@ work), with the `flock` build and Chrome locks.
    rates per step; any regression → switch off.
 4. Removal of the old runtimes per §2.5, as its own release.
 
+## Status (2026-11-08)
+
+Release 1 (lockstep on Recore) is implemented and verified locally; not shipped.
+
+- **Native:** `mgba_recore_4` = `rebitplay/mgba_dual` `recore-link` (`d881a25f9`) +
+  `link-mgba-2`:
+  - seats leaving a running room (sparse snapshots with `attachedMask`);
+  - bus reads, room reset, per-seat hashes;
+  - RetroAchievements for the local seat;
+  - a spectator's audio seat.
+
+  Tests: native 205 link checks, also under ASan, UBSan and LeakSanitizer; WASM 19 of 19,
+  including equivalence with `gba-link-rollback-13`. Fixed along the way: build 13's and
+  `mgba_dual`'s NULL read on link teardown and detach, and the time-zone RTC desync.
+- **Client** (branch `gba-link`):
+  - `recore-link-module.ts` runs the classic `mgba_demo_*` calls on `link-mgba`;
+  - the host picks the core and names it in its hello; guests follow;
+  - clients that only know `mgba_dual` stop with a protocol mismatch (protocol 5);
+  - snapshots, recovery points, spectators, replays (recorder and viewer) and RetroAchievements
+    are all handled.
+- **Server** (`rebit` branch `gba-link`): the `gba_link_recore` rollout (off; staff, then a
+  stable share of users) and replays of `recore-gba-link-1` rooms (protocol 5, snapshot ABI 3
+  origins).
+- **Verified on Recore:**
+  - save gate (FireRed in-game save, export, single-player load);
+  - lockstep recovery proof for 2P and 4P, with the SIO fixture and with FireRed and its save:
+    room flow, quick start, Signal outages, injected faults, room reset, 2× room speed;
+  - final replays play back to every host checkpoint, 0 mismatches;
+  - achievements proof (each peer awards only its own seat, identical state);
+  - spectator joins stay byte-identical;
+  - identical hashes in Chromium and Firefox.
+
+  The same proofs still pass on `mgba_dual`.
+- **Not verified here:**
+  - WebKit (Playwright's build needs Ubuntu libraries; the iOS WebView is covered by the device
+    test);
+  - Edge Link 2 lockstep (no local Edge harness for classic rooms; on the preview it runs against
+    the deployed Edge worker);
+  - physical devices.
+
 ## 4. Risks and how they're handled
 
 | Risk | Handling |
