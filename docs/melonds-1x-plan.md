@@ -8,7 +8,7 @@ rules). This file is the working plan; each phase ends with a measured result wr
 - **Source.** `rebitplay/melonDS`, new branch `feat/recore-1x` from upstream `497aa6cd`, checked out
   as a new worktree `~/Code/rebitplay/melonds-recore-1x` (same repository as `melonds-cross-rom`).
   The 0.9.3 branch `perf/wasm-speed` and the room branch `feat/nds-stream-host` are only read.
-- **Frontend.** A new small libretro frontend for 1.x in the fork, `src/libretro/` (Recore's ABI is
+- **Frontend.** A new small (see Scope: product features later) libretro frontend for 1.x in the fork, `src/libretro/` (Recore's ABI is
   libretro-shaped, so Recore itself needs no new native code). It takes over from the 0.9.3
   frontend only what single player uses: the four options the client sets (`melonds_screen_layout`,
   `melonds_touch_mode`, `melonds_opengl_renderer`, `melonds_wfc_online`) plus BIOS/firmware choice,
@@ -50,11 +50,22 @@ rules). This file is the working plan; each phase ends with a measured result wr
    WebViews): profile-driven work on `RenderPolygonScanline` / `RenderPixel`.
 6. **Report to the user with numbers.** Release questions (below) answered before any upload.
 
-## Open questions for the user (later, not blocking phase 1)
+## Scope (user, 2026-11-09)
 
-- 0.9.3 save states do not load in 1.x. Keep `melonds_recore_3` for old states, or warn and drop?
-- Whether a threaded build (`profile: mt`, needs cross-origin isolation) is acceptable for NDS
-  (1.x's threaded software 3D) on the platforms Rebit ships to.
+- **An experiment.** The goal is to prove melonDS on WASM can be made much faster. Nothing goes into
+  rebit-client; only if 1.x ends up much faster does the user decide on bringing it in.
+- **0.9.3 save states are dropped**, no compatibility work.
+- **No threads** (`profile: mt`): mobile cannot run it and threads are scarce there. Single thread only.
+
+So product features (WFC, mic, screen layouts, touch modes) wait until a release is decided;
+the frontend first does only what the benchmark and tests need: ROM, BIOS/firmware, video, audio,
+input and touch, states, `.sav`, reset, the hidden-frame flag.
+
+**Benchmark states.** The production fixtures are 0.9.3 states (savestate major 9; 1.x is 14), so
+they cannot load. New 1.x states are made once from the fixtures' battery saves with scripted
+input to the same scenes (MKDS race and menu, Tetris, Platinum, SoulSilver, KH 358/2), kept
+outside the repository in `/tmp/rt-fixtures/melonds-1x/`. 0.9.3 vs 1.x is compared on matching
+scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states.
 
 ## Log
 
