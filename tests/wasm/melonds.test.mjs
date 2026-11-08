@@ -66,7 +66,9 @@ async function melonds({ options = {}, bios = false, save = null, name = 'recore
     };
     const setOption = (key, value) => withString(key, (k) => withString(value, (v) => core.call('recore_option_set', k, v)));
     // the console's settings for melonDS (use-emulator.ts buildRetroarchCoreConfig)
-    for (const [key, value] of Object.entries({ melonds_touch_mode: 'Touch', ...options })) {
+    // MELONDS_OPTIONS=melonds_jit=disabled,...: extra core options for every test
+    const extra = Object.fromEntries((process.env.MELONDS_OPTIONS ?? '').split(',').filter(Boolean).map((pair) => pair.split('=')));
+    for (const [key, value] of Object.entries({ melonds_touch_mode: 'Touch', ...extra, ...options })) {
         assert.equal(setOption(key, value), 0, `${key}=${value}`);
     }
     if (bios) for (const file of PRODUCTION_BIOS) FS.writeFile(`/system/${file}`, readFileSync(path.join(biosDir, file)));
