@@ -120,11 +120,11 @@ From the audit of the 16 checked-out emulator cores (see [systems.md](systems.md
 | `GET_LOG_INTERFACE` | Log ring, levels, read by host | all | 0 |
 | `GET_SYSTEM_DIRECTORY`, `GET_SAVE_DIRECTORY`, `GET_CORE_ASSETS_DIRECTORY`, `GET_CONTENT_DIRECTORY` | Fixed paths `/system`, `/saves`, `/assets`, `/content` | all | 0 |
 | `GET_VARIABLE`, `GET_VARIABLE_UPDATE`, `SET_VARIABLES`, `SET_CORE_OPTIONS` (v0, v1, v2, `_INTL`, `_DISPLAY`, `_UPDATE_DISPLAY_CALLBACK`), `GET_CORE_OPTIONS_VERSION`, `SET_VARIABLE` | Full option table; values from host; definitions exported as JSON | all | 0 |
-| `SET_SYSTEM_AV_INFO`, `SET_GEOMETRY` | Update AV info, set "changed" flags for the host | gpgx, handy, fuse, pcsx, puae, vice, melondsds | 0 |
+| `SET_SYSTEM_AV_INFO`, `SET_GEOMETRY` | Update AV info, set "changed" flags for the host | gpgx, handy, fuse, pcsx, puae, vice | 0 |
 | `GET_INPUT_BITMASKS` | `true`; joypad mask returned in one call | most | 0 |
 | `SET_INPUT_DESCRIPTORS`, `SET_CONTROLLER_INFO` | Stored and exported to the host (labels, device types) | most | 0 |
 | `GET_AUDIO_VIDEO_ENABLE` | Host output flags (skip video/audio during rollback replay and fast-forward) | gpgx, snes9x, prosystem | 0 |
-| `GET_FASTFORWARDING`, `SET_FASTFORWARDING_OVERRIDE`, `GET_THROTTLE_STATE` | Report host speed state | puae, vice, melondsds | 1 |
+| `GET_FASTFORWARDING`, `SET_FASTFORWARDING_OVERRIDE`, `GET_THROTTLE_STATE` | Report host speed state | puae, vice | 1 |
 | `SET_MEMORY_MAPS`, `SET_SERIALIZATION_QUIRKS`, `SET_SUPPORT_ACHIEVEMENTS` | Stored; used by rcheevos and state handling | most | 0 |
 | `GET_GAME_INFO_EXT`, `SET_CONTENT_INFO_OVERRIDE` | In-memory content where allowed, real path otherwise | most | 0 |
 | `SET_SUPPORT_NO_GAME` | Allowed (DOS shell, BIOS boot) | dosbox_pure | 4 |
@@ -134,16 +134,16 @@ From the audit of the 16 checked-out emulator cores (see [systems.md](systems.md
 | `SET_KEYBOARD_CALLBACK` | Called for each queued keyboard event at frame start | cap32, puae, vice | 3 |
 | `SET_DISK_CONTROL_INTERFACE`, `SET_DISK_CONTROL_EXT_INTERFACE`, `GET_DISK_CONTROL_INTERFACE_VERSION` | Exposed through `recore_disk_*` | gpgx, cap32, fuse, pcsx, puae, vice | 3 |
 | `GET_VFS_INTERFACE` | v3 over the Emscripten file system | 12; dosbox_pure requires v3 | 3 |
-| `GET_RUMBLE_INTERFACE` | Strength per port and motor → host → `Gamepad.vibrationActuator` | pcsx, mupen64plus, melondsds | 4 |
+| `GET_RUMBLE_INTERFACE` | Strength per port and motor → host → `Gamepad.vibrationActuator` | pcsx, mupen64plus | 4 |
 | `GET_LED_INTERFACE` | LED states → host | gpgx, puae, vice | 3 |
-| `SET_ROTATION` | Rotation → renderer | melondsds | 5 |
-| `SHUTDOWN` | Shutdown request → host | cap32, vice, melondsds | 3 |
+| `SET_ROTATION` | Rotation → renderer | none today | 5 |
+| `SHUTDOWN` | Shutdown request → host | cap32, vice | 3 |
 | `SET_SUBSYSTEM_INFO` | Accepted, not used | some | 0 |
 | `SET_AUDIO_BUFFER_STATUS_CALLBACK`, `SET_MINIMUM_AUDIO_LATENCY` | Report host audio buffer occupancy | gpgx, handy, pcsx | 2 |
-| `SET_FRAME_TIME_CALLBACK` | Called with the emulated frame time (deterministic) | melondsds | 5 |
-| `GET_MICROPHONE_INTERFACE` | Extension `mic` | melondsds | 5 |
-| `GET_SENSOR_INTERFACE` | Not supported (returns false) | melondsds | – |
-| `SET_HW_RENDER`, `GET_PREFERRED_HW_RENDER`, `SET_HW_SHARED_CONTEXT` | The host's WebGL2 context, ES 2 and 3.0 (§6.4); `GET_HW_RENDER_INTERFACE` returns false (GL has none) | mupen64plus (required), melonds, melondsds, dosbox_pure (optional) | 5 |
+| `SET_FRAME_TIME_CALLBACK` | Called with the emulated frame time (deterministic) | none today | 5 |
+| `GET_MICROPHONE_INTERFACE` | Extension `mic` | none today | 5 |
+| `GET_SENSOR_INTERFACE` | Not supported (returns false) | none today | – |
+| `SET_HW_RENDER`, `GET_PREFERRED_HW_RENDER`, `SET_HW_SHARED_CONTEXT` | The host's WebGL2 context, ES 2 and 3.0 (§6.4); `GET_HW_RENDER_INTERFACE` returns false (GL has none) | mupen64plus (required), melonds, dosbox_pure (optional) | 5 |
 | `GET_CURRENT_SOFTWARE_FRAMEBUFFER` | Not supported at first (emulator core falls back) | pcsx | – |
 | `GET_MIDI_INTERFACE` | Not supported | dosbox_pure | – |
 | `GET_CAMERA_INTERFACE`, `GET_LOCATION_INTERFACE` | Not supported | none | – |
