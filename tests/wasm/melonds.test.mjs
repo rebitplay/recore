@@ -107,6 +107,8 @@ async function melonds({ options = {}, bios = false, save = null, name = 'recore
                 touchX: v.getUint16(0x12, true) >> 4,
                 touchY: v.getUint16(0x14, true) >> 4,
                 micPeak: v.getUint16(0x18, true),
+                mic: v.getUint16(0x16, true),
+                arm7Loops: v.getUint32(0x1c, true),
             };
         },
         resetMicPeak() {
@@ -233,9 +235,11 @@ test('the DS test cartridge: picture on both screens, buttons, sound, touch, mic
     const peak = core.shared().micPeak;
     assert.ok(peak > 600 && peak <= 760, `the game hears the tone (${peak}, ${12000 >> 4} expected)`);
     assert.equal(core.call('recore_ext_mic_set_active', 0), 0);
+    // the touch screen controller still holds its last conversion; the game may read it once
+    core.frames(1);
     core.resetMicPeak();
     core.frames(3);
-    assert.ok(core.shared().micPeak < 16, 'silence after the microphone stops');
+    assert.ok(core.shared().micPeak < 16, `silence after the microphone stops (${core.shared().micPeak})`);
 
     // the in-game save: START writes 'R' and the frame counter; melonDS writes /saves/<rom>.sav
     const before = core.saveFile();
