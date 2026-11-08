@@ -98,22 +98,30 @@ Recore mGBA artifact (one, single player and link): c758314 + Rebit link patch s
 - `rebitRecoreStats` and the `?recore_stats=1` overlay show link numbers too: frames, rollbacks,
   rollback depth, replay ms p95, stalls, waiting-for seats.
 
-### 2.3 One engine for both modes
+### 2.3 Lockstep first, rollback later (user, 2026-11-08)
 
-- `lib/gba-link-rollback/engine.ts` and `frame-loop.ts` become the single link engine over a
-  Recore runtime that implements `GbaLinkRollbackRuntime`, then over a narrowed interface once
-  the old runtime is gone.
-- **Lockstep becomes the engine with prediction off** (max rollback 0, advance only with every
-  seat's confirmed input, the same input-delay control). It replaces `mgba_dual` and the host-tick
-  protocol. The room type `gba_link_cable` stays the product's "Classic" choice, with the same
-  menus, waiting room and limits, but rides the rollback protocol and transports (P2P star,
-  Edge). That's a Laravel and Signal change, part of the identity release.
-- **Mode choice** stays the player's (lockstep default), plus a guard: rollback isn't offered at
-  player counts or on devices where the measured replay cost doesn't fit the frame budget.
-- Feature parity, both modes: waiting room and **Start from** checkpoints, Signal seat recovery,
-  epoch restart, spectators (native snapshot transfer), replay recording and the replay viewer,
-  RetroAchievements, RTC epoch, room speed, telemetry, fault handling. Phase 0 produces the
-  complete parity list from both hooks; nothing on it may be lost.
+Lockstep (`gba_link_cable`, the default) carries about 93% of GBA link rooms. Rollback is a beta.
+So:
+
+- **Release 1: lockstep on Recore.**
+  - The classic protocol, transports (WebRTC star, Edge Link 2), Signal and the room flow stay as
+    they are. Only the core under `use-gba-link-cable.ts` changes, from `mgba_dual_libretro_6` to
+    Recore `link-mgba`: every seat runs all consoles and applies the host's ordered ticks, as today.
+  - The classic peer `hello` gains the core identity. A new client:
+    - hosts on Recore only when the Laravel switch allows it;
+    - follows the host's identity when it joins, so it loads the old core for old hosts;
+    - shows the existing mismatch failure when the identities differ.
+  - The replay `core_build` gets a new value next to `mgba-multiplayer-4/5/6` (Laravel
+    `NetplayRoomSession`, client `replay-recorder.ts`); old replays keep their loader.
+  - The host draws and plays through the Recore runner (display grid, audio, stats).
+- **Rollback beta** keeps running on `gba-link-rollback-13` in release 1, unchanged.
+- **Release 2: one engine.**
+  - Once lockstep is stable on Recore, rollback moves to the same artifact.
+  - Then lockstep and rollback merge into one engine, with lockstep as prediction off.
+  - Only then does `gba_link_cable` move to the rollback protocol.
+- Feature parity for every release: waiting room and **Start from**, Signal seat recovery, epoch
+  restart, spectators, replays, RetroAchievements, RTC epoch, room speed, telemetry, fault
+  handling (Appendix A). Nothing on it may be lost.
 
 ### 2.4 Saves (non-negotiable)
 
@@ -147,8 +155,8 @@ Recore mGBA artifact (one, single player and link): c758314 + Rebit link patch s
 ## 3. Phases
 
 Each phase ends with its gate passing, my own verification (repo, tests, real sessions), and a
-written report. Agents are Codex (gpt-6-astra, reasoning max) in their own Herdr tab, worktrees
-per repo, with the `flock` build and Chrome locks.
+written report. From Phase 2b on, Claude does the work directly (no subagents for task-sized
+work), with the `flock` build and Chrome locks.
 
 ### Phase 0: baseline and harness (no product change)
 1. Feature parity list from both hooks (every user-visible and protocol behaviour), committed as
@@ -181,23 +189,28 @@ per repo, with the `flock` build and Chrome locks.
 3. Cross-runtime check: the same golden traces on `gba-link-rollback-13` and on the extension,
    compared per confirmed frame. Any divergence is explained by a listed patch or fixed.
 
-### Phase 3: host and engine on Recore
-1. Runner link mode, display grid, audio, stats; both profiles.
-2. A Recore `GbaLinkRollbackRuntime` and the engine on it; lockstep = prediction off.
-3. Determinism across environments: the same traces give identical confirmed hashes on Worker
-   and main, Chromium, Firefox and WebKit (Playwright WebKit for the iOS WebView).
+### Phase 3: lockstep on Recore (release 1)
+1. A Recore link runtime for the classic hook: the `mgba_dual` calls that `use-gba-link-cable.ts`
+   makes (load, keys, run frame, framebuffers, audio, states, hashes, detach, RTC epoch,
+   spectator snapshots) mapped onto `recore_ext_link_*`. That covers seats, detach, the visible
+   player and spectator snapshots.
+2. The runner's link mode: present the screen grid, the local audio and the stats overlay. Both
+   profiles, main by default until measured.
+3. Determinism: the same ticks give identical state hashes across Worker and main, Chromium,
+   Firefox and WebKit.
+4. Identity in `hello`, the host-follows rule, the Laravel `gba_link_recore` switch, and the
+   replay `core_build`.
+5. Gate (§5, lockstep only): the full lockstep E2E on loopback (2P/3P/4P, WebRTC and Edge,
+   waiting room, Start from, recovery, spectator, replays new and old, achievements, leave and back
+   to single player), the save gate, perf against the Phase 0 lockstep baseline, and the user on
+   two devices via the preview.
 
-### Phase 4: rooms on Recore, behind the server switch
-1. `use-gba-link-rollback` and the lockstep path drive the Recore engine for the new identity;
-   the old paths remain for the old identity.
-2. Laravel `gba_link_recore` rollout and Signal capability for `recore-gba-link-1` (GBA rollback
-   release contract: Laravel `config/services.php` + `.env.example`, Signal
-   `GbaLinkRollbackCapability` + `.env.example`, client rollout and artifact references, manifest
-   — together, and Signal never on an older default).
-3. Full E2E on loopback: 2P/3P/4P × lockstep/rollback × P2P/Edge, waiting room, Start from,
-   recovery, spectator, replay record and playback (new and old replays), achievements, leave and
-   back to single player, **save export gate**.
-4. Preview on NetBird for the user: two devices, including the user's phone, both modes.
+### Phase 4: rollback beta on Recore, then one engine (release 2)
+1. `use-gba-link-rollback` on the Recore runtime (`recore-gba-link-1` capability: Laravel
+   `config/services.php` + `.env.example`, Signal `GbaLinkRollbackCapability` + `.env.example`,
+   client rollout, manifest, all together).
+2. The single engine, with lockstep as prediction off; `gba_link_cable` moves onto it.
+3. The full matrix again, for both modes.
 
 ### Phase 5: release (each step needs the user's go)
 1. Upload `mgba_recore_3` (or its successor) and push the four repositories in contract order; Signal restart and
