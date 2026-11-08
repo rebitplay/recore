@@ -457,7 +457,9 @@ test('classic lockstep: a seat leaves, the others keep playing, snapshots and re
         assert.equal(call('recore_ext_link_read_memory', 0, 0x080000b2, 3), 0, 'bad width');
         const sizeBefore = call('recore_ext_link_state_size');
 
+        const frameBeforeDetach = link.frameNumber();
         assert.equal(call('recore_ext_link_detach', 2), 0);
+        assert.equal(link.frameNumber(), frameBeforeDetach, 'frames keep counting when a seat leaves');
         assert.equal(call('recore_ext_link_attached'), 0b011);
         assert.equal(call('recore_ext_link_detach', 2), E_ARGUMENT, 'already gone');
         assert.equal(call('recore_ext_link_input', 2, link.frameNumber(), 0), E_ARGUMENT, 'no input for a gone seat');

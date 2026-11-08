@@ -1685,7 +1685,10 @@ RECORE_API int recore_ext_link_detach(uint32_t seat) {
 			gSession.players[i].user.sleeping = false;
 		}
 	}
+	/* the ring's geometry changed, but the room's frames keep counting (as mgba_dual's did) */
+	const uint32_t frame = gRollback.logicalFrame;
 	_rollbackResetRing();
+	gRollback.logicalFrame = frame;
 	return RECORE_OK;
 }
 
