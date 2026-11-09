@@ -29,7 +29,8 @@ const artifactDir = path.dirname(artifactPath);
 const artifact = path.basename(artifactPath, '.js');
 const frames = Number(framesArg);
 const fixtures = process.env.REBIT_FIXTURES ?? '/tmp/rt-fixtures';
-const scenes = path.join(fixtures, 'melonds-1x');
+// the 0.9.3 artifacts (melonds_recore_N) run the same scenes from their own states (melonds-093)
+const scenes = path.join(fixtures, artifact.startsWith('melonds1x') ? 'melonds-1x' : 'melonds-093');
 const shots = process.env.REBIT_SHOTS ?? '/tmp/melonds-browser';
 mkdirSync(shots, { recursive: true });
 

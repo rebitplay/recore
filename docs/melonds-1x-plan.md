@@ -98,3 +98,17 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   boot screens match the interpreter; JIT runs are deterministic. Same artifact, 2 alternating
   rounds: interpreter 171.1 ms → JIT 120.7 ms total (-29%); Pokémon -37..-42%, MKDS race -16..-18%,
   KH -17..-22%. For reference `melonds_recore_3` (0.9.3 + Rebit) was 144.6 ms on these scenes.
+- 2026-11-09: **WebGL2 renderer.** melonDS 1.x's GL renderer (2D and 3D on the GPU) runs on WebGL2
+  (fork: `rebit/recore/rebit_gl.h`, GLSL ES conversion in `src/OpenGLSupport.cpp`, shader fixes).
+  JIT: block transfers inline (-1.6%). Browser numbers, Chromium on this machine's GPU
+  (`tools/bench-melonds-browser.mjs`, 600 frames, same scenes; 0.9.3 from its own scene states):
+
+  | Total, 15 scenes | software | WebGL2 |
+  | --- | --- | --- |
+  | `melonds_recore_3` (production, 0.9.3) | 134.0 ms | 108.4 ms |
+  | 1.x + JIT | 107.8 ms | **54.5 ms** |
+
+  MKDS race 8.1 → 6.0 ms (GL vs GL), Platinum 7.6 → 3.5, SoulSilver 10.5 → 4.5, KH 6.8–7.4 → 3.9–5.2.
+  Pictures match the software renderer on all 15 scenes. Open: phones (OES_draw_buffers_indexed
+  is needed for per-buffer colour masks; display-capture readbacks), a GL error on a texParameter
+  with no texture bound (harmless), upscaling.
