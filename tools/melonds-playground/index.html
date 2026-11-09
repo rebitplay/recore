@@ -103,14 +103,44 @@ async function start() {
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false });
     const { default: create } = await import(`/out/${artifact}.js`);
     const logs = [];
-    report('loading the core');
+    report('loading the core (1.7 MB)');
+    $('stats').textContent = 'loading the core';
     const M = await create({ print: (t) => logs.push(t), printErr: (t) => logs.push(t) });
     report('core ready');
     const call = (name, ...a) => M[`_${name}`](...a);
     const str = (v) => { const n = M.lengthBytesUTF8(v) + 1; const p = call('recore_alloc', n); M.stringToUTF8(v, p, n); return p; };
     const view = () => new DataView(M.HEAPU8.buffer);
-    const bytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+    // downloads with progress on the page; every step is also reported to the server
+    const t0 = performance.now();
+    const step = (text) => {
+        $('stats').textContent = text;
+        report(`[${((performance.now() - t0) / 1000).toFixed(1)} s] ${text}`);
+    };
+    const bytes = async (url) => {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+        const total = Number(response.headers.get('content-length')) || 0;
+        const reader = response.body.getReader();
+        const parts = [];
+        let got = 0, shown = 0;
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            parts.push(value);
+            got += value.length;
+            if (got - shown > 1 << 20) {
+                shown = got;
+                $('stats').textContent = `downloading ${url}: ${(got / 1048576).toFixed(1)}${total ? ` / ${(total / 1048576).toFixed(1)}` : ''} MB`;
+            }
+        }
+        const out = new Uint8Array(got);
+        let at = 0;
+        for (const part of parts) { out.set(part, at); at += part.length; }
+        step(`downloaded ${url} (${(got / 1024).toFixed(0)} KB)`);
+        return out;
+    };
 
+    step('starting the core');
     if (call('recore_init') !== 0) throw new Error('recore_init');
     if (useGL) {
         M.recoreWebGL = gl;
@@ -122,6 +152,7 @@ async function start() {
     const base = game.rom.replace(/\.[^.]+$/, '');
     if (game.sram && !scene) M.FS.writeFile(`/saves/${base}.sav`, await bytes(`/sram/${game.id}`));
     const rom = await bytes(`/rom/${game.id}`);
+    step('loading the game');
     const rp = call('recore_alloc', rom.length);
     M.HEAPU8.set(rom, rp);
     if (call('recore_load_game', str(`/content/${game.rom}`), rp, rom.length) !== 0) throw new Error(`load: ${logs.slice(-5).join('\n')}`);
@@ -134,6 +165,7 @@ async function start() {
         call('recore_free', sp);
     }
 
+    step(`running (${logs.filter((l) => /OpenGL|WebGL|software/.test(l)).join(' / ') || 'no renderer message'})`);
     // presentation: the hardware target's texture or the software frame, blitted to the canvas
     const presentFB = gl.createFramebuffer();
     const softTex = gl.createTexture();

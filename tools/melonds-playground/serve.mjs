@@ -78,10 +78,15 @@ const server = http.createServer((request, response) => {
     }
     console.log(`${new Date().toISOString().slice(11, 19)} ${request.socket.remoteAddress} ${request.method} ${url.pathname} ${request.headers['user-agent']?.slice(0, 120) ?? ''}`);
     const send = (status, body, type = 'application/octet-stream') => {
-        response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
+        response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', 'content-length': Buffer.byteLength(body) });
         response.end(body);
     };
-    const file = (p) => (existsSync(p) ? send(200, readFileSync(p), types[path.extname(p)] ?? 'application/octet-stream') : send(404, 'not found'));
+    const file = (p) => {
+        if (!existsSync(p)) return send(404, 'not found');
+        const body = readFileSync(p);
+        response.on('finish', () => console.log(`   sent ${url.pathname} (${body.length} bytes)`));
+        send(200, body, types[path.extname(p)] ?? 'application/octet-stream');
+    };
     const parts = url.pathname.split('/').filter(Boolean);
     if (url.pathname === '/') return file(path.join(here, 'index.html'));
     if (url.pathname === '/api/list') return send(200, JSON.stringify({ games: games(), artifacts: artifacts() }), 'application/json');
