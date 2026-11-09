@@ -54,6 +54,34 @@ report(`page loaded: ${navigator.userAgent}`);
 <script type="module">
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
+// IndexedDB cache for ROMs: one entry per game (an older version of a game is replaced)
+const romCache = (() => {
+    const open = () => new Promise((resolve, reject) => {
+        const r = indexedDB.open('melonds-playground', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('roms');
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+    });
+    let db;
+    const tx = async (mode, fn) => {
+        db ??= await open();
+        return new Promise((resolve, reject) => {
+            const t = db.transaction('roms', mode);
+            const result = fn(t.objectStore('roms'));
+            t.oncomplete = () => resolve(result.result);
+            t.onerror = () => reject(t.error);
+        });
+    };
+    return {
+        async get(key) {
+            try {
+                const entry = await tx('readonly', (store) => store.get(key.split('/')[0]));
+                return entry?.key === key ? new Uint8Array(entry.data) : null;
+            } catch { return null; }
+        },
+        put: (key, data, id) => tx('readwrite', (store) => store.put({ key, data: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) }, id)),
+    };
+})();
 const list = await (await fetch('/api/list')).json();
 
 // --- setup screen -------------------------------------------------------------------------
@@ -100,6 +128,7 @@ async function start() {
     $('mute').onclick = () => { muted = !muted; $('mute').textContent = `Sound: ${muted ? 'off' : 'on'}`; };
 
     const canvas = $('screen');
+    const fullRes = params.get('dpr') === '1';
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false });
     const { default: create } = await import(`/out/${artifact}.js`);
     const logs = [];
@@ -151,7 +180,15 @@ async function start() {
     for (const f of ['biosnds7.rom', 'biosnds9.rom', 'firmware.bin']) M.FS.writeFile(`/system/${f}`, await bytes(`/bios/${f}`));
     const base = game.rom.replace(/\.[^.]+$/, '');
     if (game.sram && !scene) M.FS.writeFile(`/saves/${base}.sav`, await bytes(`/sram/${game.id}`));
-    const rom = await bytes(`/rom/${game.id}`);
+    // ROMs are kept in IndexedDB (Cache Storage needs a secure context; this page is plain http on
+    // NetBird), keyed by game, file and size so a changed fixture downloads again
+    const romKey = `${game.id}/${game.rom}/${game.romSize}`;
+    let rom = await romCache.get(romKey);
+    if (rom) step(`ROM from cache (${(rom.length / 1048576).toFixed(1)} MB)`);
+    else {
+        rom = await bytes(`/rom/${game.id}`);
+        await romCache.put(romKey, rom, game.id).catch((e) => report(`ROM cache write failed: ${e}`));
+    }
     step('loading the game');
     const rp = call('recore_alloc', rom.length);
     M.HEAPU8.set(rom, rp);
@@ -176,7 +213,10 @@ async function start() {
         const f = call('recore_frame');
         const width = v.getUint32(f + 8, true), height = v.getUint32(f + 12, true);
         if (!width) return;
-        if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+        // ?dpr=1 draws at the on-screen size in device pixels, like Rebit's client (diagnosis)
+        let dw = width, dh = height;
+        if (fullRes) { const r = canvas.getBoundingClientRect(); dw = Math.round(r.width * devicePixelRatio); dh = Math.round(r.height * devicePixelRatio); }
+        if (canvas.width !== dw || canvas.height !== dh) { canvas.width = dw; canvas.height = dh; }
         const oldRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), oldDraw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
         const oldTex = gl.getParameter(gl.TEXTURE_BINDING_2D), oldActive = gl.getParameter(gl.ACTIVE_TEXTURE);
         const scissor = gl.isEnabled(gl.SCISSOR_TEST);
@@ -209,7 +249,7 @@ async function start() {
             gl.activeTexture(oldActive);
         }
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
-        gl.blitFramebuffer(0, flip ? height : 0, width, flip ? 0 : height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        gl.blitFramebuffer(0, flip ? height : 0, width, flip ? 0 : height, 0, 0, dw, dh, gl.COLOR_BUFFER_BIT, gl.NEAREST);
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, oldRead);
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, oldDraw);
         if (scissor) gl.enable(gl.SCISSOR_TEST);
@@ -304,7 +344,7 @@ async function start() {
         if (now - statT >= 1000) {
             const jit = logs.filter((l) => l.startsWith('JIT:')).at(-1)?.replace(/^JIT: frame \d+, /, '') ?? '';
             $('stats').textContent =
-                `${renderer()}, ${$('jit').value === 'enabled' ? 'JIT' : 'interpreter'}  ${(statFrames * 1000 / (now - statT)).toFixed(1)} fps\n` +
+                `${renderer()}, ${$('jit').value === 'enabled' ? 'JIT' : 'interpreter'}${fullRes ? `, canvas ${canvas.width}x${canvas.height}` : ''}  ${(statFrames * 1000 / (now - statT)).toFixed(1)} fps\n` +
                 `core ${(statCore / Math.max(1, statFrames)).toFixed(2)} ms/frame (worst ${statWorst.toFixed(1)}), ${(statCore / Math.max(1, statFrames) / (1000 / FPS) * 100).toFixed(0)}% of a DS frame\n` +
                 (jit ? `JIT ${jit}` : '');
             if (!window.sentLog || now - window.sentLog > 5000) {

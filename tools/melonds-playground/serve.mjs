@@ -12,6 +12,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -49,6 +50,7 @@ function games() {
                 id,
                 name: meta.name,
                 rom: meta.rom,
+                romSize: statSync(path.join(dir, id, meta.rom)).size,
                 sram: !!meta.saves.find((s) => s.type === 'sram'),
                 scenes: scenes.filter((f) => f.startsWith(`${id}-`) && f.endsWith('.state')).map((f) => f.slice(id.length + 1, -6)),
             };
@@ -66,7 +68,11 @@ function artifacts() {
 
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json' };
 
-const server = http.createServer((request, response) => {
+// PLAYGROUND_CERT/PLAYGROUND_KEY: https, which the client runtime's AudioWorklet needs off localhost
+const tls = process.env.PLAYGROUND_CERT && process.env.PLAYGROUND_KEY
+    ? { cert: readFileSync(process.env.PLAYGROUND_CERT), key: readFileSync(process.env.PLAYGROUND_KEY) }
+    : null;
+const handler = (request, response) => {
     const url = new URL(request.url, `http://${host}`);
     if (url.pathname === '/api/log') {
         // the page reports what happened on the device (errors, the core's log)
@@ -89,6 +95,9 @@ const server = http.createServer((request, response) => {
     };
     const parts = url.pathname.split('/').filter(Boolean);
     if (url.pathname === '/') return file(path.join(here, 'index.html'));
+    // the same game on rebit-client's Recore runtime (built into ./client, see .playground-recore)
+    if (url.pathname === '/client' || url.pathname === '/client/') return file(path.join(here, 'client/index.html'));
+    if (parts[0] === 'client' && parts[1] === 'assets' && /^[\w.-]+\.(js|css|wasm)$/.test(parts[2] ?? '')) return file(path.join(here, 'client/assets', parts[2]));
     if (url.pathname === '/api/list') return send(200, JSON.stringify({ games: games(), artifacts: artifacts() }), 'application/json');
     if (parts[0] === 'out' && /^melonds(1x|jit)_[\w.]+\.(js|wasm)$/.test(parts[1] ?? '')) return file(path.join(out, parts[1]));
     const game = games().find((g) => g.id === parts[1]);
@@ -101,5 +110,6 @@ const server = http.createServer((request, response) => {
     if (parts[0] === 'state' && game && game.scenes.includes(parts[2])) return file(path.join(fixtures, 'melonds-1x', `${game.id}-${parts[2]}.state`));
     if (parts[0] === 'bios' && ['biosnds7.rom', 'biosnds9.rom', 'firmware.bin'].includes(parts[1])) return file(path.join(fixtures, 'bios/nds', parts[1]));
     send(404, 'not found');
-});
-server.listen(port, host, () => console.log(`melonDS 1.x playground: http://${host}:${port}/`));
+};
+const server = tls ? https.createServer(tls, handler) : http.createServer(handler);
+server.listen(port, host, () => console.log(`melonDS 1.x playground: ${tls ? 'https' : 'http'}://${host}:${port}/`));
