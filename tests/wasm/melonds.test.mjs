@@ -24,10 +24,10 @@ import { decodeRetroArchState } from '../local/retroarch-state.mjs';
 import { loadArtifact } from './harness.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-// MELONDS_ARTIFACT=build/out/melonds1x_recore_1.js: the melonDS 1.x experiment (docs/melonds-1x-plan.md),
+// MELONDS_ARTIFACT=build/out/melondsjit_recore_1.js: the melonDS 1.x core (docs/melonds-1x-plan.md),
 // which cannot load production's 0.9.3 states
 const artifact = process.env.MELONDS_ARTIFACT ? path.resolve(process.env.MELONDS_ARTIFACT) : path.join(root, 'build/out/melonds_recore_2.js');
-const is1x = path.basename(artifact).startsWith('melonds1x');
+const is1x = /^melonds(1x|jit)_/.test(path.basename(artifact));
 const fixtures = process.env.REBIT_FIXTURES;
 const biosDir = fixtures ? path.join(fixtures, 'bios/nds') : null;
 const gamesDir = fixtures ? path.join(fixtures, 'melonds') : null;
@@ -144,7 +144,7 @@ async function untilSaveWritten(core, file, previous, timeoutMs = 8000) {
 test('melonds_recore_2 describes itself', { skip: !existsSync(artifact) }, async () => {
     const core = await melonds();
     const info = core.info();
-    assert.equal(info.emulatorCore, is1x ? 'melonds1x' : 'melonds');
+    assert.equal(info.emulatorCore, is1x ? path.basename(artifact).split('_')[0] : 'melonds');
     assert.equal(info.libraryName, 'melonDS');
     assert.equal(info.libraryVersion, is1x ? '1.1' : '0.9.3 75f03e5', 'the version production reports');
     assert.equal(info.raConsoleId, 18);

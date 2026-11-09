@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /*
  * A private playground for the melonDS 1.x experiment, outside Rebit's app: one page that runs a
- * melonds1x Recore artifact with the JIT and the WebGL2 renderer switchable, real-game fixtures
+ * melondsjit Recore artifact with the JIT and the WebGL2 renderer switchable, real-game fixtures
  * and the 1.x benchmark scenes, touch controls for phones and a stats overlay.
  *
  *   REBIT_FIXTURES=/tmp/rt-fixtures node tools/melonds-playground/serve.mjs [host] [port]
  *
  * Binds to the NetBird address (wt0) by default, never 0.0.0.0: the fixtures are private.
- * Artifacts come from build/out (melonds1x_*.js/.wasm); ?artifact=<name> picks one.
+ * Artifacts come from build/out (melondsjit_*.js/.wasm); ?artifact=<name> picks one.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -57,7 +57,7 @@ function games() {
 
 function artifacts() {
     return readdirSync(out)
-        .filter((f) => /^melonds1x_.*\.js$/.test(f))
+        .filter((f) => /^melonds(1x|jit)_.*\.js$/.test(f))
         .map((f) => ({ name: f.slice(0, -3), time: statSync(path.join(out, f)).mtimeMs }))
         // released builds first (newest first), then development builds
         .sort((a, b) => a.name.endsWith('_dev') - b.name.endsWith('_dev') || b.time - a.time)
@@ -90,7 +90,7 @@ const server = http.createServer((request, response) => {
     const parts = url.pathname.split('/').filter(Boolean);
     if (url.pathname === '/') return file(path.join(here, 'index.html'));
     if (url.pathname === '/api/list') return send(200, JSON.stringify({ games: games(), artifacts: artifacts() }), 'application/json');
-    if (parts[0] === 'out' && /^melonds1x_[\w.]+\.(js|wasm)$/.test(parts[1] ?? '')) return file(path.join(out, parts[1]));
+    if (parts[0] === 'out' && /^melonds(1x|jit)_[\w.]+\.(js|wasm)$/.test(parts[1] ?? '')) return file(path.join(out, parts[1]));
     const game = games().find((g) => g.id === parts[1]);
     if (parts[0] === 'rom' && game) return file(path.join(fixtures, 'melonds', game.id, game.rom));
     if (parts[0] === 'sram' && game) {

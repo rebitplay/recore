@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /*
- * Frame cost of the melonDS 1.x experiment (melonds1x_*) in Chromium on this machine's GPU: the
+ * Frame cost of the melonDS 1.x experiment (melondsjit_*) in Chromium on this machine's GPU: the
  * software renderer and the OpenGL renderer on WebGL2, with the JIT or the interpreter, on the
  * 1.x benchmark scenes ($REBIT_FIXTURES/melonds-1x/<gameId>-<scene>.state, see
  * docs/melonds-1x-plan.md). Pictures go to $REBIT_SHOTS (default /tmp/melonds-browser).
  *
- *   REBIT_FIXTURES=/tmp/rt-fixtures node tools/bench-melonds-browser.mjs build/out/melonds1x_recore_1.js \
+ *   REBIT_FIXTURES=/tmp/rt-fixtures node tools/bench-melonds-browser.mjs build/out/melondsjit_recore_1.js \
  *       [frames] [configs: soft,gl,soft-interp,gl-interp]
  *   BENCH_GAMES=1043 BENCH_STATES=race1 ... for one scene; BENCH_SWIFTSHADER=1 without a GPU.
  *
@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const [artifactArg, framesArg = '600', configsArg = 'soft,gl'] = process.argv.slice(2);
 if (!artifactArg) {
-    console.error('usage: node tools/bench-melonds-browser.mjs build/out/melonds1x_recore_N.js [frames] [configs]');
+    console.error('usage: node tools/bench-melonds-browser.mjs build/out/melondsjit_recore_N.js [frames] [configs]');
     process.exit(2);
 }
 const artifactPath = path.resolve(artifactArg);
@@ -30,7 +30,7 @@ const artifact = path.basename(artifactPath, '.js');
 const frames = Number(framesArg);
 const fixtures = process.env.REBIT_FIXTURES ?? '/tmp/rt-fixtures';
 // the 0.9.3 artifacts (melonds_recore_N) run the same scenes from their own states (melonds-093)
-const scenes = path.join(fixtures, artifact.startsWith('melonds1x') ? 'melonds-1x' : 'melonds-093');
+const scenes = path.join(fixtures, /^melonds(1x|jit)_/.test(artifact) ? 'melonds-1x' : 'melonds-093');
 const shots = process.env.REBIT_SHOTS ?? '/tmp/melonds-browser';
 mkdirSync(shots, { recursive: true });
 
@@ -91,8 +91,15 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
             page.on('pageerror', (error) => logs.push(`pageerror: ${error.message}`));
             await page.goto(base);
             const result = await page.evaluate(
-                async ({ artifact, options, id, scene, rom, frames, glDebug }) => {
+                async ({ artifact, options, id, scene, rom, frames, glDebug, noDrawBuffersIndexed }) => {
                     const { default: create } = await import(`/out/${artifact}.js`);
+                    if (noDrawBuffersIndexed) {
+                        // a browser without OES_draw_buffers_indexed (BENCH_NO_DBI=1)
+                        const getExtension = WebGL2RenderingContext.prototype.getExtension;
+                        WebGL2RenderingContext.prototype.getExtension = function (name) {
+                            return name === 'OES_draw_buffers_indexed' ? null : getExtension.call(this, name);
+                        };
+                    }
                     const canvas = document.createElement('canvas');
                     canvas.width = 512;
                     canvas.height = 384;
@@ -180,7 +187,7 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                         glErrors: [...new Set(glErrors)],
                     };
                 },
-                { artifact, options: CONFIGS[config], id, scene, rom: meta.rom, frames, glDebug: !!process.env.BENCH_GLDEBUG },
+                { artifact, options: CONFIGS[config], id, scene, rom: meta.rom, frames, glDebug: !!process.env.BENCH_GLDEBUG, noDrawBuffersIndexed: !!process.env.BENCH_NO_DBI },
             ).catch((error) => ({ error: String(error), logs: logs.slice(-10) }));
             if (result.png) {
                 writeFileSync(path.join(shots, `${id}-${scene}-${config}.png`), Buffer.from(result.png.split(',')[1], 'base64'));

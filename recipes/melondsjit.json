@@ -1,12 +1,12 @@
 {
-    "emulatorCore": "melonds1x",
+    "emulatorCore": "melondsjit",
     "build": 1,
     "system": "nintendo-ds",
     "source": {
         "repository": "https://github.com/rebitplay/melonDS.git",
-        "commit": "542f5b0fabc8a6589d2ad173edd363cb14828ccf",
+        "commit": "e016568f2e32b7271d0054484ae6ff503dddafd6",
         "checkout": "../melonds-recore-1x",
-        "note": "Experiment (docs/melonds-1x-plan.md): upstream melonDS 1.x (497aa6cd) on branch feat/recore-1x with the small Recore frontend in rebit/recore. Not used by rebit-client."
+        "note": "melonDS 1.x (upstream 497aa6cd) on branch feat/recore-1x with the Recore frontend in rebit/recore, the JIT's WebAssembly back end (src/ARMJIT_WASM) and the OpenGL renderer on WebGL2. Offered as the opt-in DS core melondsjit next to melonds (0.9.3); battery saves are shared, states are not. See docs/melonds-1x-plan.md."
     },
     "patches": [],
     "make": {

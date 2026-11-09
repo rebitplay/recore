@@ -15,12 +15,12 @@ const results = [];
 // BENCH_GAMES=1043 BENCH_STATES=956067,956053: only those (quick A/B on one game)
 const onlyGames = process.env.BENCH_GAMES?.split(',');
 const onlyStates = process.env.BENCH_STATES?.split(',');
-// Scenes: the melonDS 1.x experiment (melonds1x_*) cannot load production's 0.9.3 states, so both
+// Scenes: the melonDS 1.x experiment (melondsjit_*) cannot load production's 0.9.3 states, so both
 // cores also have raw states of the same scenes, reached from the games' battery saves by the same
 // scripted input (docs/melonds-1x-plan.md): melonds-1x/ and melonds-093/<gameId>-<scene>.state,
 // made with production's BIOS files (FreeBIOS with the real firmware), given to the core here too.
 // The 1.x core always runs its scenes; BENCH_SCENES=1 runs the 0.9.3 scenes on a 0.9.3 core.
-const is1x = path.basename(artifact).startsWith('melonds1x');
+const is1x = /^melonds(1x|jit)_/.test(path.basename(artifact));
 const sceneDir = is1x || process.env.BENCH_SCENES === '1' ? path.join(path.dirname(root), is1x ? 'melonds-1x' : 'melonds-093') : null;
 for (const id of readdirSync(root).sort()) {
     if (onlyGames && !onlyGames.includes(id)) continue;
