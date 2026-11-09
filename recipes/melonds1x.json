@@ -4,7 +4,7 @@
     "system": "nintendo-ds",
     "source": {
         "repository": "https://github.com/rebitplay/melonDS.git",
-        "commit": "618cf5646ce5a90341e0f85fb2d6217c08b62423",
+        "commit": "542f5b0fabc8a6589d2ad173edd363cb14828ccf",
         "checkout": "../melonds-recore-1x",
         "note": "Experiment (docs/melonds-1x-plan.md): upstream melonDS 1.x (497aa6cd) on branch feat/recore-1x with the small Recore frontend in rebit/recore. Not used by rebit-client."
     },

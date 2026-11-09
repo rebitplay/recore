@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>melonDS 1.x playground</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body { margin: 0; background: #111; color: #ddd; font: 13px/1.35 system-ui, sans-serif; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #setup { padding: 10px; display: grid; gap: 6px; grid-template-columns: auto 1fr; align-items: center; max-width: 520px; margin: 0 auto; }
+  #setup select, #setup button { font-size: 15px; padding: 6px; background: #222; color: #eee; border: 1px solid #444; border-radius: 6px; }
+  #setup button { grid-column: 1 / 3; padding: 10px; background: #2a5; border: 0; font-weight: 600; }
+  #game { display: none; flex-direction: column; align-items: center; height: 100dvh; }
+  #screen { width: min(100vw, calc((100dvh - 300px) * 256 / 384)); image-rendering: pixelated; background: #000; display: block; }
+  #stats { font: 11px/1.3 ui-monospace, monospace; white-space: pre; padding: 4px 6px; width: 100%; max-width: 520px; color: #9c9; }
+  #pad { position: relative; width: 100%; max-width: 520px; height: 190px; flex: none; }
+  .b { position: absolute; display: flex; align-items: center; justify-content: center; background: #2b2b2b; border: 1px solid #555; color: #ccc; border-radius: 50%; font-weight: 700; font-size: 15px; }
+  .b.on { background: #4a7; color: #fff; }
+  .d { border-radius: 8px; }
+  .sm { border-radius: 10px; font-size: 11px; }
+  #bar { display: flex; gap: 6px; padding: 4px; }
+  #bar button { font-size: 12px; padding: 4px 8px; background: #222; color: #ddd; border: 1px solid #444; border-radius: 5px; }
+</style>
+</head>
+<body>
+<div id="setup">
+  <b style="grid-column: 1 / 3; font-size: 16px">melonDS 1.x playground (not the Rebit app)</b>
+  <label>Core</label><select id="artifact"></select>
+  <label>Game</label><select id="gameSel"></select>
+  <label>Start at</label><select id="scene"></select>
+  <label>Renderer</label><select id="renderer"><option value="gl">WebGL2</option><option value="soft">Software</option></select>
+  <label>CPU</label><select id="jit"><option value="enabled">JIT</option><option value="disabled">Interpreter</option></select>
+  <label>Speed</label><select id="speed"><option value="1">Normal</option><option value="0">Unlimited (benchmark)</option></select>
+  <button id="start">Start</button>
+  <div id="info" style="grid-column: 1 / 3; color: #999; white-space: pre-wrap"></div>
+</div>
+<div id="game">
+  <canvas id="screen" width="256" height="384"></canvas>
+  <div id="stats"></div>
+  <div id="bar"><button id="restart">Change game</button><button id="mute">Sound: on</button></div>
+  <div id="pad"></div>
+</div>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const params = new URLSearchParams(location.search);
+const list = await (await fetch('/api/list')).json();
+
+// --- setup screen -------------------------------------------------------------------------
+for (const a of list.artifacts) $('artifact').add(new Option(a, a));
+for (const g of list.games) $('gameSel').add(new Option(g.name, g.id));
+const fillScenes = () => {
+    const g = list.games.find((x) => x.id === $('gameSel').value);
+    $('scene').innerHTML = '';
+    $('scene').add(new Option(g?.sram ? 'Boot (with its save)' : 'Boot', ''));
+    for (const s of g?.scenes ?? []) $('scene').add(new Option(`Scene: ${s}`, s));
+};
+$('gameSel').onchange = fillScenes;
+for (const key of ['artifact', 'gameSel', 'renderer', 'jit', 'speed']) if (params.get(key)) $(key).value = params.get(key);
+fillScenes();
+if (params.get('scene') !== null) $('scene').value = params.get('scene');
+const glProbe = document.createElement('canvas').getContext('webgl2');
+const dbg = glProbe?.getExtension('WEBGL_debug_renderer_info');
+$('info').textContent = [
+    `WebGL2: ${glProbe ? 'yes' : 'NO'}`,
+    glProbe ? `GPU: ${dbg ? glProbe.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : glProbe.getParameter(glProbe.RENDERER)}` : '',
+    glProbe ? `OES_draw_buffers_indexed: ${glProbe.getExtension('OES_draw_buffers_indexed') ? 'yes' : 'NO (the WebGL2 renderer may draw wrong)'}` : '',
+].join('\n');
+$('start').onclick = () => start().catch((e) => { alert(e.stack || e); console.error(e); });
+$('restart').onclick = () => {
+    const q = new URLSearchParams({ artifact: $('artifact').value, gameSel: $('gameSel').value, scene: $('scene').value, renderer: $('renderer').value, jit: $('jit').value, speed: $('speed').value });
+    location.search = q.toString();
+};
+
+// --- the emulator ---------------------------------------------------------------------------
+const JOY = { b: 0, y: 1, select: 2, start: 3, up: 4, down: 5, left: 6, right: 7, a: 8, x: 9, l: 10, r: 11 };
+let buttons = 0;
+let pointer = null; // [x, y] in -0x7fff..0x7fff over the picture, or null
+
+async function start() {
+    const artifact = $('artifact').value;
+    const game = list.games.find((g) => g.id === $('gameSel').value);
+    const scene = $('scene').value;
+    const useGL = $('renderer').value === 'gl';
+    const unlimited = $('speed').value === '0';
+    $('setup').style.display = 'none';
+    $('game').style.display = 'flex';
+    const audio = new AudioContext({ sampleRate: 32768 });
+    let muted = false;
+    $('mute').onclick = () => { muted = !muted; $('mute').textContent = `Sound: ${muted ? 'off' : 'on'}`; };
+
+    const canvas = $('screen');
+    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false });
+    const { default: create } = await import(`/out/${artifact}.js`);
+    const logs = [];
+    const M = await create({ print: (t) => logs.push(t), printErr: (t) => logs.push(t) });
+    const call = (name, ...a) => M[`_${name}`](...a);
+    const str = (v) => { const n = M.lengthBytesUTF8(v) + 1; const p = call('recore_alloc', n); M.stringToUTF8(v, p, n); return p; };
+    const view = () => new DataView(M.HEAPU8.buffer);
+    const bytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+
+    if (call('recore_init') !== 0) throw new Error('recore_init');
+    if (useGL) {
+        M.recoreWebGL = gl;
+        if (call('recore_hw_attach') !== 0) throw new Error('recore_hw_attach');
+    }
+    const options = { melonds_opengl_renderer: useGL ? 'enabled' : 'disabled', melonds_jit: $('jit').value, melonds_jit_stats: 'enabled', melonds_touch_mode: 'Touch' };
+    for (const [k, v] of Object.entries(options)) call('recore_option_set', str(k), str(v));
+    for (const f of ['biosnds7.rom', 'biosnds9.rom', 'firmware.bin']) M.FS.writeFile(`/system/${f}`, await bytes(`/bios/${f}`));
+    const base = game.rom.replace(/\.[^.]+$/, '');
+    if (game.sram && !scene) M.FS.writeFile(`/saves/${base}.sav`, await bytes(`/sram/${game.id}`));
+    const rom = await bytes(`/rom/${game.id}`);
+    const rp = call('recore_alloc', rom.length);
+    M.HEAPU8.set(rom, rp);
+    if (call('recore_load_game', str(`/content/${game.rom}`), rp, rom.length) !== 0) throw new Error(`load: ${logs.slice(-5).join('\n')}`);
+    if (scene) {
+        for (let i = 0; i < 5; i++) call('recore_run_frame', 7);
+        const st = await bytes(`/state/${game.id}/${scene}`);
+        const sp = call('recore_alloc', st.length);
+        M.HEAPU8.set(st, sp);
+        if (call('recore_state_load', sp, st.length) !== 0) throw new Error('state did not load');
+        call('recore_free', sp);
+    }
+
+    // presentation: the hardware target's texture or the software frame, blitted to the canvas
+    const presentFB = gl.createFramebuffer();
+    const softTex = gl.createTexture();
+    let softSize = [0, 0];
+    let rgba = null;
+    function present() {
+        const v = view();
+        const f = call('recore_frame');
+        const width = v.getUint32(f + 8, true), height = v.getUint32(f + 12, true);
+        if (!width) return;
+        if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
+        const oldRead = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING), oldDraw = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+        const oldTex = gl.getParameter(gl.TEXTURE_BINDING_2D), oldActive = gl.getParameter(gl.ACTIVE_TEXTURE);
+        const scissor = gl.isEnabled(gl.SCISSOR_TEST);
+        gl.disable(gl.SCISSOR_TEST);
+        let flip = false;
+        if (v.getUint32(f + 28, true)) {
+            const hw = call('recore_hw');
+            const tex = M.recoreGlTexture(v.getUint32(hw + 24, true));
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, presentFB);
+            gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+            flip = !v.getUint32(hw + 36, true);
+        } else {
+            const data = v.getUint32(f + 4, true), pitch = v.getUint32(f + 16, true);
+            if (!rgba || rgba.length !== width * height * 4) rgba = new Uint8Array(width * height * 4);
+            const src = M.HEAPU8;
+            for (let y = 0; y < height; y++) {
+                let s = data + y * pitch, d = y * width * 4;
+                for (let x = 0; x < width; x++, s += 4, d += 4) { rgba[d] = src[s + 2]; rgba[d + 1] = src[s + 1]; rgba[d + 2] = src[s]; rgba[d + 3] = 255; }
+            }
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, softTex);
+            if (softSize[0] !== width || softSize[1] !== height) {
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+                softSize = [width, height];
+            } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, presentFB);
+            gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, softTex, 0);
+            flip = true; // top row first
+            gl.bindTexture(gl.TEXTURE_2D, oldTex);
+            gl.activeTexture(oldActive);
+        }
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+        gl.blitFramebuffer(0, flip ? height : 0, width, flip ? 0 : height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, oldRead);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, oldDraw);
+        if (scissor) gl.enable(gl.SCISSOR_TEST);
+    }
+
+    // audio: 32768 Hz stereo chunks, a little ahead of the clock
+    let audioAt = 0;
+    function pumpAudio() {
+        for (let n = call('recore_audio_read', 4096); n; n = call('recore_audio_read', 4096)) {
+            if (muted || audio.state !== 'running') continue;
+            const pcm = new Int16Array(M.HEAPU8.buffer, call('recore_audio_buffer'), n * 2);
+            const buf = audio.createBuffer(2, n, 32768);
+            const l = buf.getChannelData(0), r = buf.getChannelData(1);
+            for (let i = 0; i < n; i++) { l[i] = pcm[i * 2] / 32768; r[i] = pcm[i * 2 + 1] / 32768; }
+            const now = audio.currentTime;
+            if (audioAt < now + 0.02 || audioAt > now + 0.25) audioAt = now + 0.05;
+            const node = audio.createBufferSource();
+            node.buffer = buf;
+            node.connect(audio.destination);
+            node.start(audioAt);
+            audioAt += n / 32768;
+        }
+    }
+    document.addEventListener('pointerdown', () => audio.resume(), { once: false });
+
+    // input
+    function writeInput() {
+        const v = view();
+        const b = call('recore_input_block');
+        v.setUint32(b + 4, buttons >>> 0, true);
+        if (pointer) { v.setInt16(b + 20, pointer[0], true); v.setInt16(b + 22, pointer[1], true); v.setUint16(b + 24, 1, true); }
+        else v.setUint16(b + 24, 0, true);
+    }
+    const toPointer = (e) => {
+        const r = canvas.getBoundingClientRect();
+        const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+        return [Math.round(Math.max(-1, Math.min(1, x * 2 - 1)) * 0x7fff), Math.round(Math.max(-1, Math.min(1, y * 2 - 1)) * 0x7fff)];
+    };
+    let touchId = null;
+    canvas.addEventListener('pointerdown', (e) => { touchId = e.pointerId; pointer = toPointer(e); canvas.setPointerCapture(e.pointerId); });
+    canvas.addEventListener('pointermove', (e) => { if (e.pointerId === touchId) pointer = toPointer(e); });
+    const lift = (e) => { if (e.pointerId === touchId) { touchId = null; pointer = null; } };
+    canvas.addEventListener('pointerup', lift);
+    canvas.addEventListener('pointercancel', lift);
+    const KEYS = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', x: 'a', z: 'b', s: 'x', a: 'y', q: 'l', w: 'r', Enter: 'start', Shift: 'select' };
+    addEventListener('keydown', (e) => { const k = KEYS[e.key]; if (k) { buttons |= 1 << JOY[k]; e.preventDefault(); } });
+    addEventListener('keyup', (e) => { const k = KEYS[e.key]; if (k) buttons &= ~(1 << JOY[k]); });
+    // on-screen pad: [label, button, left %, top px, size, extra class]
+    const PAD = [
+        ['L', 'l', 2, 0, 56, 'sm'], ['R', 'r', 86, 0, 56, 'sm'],
+        ['▲', 'up', 13, 40, 46, 'd'], ['◀', 'left', 2, 88, 46, 'd'], ['▶', 'right', 24, 88, 46, 'd'], ['▼', 'down', 13, 136, 46, 'd'],
+        ['X', 'x', 76, 40, 48], ['Y', 'y', 64, 88, 48], ['A', 'a', 88, 88, 48], ['B', 'b', 76, 136, 48],
+        ['SELECT', 'select', 38, 150, 64, 'sm'], ['START', 'start', 52, 150, 64, 'sm'],
+    ];
+    for (const [label, name, left, top, size, cls] of PAD) {
+        const el = document.createElement('div');
+        el.className = `b ${cls ?? ''}`;
+        el.textContent = label;
+        Object.assign(el.style, { left: `${left}%`, top: `${top}px`, width: `${size}px`, height: `${cls === 'sm' ? 30 : size}px` });
+        const down = (e) => { e.preventDefault(); buttons |= 1 << JOY[name]; el.classList.add('on'); el.setPointerCapture?.(e.pointerId); };
+        const up = () => { buttons &= ~(1 << JOY[name]); el.classList.remove('on'); };
+        el.addEventListener('pointerdown', down);
+        el.addEventListener('pointerup', up);
+        el.addEventListener('pointercancel', up);
+        $('pad').append(el);
+    }
+
+    // the loop: DS frames at 59.8261 Hz from the display's frames (or as fast as possible)
+    const FPS = 59.8261;
+    let last = performance.now(), owed = 0, frames = 0, coreMs = 0, worst = 0, statT = last, statFrames = 0, statCore = 0, statWorst = 0;
+    const renderer = () => (logs.some((l) => l.includes('OpenGL renderer on WebGL2')) ? 'WebGL2' : useGL ? 'software (WebGL2 did not start)' : 'software');
+    function runOne() {
+        writeInput();
+        const t = performance.now();
+        call('recore_run_frame', 7);
+        const ms = performance.now() - t;
+        statCore += ms; statWorst = Math.max(statWorst, ms); statFrames++; frames++;
+        pumpAudio();
+    }
+    function tick(now) {
+        if (unlimited) {
+            const until = now + 14;
+            while (performance.now() < until) runOne();
+        } else {
+            owed += ((now - last) / 1000) * FPS;
+            owed = Math.min(owed, 3);
+            let ran = 0;
+            while (owed >= 1 && ran < 3) { runOne(); owed -= 1; ran++; }
+        }
+        last = now;
+        present();
+        if (now - statT >= 1000) {
+            const jit = logs.filter((l) => l.startsWith('JIT:')).at(-1)?.replace(/^JIT: frame \d+, /, '') ?? '';
+            $('stats').textContent =
+                `${renderer()}, ${$('jit').value === 'enabled' ? 'JIT' : 'interpreter'}  ${(statFrames * 1000 / (now - statT)).toFixed(1)} fps\n` +
+                `core ${(statCore / Math.max(1, statFrames)).toFixed(2)} ms/frame (worst ${statWorst.toFixed(1)}), ${(statCore / Math.max(1, statFrames) / (1000 / FPS) * 100).toFixed(0)}% of a DS frame\n` +
+                (jit ? `JIT ${jit}` : '');
+            statT = now; statFrames = 0; statCore = 0; statWorst = 0;
+        }
+        requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+}
+if (params.get('autostart')) $('start').click();
+</script>
+</body>
+</html>
