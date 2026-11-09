@@ -40,5 +40,7 @@
     "link": [
         "-sALLOW_TABLE_GROWTH=1"
     ],
-    "linkNote": "ALLOW_TABLE_GROWTH: the JIT puts each compiled block into the function table (src/ARMJIT_WASM)."
+    "linkNote": "ALLOW_TABLE_GROWTH: the JIT puts each compiled block into the function table (src/ARMJIT_WASM).",
+    "hwRender": true,
+    "hwRenderNote": "melonDS 1.x's OpenGL renderer (2D and 3D) on the host's WebGL2 context when melonds_opengl_renderer is enabled (read at load), software otherwise. GLSL ES conversion and the ES 3.0 mappings live in the fork (rebit/recore/rebit_gl.h, src/OpenGLSupport.cpp)."
 }

@@ -1,0 +1,197 @@
+#!/usr/bin/env node
+/*
+ * Frame cost of the melonDS 1.x experiment (melonds1x_*) in Chromium on this machine's GPU: the
+ * software renderer and the OpenGL renderer on WebGL2, with the JIT or the interpreter, on the
+ * 1.x benchmark scenes ($REBIT_FIXTURES/melonds-1x/<gameId>-<scene>.state, see
+ * docs/melonds-1x-plan.md). Pictures go to $REBIT_SHOTS (default /tmp/melonds-browser).
+ *
+ *   REBIT_FIXTURES=/tmp/rt-fixtures node tools/bench-melonds-browser.mjs build/out/melonds1x_recore_1.js \
+ *       [frames] [configs: soft,gl,soft-interp,gl-interp]
+ *   BENCH_GAMES=1043 BENCH_STATES=race1 ... for one scene; BENCH_SWIFTSHADER=1 without a GPU.
+ *
+ * Uses rebit-client's Playwright Chromium (REBIT_CLIENT_DIR, default ../rebit-client). One
+ * Chromium at a time on the workstation: run it under `flock /tmp/rt-scratch/chrome.lock`.
+ */
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const [artifactArg, framesArg = '600', configsArg = 'soft,gl'] = process.argv.slice(2);
+if (!artifactArg) {
+    console.error('usage: node tools/bench-melonds-browser.mjs build/out/melonds1x_recore_N.js [frames] [configs]');
+    process.exit(2);
+}
+const artifactPath = path.resolve(artifactArg);
+const artifactDir = path.dirname(artifactPath);
+const artifact = path.basename(artifactPath, '.js');
+const frames = Number(framesArg);
+const fixtures = process.env.REBIT_FIXTURES ?? '/tmp/rt-fixtures';
+const scenes = path.join(fixtures, 'melonds-1x');
+const shots = process.env.REBIT_SHOTS ?? '/tmp/melonds-browser';
+mkdirSync(shots, { recursive: true });
+
+const CONFIGS = {
+    soft: { melonds_opengl_renderer: 'disabled', melonds_jit: 'enabled' },
+    gl: { melonds_opengl_renderer: 'enabled', melonds_jit: 'enabled' },
+    'soft-interp': { melonds_opengl_renderer: 'disabled', melonds_jit: 'disabled' },
+    'gl-interp': { melonds_opengl_renderer: 'enabled', melonds_jit: 'disabled' },
+};
+const configs = configsArg.split(',');
+
+const clientDir = path.resolve(root, process.env.REBIT_CLIENT_DIR ?? '../rebit-client');
+const { chromium } = createRequire(path.join(clientDir, 'package.json'))('@playwright/test');
+
+const files = new Map();
+for (const f of ['biosnds7.rom', 'biosnds9.rom', 'firmware.bin']) files.set(`/bios/${f}`, path.join(fixtures, 'bios/nds', f));
+const server = http.createServer((request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    if (url.pathname === '/') {
+        response.writeHead(200, { 'content-type': 'text/html' });
+        return response.end('<!doctype html><body style="margin:0;background:#000"></body>');
+    }
+    let file = null;
+    if (url.pathname.startsWith('/out/')) file = path.join(artifactDir, path.basename(url.pathname));
+    else if (files.has(url.pathname)) file = files.get(url.pathname);
+    if (!file || !existsSync(file)) {
+        response.writeHead(404);
+        return response.end();
+    }
+    const type = file.endsWith('.wasm') ? 'application/wasm' : file.endsWith('.js') ? 'text/javascript' : 'application/octet-stream';
+    response.writeHead(200, { 'content-type': type });
+    response.end(readFileSync(file));
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+const args = process.env.BENCH_SWIFTSHADER
+    ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+    : ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=vulkan', '--enable-features=Vulkan'];
+const browser = await chromium.launch({ args });
+
+const onlyGames = process.env.BENCH_GAMES?.split(',');
+const onlyStates = process.env.BENCH_STATES?.split(',');
+const results = [];
+for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
+    if (onlyGames && !onlyGames.includes(id)) continue;
+    const meta = JSON.parse(readFileSync(path.join(fixtures, 'melonds', id, 'meta.json'), 'utf8'));
+    files.set(`/rom/${id}`, path.join(fixtures, 'melonds', id, meta.rom));
+    const states = readdirSync(scenes).filter((f) => f.startsWith(`${id}-`) && f.endsWith('.state')).sort();
+    for (const stateFile of states) {
+        const scene = stateFile.replace(/^\d+-(.*)\.state$/, '$1');
+        if (onlyStates && !onlyStates.includes(scene)) continue;
+        files.set(`/state/${id}-${scene}`, path.join(scenes, stateFile));
+        for (const config of configs) {
+            const page = await browser.newPage();
+            const logs = [];
+            page.on('console', (message) => logs.push(message.text()));
+            page.on('pageerror', (error) => logs.push(`pageerror: ${error.message}`));
+            await page.goto(base);
+            const result = await page.evaluate(
+                async ({ artifact, options, id, scene, rom, frames, glDebug }) => {
+                    const { default: create } = await import(`/out/${artifact}.js`);
+                    const canvas = document.createElement('canvas');
+                    canvas.width = 512;
+                    canvas.height = 384;
+                    document.body.append(canvas);
+                    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false });
+                    const glErrors = [];
+                    if (glDebug) {
+                        // every GL call checked: the first errors with the call that made them
+                        const names = { 1280: 'INVALID_ENUM', 1281: 'INVALID_VALUE', 1282: 'INVALID_OPERATION', 1286: 'INVALID_FRAMEBUFFER_OPERATION' };
+                        for (const key of Object.getOwnPropertyNames(WebGL2RenderingContext.prototype)) {
+                            const original = gl[key];
+                            if (typeof original !== 'function' || key === 'getError') continue;
+                            gl[key] = function (...a) {
+                                const r = original.apply(gl, a);
+                                const e = gl.getError();
+                                if (e && glErrors.length < 40) glErrors.push(`${names[e] ?? e} ${key}(${a.map((x) => (typeof x === 'object' && x ? x.constructor.name : x)).join(', ')})`);
+                                return r;
+                            };
+                        }
+                    }
+                    const lines = [];
+                    const M = await create({ print: (t) => lines.push(t), printErr: (t) => lines.push(t) });
+                    const call = (name, ...a) => M[`_${name}`](...a);
+                    const str = (value) => {
+                        const n = M.lengthBytesUTF8(value) + 1;
+                        const p = call('recore_alloc', n);
+                        M.stringToUTF8(value, p, n);
+                        return p;
+                    };
+                    const view = () => new DataView(M.HEAPU8.buffer);
+                    if (call('recore_init') !== 0) throw new Error('init');
+                    M.recoreWebGL = gl;
+                    if (call('recore_hw_attach') !== 0) throw new Error('attach');
+                    for (const [key, value] of Object.entries(options)) call('recore_option_set', str(key), str(value));
+                    for (const f of ['biosnds7.rom', 'biosnds9.rom', 'firmware.bin']) {
+                        M.FS.writeFile(`/system/${f}`, new Uint8Array(await (await fetch(`/bios/${f}`)).arrayBuffer()));
+                    }
+                    const romBytes = new Uint8Array(await (await fetch(`/rom/${id}`)).arrayBuffer());
+                    const p = call('recore_alloc', romBytes.length);
+                    M.HEAPU8.set(romBytes, p);
+                    if (call('recore_load_game', str(`/content/${rom}`), p, romBytes.length) !== 0) throw new Error('load');
+                    for (let i = 0; i < 5; i += 1) call('recore_run_frame', 7);
+                    const state = new Uint8Array(await (await fetch(`/state/${id}-${scene}`)).arrayBuffer());
+                    const sp = call('recore_alloc', state.length);
+                    M.HEAPU8.set(state, sp);
+                    if (call('recore_state_load', sp, state.length) !== 0) throw new Error('state');
+                    for (let i = 0; i < 120; i += 1) call('recore_run_frame', 7);
+                    gl.finish();
+                    const times = [];
+                    const t0 = performance.now();
+                    for (let i = 0; i < frames; i += 1) {
+                        const t = performance.now();
+                        call('recore_run_frame', 7);
+                        call('recore_audio_clear');
+                        times.push(performance.now() - t);
+                    }
+                    gl.finish();
+                    const total = performance.now() - t0;
+                    times.sort((a, b) => a - b);
+                    // the last picture: a hardware frame through recore_hw_capture, else the frame buffer
+                    const hw = view().getUint32(call('recore_frame') + 28, true);
+                    const f = hw ? call('recore_hw_capture') : call('recore_frame');
+                    const v = view();
+                    const data = v.getUint32(f + 4, true);
+                    const width = v.getUint32(f + 8, true);
+                    const height = v.getUint32(f + 12, true);
+                    const pitch = v.getUint32(f + 16, true);
+                    const rgba = new Uint8ClampedArray(width * height * 4);
+                    for (let y = 0; y < height; y += 1)
+                        for (let x = 0; x < width; x += 1) {
+                            const o = data + y * pitch + x * 4;
+                            rgba.set([M.HEAPU8[o + 2], M.HEAPU8[o + 1], M.HEAPU8[o], 255], (y * width + x) * 4);
+                        }
+                    const c = document.createElement('canvas');
+                    c.width = width;
+                    c.height = height;
+                    c.getContext('2d').putImageData(new ImageData(rgba, width, height), 0, 0);
+                    return {
+                        meanMs: total / frames,
+                        p95Ms: times[Math.floor(times.length * 0.95)],
+                        hw,
+                        png: c.toDataURL('image/png'),
+                        renderer: lines.filter((l) => /OpenGL|software rendering|WebGL/.test(l)).slice(0, 3),
+                        errors: lines.filter((l) => /error|failed/i.test(l)).slice(0, 5),
+                        glErrors: [...new Set(glErrors)],
+                    };
+                },
+                { artifact, options: CONFIGS[config], id, scene, rom: meta.rom, frames, glDebug: !!process.env.BENCH_GLDEBUG },
+            ).catch((error) => ({ error: String(error), logs: logs.slice(-10) }));
+            if (result.png) {
+                writeFileSync(path.join(shots, `${id}-${scene}-${config}.png`), Buffer.from(result.png.split(',')[1], 'base64'));
+                delete result.png;
+            }
+            if (process.env.BENCH_CONSOLE) result.console = [...new Set(logs)].slice(0, 30);
+            results.push({ game: meta.name.split(' (')[0], scene, config, ...result, meanMs: result.meanMs && +result.meanMs.toFixed(2), p95Ms: result.p95Ms && +result.p95Ms.toFixed(2) });
+            console.error(JSON.stringify(results.at(-1)));
+            await page.close();
+        }
+    }
+}
+await browser.close();
+server.close();
+console.log(JSON.stringify({ artifact, frames, results }));
