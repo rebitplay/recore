@@ -68,6 +68,15 @@ const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/ja
 
 const server = http.createServer((request, response) => {
     const url = new URL(request.url, `http://${host}`);
+    if (url.pathname === '/api/log') {
+        // the page reports what happened on the device (errors, the core's log)
+        let body = '';
+        request.on('data', (c) => (body += c));
+        request.on('end', () => console.log(`[device ${request.socket.remoteAddress}] ${body.slice(0, 4000)}`));
+        response.writeHead(204);
+        return response.end();
+    }
+    console.log(`${new Date().toISOString().slice(11, 19)} ${request.socket.remoteAddress} ${request.method} ${url.pathname} ${request.headers['user-agent']?.slice(0, 120) ?? ''}`);
     const send = (status, body, type = 'application/octet-stream') => {
         response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
         response.end(body);

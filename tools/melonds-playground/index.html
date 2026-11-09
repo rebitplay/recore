@@ -40,6 +40,17 @@
   <div id="bar"><button id="restart">Change game</button><button id="mute">Sound: on</button></div>
   <div id="pad"></div>
 </div>
+<pre id="err" style="color:#f88;white-space:pre-wrap;padding:6px;margin:0;font-size:11px"></pre>
+<script>
+// errors on the device: shown on the page and sent to the playground server's console
+const report = (text) => {
+    document.getElementById('err').textContent += text + '\n';
+    try { navigator.sendBeacon('/api/log', text); } catch {}
+};
+window.addEventListener('error', (e) => report(`error: ${e.message} at ${e.filename}:${e.lineno}`));
+window.addEventListener('unhandledrejection', (e) => report(`rejection: ${e.reason?.stack || e.reason}`));
+report(`page loaded: ${navigator.userAgent}`);
+</script>
 <script type="module">
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -65,7 +76,7 @@ $('info').textContent = [
     glProbe ? `GPU: ${dbg ? glProbe.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : glProbe.getParameter(glProbe.RENDERER)}` : '',
     glProbe ? `OES_draw_buffers_indexed: ${glProbe.getExtension('OES_draw_buffers_indexed') ? 'yes' : 'NO (the WebGL2 renderer may draw wrong)'}` : '',
 ].join('\n');
-$('start').onclick = () => start().catch((e) => { alert(e.stack || e); console.error(e); });
+$('start').onclick = () => start().catch((e) => { report(`start failed: ${e.stack || e}`); console.error(e); });
 $('restart').onclick = () => {
     const q = new URLSearchParams({ artifact: $('artifact').value, gameSel: $('gameSel').value, scene: $('scene').value, renderer: $('renderer').value, jit: $('jit').value, speed: $('speed').value });
     location.search = q.toString();
@@ -92,7 +103,9 @@ async function start() {
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false, premultipliedAlpha: false, preserveDrawingBuffer: false });
     const { default: create } = await import(`/out/${artifact}.js`);
     const logs = [];
+    report('loading the core');
     const M = await create({ print: (t) => logs.push(t), printErr: (t) => logs.push(t) });
+    report('core ready');
     const call = (name, ...a) => M[`_${name}`](...a);
     const str = (v) => { const n = M.lengthBytesUTF8(v) + 1; const p = call('recore_alloc', n); M.stringToUTF8(v, p, n); return p; };
     const view = () => new DataView(M.HEAPU8.buffer);
@@ -262,6 +275,10 @@ async function start() {
                 `${renderer()}, ${$('jit').value === 'enabled' ? 'JIT' : 'interpreter'}  ${(statFrames * 1000 / (now - statT)).toFixed(1)} fps\n` +
                 `core ${(statCore / Math.max(1, statFrames)).toFixed(2)} ms/frame (worst ${statWorst.toFixed(1)}), ${(statCore / Math.max(1, statFrames) / (1000 / FPS) * 100).toFixed(0)}% of a DS frame\n` +
                 (jit ? `JIT ${jit}` : '');
+            if (!window.sentLog || now - window.sentLog > 5000) {
+                window.sentLog = now;
+                report(`stats: ${$('stats').textContent.replace(/\n/g, ' | ')} || log: ${logs.slice(-6).join(' / ')}`);
+            }
             statT = now; statFrames = 0; statCore = 0; statWorst = 0;
         }
         requestAnimationFrame(tick);
