@@ -112,3 +112,11 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   Pictures match the software renderer on all 15 scenes. Open: phones (OES_draw_buffers_indexed
   is needed for per-buffer colour masks; display-capture readbacks), a GL error on a texParameter
   with no texture bound (harmless), upscaling.
+- 2026-11-09: **Opt-in core `melondsjit`** (user's call): the 1.x core ships next to `melonds` as a
+  per-player choice, `melonds` stays the default. Recipe `recipes/melondsjit.json` →
+  `melondsjit_recore_1` (fork `e016568f`: software fallback without OES_draw_buffers_indexed, no
+  presentation on fast-forward frames). rebit-client `c8a2d194`/`4ecbde4f` (artifact pin, WFC toggle
+  and hybrid layouts hidden on melondsjit, e2e `recore-nds-jit.spec.ts` passes with Platinum on
+  /play), Laravel `8e7ed0f2` (DS core list: "melonDS JIT (beta)"). Battery saves are shared
+  (sram rows have no core name), states stay per core. Not yet released: R2 upload of the
+  artifact, client push/OTA and Laravel deploy each wait for the user's go.
