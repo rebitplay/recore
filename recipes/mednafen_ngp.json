@@ -18,6 +18,11 @@
             "file": "patches/mednafen_ngp-register-symbol.patch",
             "sha256": "b592a8e0d668488420fa41b07d2a16c8d9164d165dc8e86a034ba0db261a546d",
             "why": "Namespace the interpreter operand-register symbol R to avoid a static-link collision with the Recore runtime. Emulation is unchanged."
+        },
+        {
+            "file": "patches/mednafen_ngp-trimmed-flash.patch",
+            "sha256": "4c67865e683b8f41b162f125d0ff40d0aa7cc85913740e19bbd98e24ba0d0cf2",
+            "why": "Back trimmed cartridges with erased flash through the low 2 MiB bank so real homebrew high-score writes beyond the program bytes persist and restore."
         }
     ],
     "make": {

@@ -13,14 +13,14 @@ const savePath = '/saves/recore-test.flash';
 const frames = (core, count) => { for (let i = 0; i < count; i++) core.runFrame(); };
 const counter = (core) => new DataView(core.memory(2).buffer).getUint16(0, true);
 const flash = (core) => core.files('/saves').get(path.basename(savePath));
-async function boot(t, save, color = true) {
+async function boot(t, save, color = true, flashOffset = 0x10000) {
     const core = await loadArtifact(artifact);
     t.after(() => core.call('recore_deinit'));
     assert.equal(core.call('recore_init'), 0);
     if (save) core.writeFile(savePath, save);
     // LOAD_FROM_MEMORY overrides the nominal need_fullpath flag for all four extensions.
     assert.equal(core.needsFile('/content/recore-test.ngc'), false);
-    core.loadContent('/content/recore-test.ngc', ngpTestRom({ color }));
+    core.loadContent('/content/recore-test.ngc', ngpTestRom({ color, flashOffset }));
     return core;
 }
 
@@ -105,4 +105,19 @@ test('mednafen_ngp identical inputs from a shared state produce identical hashes
         for (const core of [a, b]) { core.setButtons(0, buttons); core.runFrame(); }
     }
     assert.equal(a.stateHash(), b.stateHash());
+});
+
+test('mednafen_ngp trimmed cartridge preserves upper-bank flash across state and reboot', { skip }, async (t) => {
+    const core = await boot(t, undefined, true, 0x1e0000);
+    frames(core, 5);
+    assert.equal(core.memory(2)[3], 0xff, 'unwritten cartridge flash is erased');
+    core.setButtons(0, 1); frames(core, 3); core.setButtons(0, 0); frames(core, 30);
+    const save = flash(core);
+    assert.equal(save[16], 3, 'the upper flash bytes must not become zeros');
+    const state = core.saveState();
+    const fresh = await boot(t, save, true, 0x1e0000); frames(fresh, 1);
+    assert.equal(fresh.memory(2)[3], 3);
+    const restored = await boot(t, undefined, true, 0x1e0000);
+    restored.loadState(state); frames(restored, 31);
+    assert.deepEqual(flash(restored), save);
 });

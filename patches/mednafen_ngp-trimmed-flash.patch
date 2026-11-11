@@ -1,0 +1,32 @@
+--- a/libretro.c
++++ b/libretro.c
+@@ -267,6 +267,29 @@
+       ngpc_rom.length = rom_file->size;
+       memcpy(ngpc_rom.orig_data, rom_file->data, rom_file->size);
+       file_close(rom_file);
++   }
++
++   /* A trimmed image still sits on a writable cartridge. Homebrew commonly
++    * saves at offset 0x1e0000, beyond the supplied program bytes. Keep erased
++    * flash backing through the low 2 MiB bank, including in save states. */
++   if (ngpc_rom.length < 0x200000)
++   {
++      uint8_t *padded = (uint8_t *)malloc(0x200000);
++      if (!padded)
++      {
++         if (!persistent_data)
++            free(ngpc_rom.orig_data);
++         ngpc_rom.orig_data = NULL;
++         ngpc_rom.length = 0;
++         return 0;
++      }
++      memset(padded, 0xFF, 0x200000);
++      memcpy(padded, ngpc_rom.orig_data, ngpc_rom.length);
++      if (!persistent_data)
++         free(ngpc_rom.orig_data);
++      ngpc_rom.orig_data = padded;
++      ngpc_rom.length = 0x200000;
++      persistent_data = false;
+    }
+ 
+    rom_loaded(ngpc_rom.orig_data, ngpc_rom.length);
