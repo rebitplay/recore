@@ -1,0 +1,78 @@
+--- a/mednafen/ngp/flash.c
++++ b/mednafen/ngp/flash.c
+@@ -57,6 +57,24 @@
+ /* Local Data */
+ static FlashFileBlockHeader	blocks[256];
+ static uint16_t block_count;
++static bool flash_dirty;
++static unsigned flash_quiet_frames;
++
++void flash_mark_dirty(void)
++{
++   flash_dirty = true;
++   flash_quiet_frames = 0;
++}
++
++void flash_commit_if_dirty(void)
++{
++   /* The write frame does not count towards the 30 quiet frames. */
++   if (flash_dirty && flash_quiet_frames++ >= 30)
++   {
++      flash_commit();
++      flash_dirty = false;
++   }
++}
+ 
+ void flash_optimise_blocks(void)
+ {
+@@ -156,6 +174,8 @@
+ 
+    //Initialise the internal flash configuration
+    block_count              = 0;
++   flash_dirty              = false;
++   flash_quiet_frames       = 0;
+ 
+    header.valid_flash_id    = 0;
+    header.block_count       = 0;
+@@ -181,6 +201,9 @@
+ void flash_write(uint32_t start_address, uint16_t length)
+ {
+    uint16_t i;
++
++   /* Data changes even when this block is already registered. */
++   flash_mark_dirty();
+ 
+    //Now we need a new flash command before the next flash write will work!
+    memory_flash_command = false;
+--- a/mednafen/ngp/flash.h
++++ b/mednafen/ngp/flash.h
+@@ -31,6 +31,8 @@
+ 
+ /* Stores the flash data */
+ void flash_commit(void);
++void flash_mark_dirty(void);
++void flash_commit_if_dirty(void);
+ 
+ int FLASH_StateAction(void *data, int load, int data_only);
+ 
+--- a/mednafen/ngp/system.c
++++ b/mednafen/ngp/system.c
+@@ -99,6 +99,8 @@
+    {
+       memcpy(ngpc_rom.data, ngpc_rom.orig_data, ngpc_rom.length);
+       do_flash_read(flashdata);
++      /* Recore: the in-game save follows the loaded state. */
++      flash_mark_dirty();
+    }
+ 
+    free(flashdata);
+--- a/libretro.c
++++ b/libretro.c
+@@ -608,6 +608,7 @@
+    for (total = 0; total < spec.SoundBufSize; )
+       total += audio_batch_cb(sound_buf + total*2, spec.SoundBufSize - total);
+ 
++   flash_commit_if_dirty();
+ }
+ 
+ void retro_get_system_info(struct retro_system_info *info)

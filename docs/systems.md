@@ -14,6 +14,7 @@ rcheevos.
 | Atari 5200 | a5200 | 50 | RetroArch | Analog stick | SW | – | 6 |
 | Atari 7800 | prosystem | 51 | RetroArch | – | SW | – | 6 |
 | Atari Lynx | handy | 13 | RetroArch | Rotation, AV changes | SW | – | 6 |
+| Neo Geo Pocket / Color | mednafen_ngp | 14 | Recore (`mednafen_ngp_recore_1`) | Cartridge `.flash` file, committed after 30 quiet frames | SW | – | 6 |
 | C64 | vice_x64 | 30 | RetroArch + lockstep | Keyboard, mouse, disk control, real paths, `vice-trailer` | SW | – | 6 |
 | Amstrad CPC | cap32 | 37 | RetroArch | Keyboard, mouse, disk control | SW | – | 6 |
 | ZX Spectrum | fuse | 59 (off) | RetroArch | Keyboard, tape/disk control | SW | – | 6 |

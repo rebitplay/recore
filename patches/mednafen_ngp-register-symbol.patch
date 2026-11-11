@@ -1,0 +1,11 @@
+--- a/mednafen/ngp/TLCS-900h/TLCS900h_interpret.h
++++ b/mednafen/ngp/TLCS-900h/TLCS900h_interpret.h
+@@ -63,6 +63,8 @@
+ extern int size;
+ extern uint8 first;			//First byte
+ extern uint8 second;			//Second byte
++/* Avoid the Recore frontend runtime symbol when statically linked. */
++#define R ngp_operand_register
+ extern uint8 R;				//(second & 7)
+ extern uint8 rCode;
+ extern int32 cycles;

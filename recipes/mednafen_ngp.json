@@ -1,0 +1,57 @@
+{
+    "emulatorCore": "mednafen_ngp",
+    "build": 1,
+    "system": "neo-geo-pocket",
+    "source": {
+        "repository": "https://github.com/libretro/beetle-ngp-libretro.git",
+        "commit": "a50d5ac288a81f2104ddf43195a4efdd15c72227",
+        "checkout": "../build-cores/cores/libretro-beetle-ngp",
+        "note": "Audited upstream Beetle NeoPop. Creating the rebitplay/libretro-beetle-ngp fork and updating this URL is a later human step."
+    },
+    "patches": [
+        {
+            "file": "patches/mednafen_ngp-flash-commit.patch",
+            "sha256": "9758daacc7ba40b28998838359dd3714f473ae2198f2bcef5895628d9cdfebd3",
+            "why": "Persist cartridge flash after 30 quiet frames, including after loading a state, so in-game saves can be exported while playing. Never create a blank save."
+        },
+        {
+            "file": "patches/mednafen_ngp-register-symbol.patch",
+            "sha256": "b592a8e0d668488420fa41b07d2a16c8d9164d165dc8e86a034ba0db261a546d",
+            "why": "Namespace the interpreter operand-register symbol R to avoid a static-link collision with the Recore runtime. Emulation is unchanged."
+        }
+    ],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "mednafen_ngp_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro-common",
+        "sources": [
+            "streams/file_stream.c",
+            "compat/fopen_utf8.c",
+            "compat/compat_strl.c",
+            "compat/compat_snprintf.c",
+            "encodings/encoding_utf.c",
+            "vfs/vfs_implementation.c",
+            "file/file_path.c",
+            "time/rtime.c",
+            "string/stdstring.c",
+            "compat/compat_posix_string.c"
+        ],
+        "note": "The emulator core's own libretro-common, the files its Makefile builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 14,
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}

@@ -48,6 +48,7 @@ and what owns it on Recore. Sources: `rebit-client/src/console/hooks/use-emulato
 | `savestate_thumbnail_enable: false` | Thumbnails from the frame. |
 | `savestate_auto_load` | Not used by the client on either runtime (launch states are passed explicitly). |
 | `block_sram_overwrite: false`, `.srm` files, `_cmd_savefiles` | SRAM is `SAVE_RAM` memory, raw; written at load, read on export. Verified both ways. |
+| Neo Geo Pocket / Color (`mednafen_ngp_recore_1`) | Raw Beetle NeoPop `.flash` file in `/saves`, read before load and exported during play. The core commits after 30 quiet frames; loading a state updates flash. No SAVE_RAM region. |
 | Amiga/DOS save zips, PUAE flush, NDS firmware | Waves 3 and 6. |
 
 ## Other
