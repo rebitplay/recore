@@ -208,6 +208,7 @@ struct RebitRollbackRing {
 	uint32_t slotCount;
 	uint32_t frameTags[REBIT_ROLLBACK_MAX_SLOTS];
 	uint32_t lastError;
+	uint32_t lastErrorDetail; /* RECORE_LINK_DETAIL_*, which snapshot check failed */
 	uint32_t outputFlags;
 	uint32_t replay;
 	uint32_t logicalFrame;
@@ -984,6 +985,12 @@ static bool _startSession(enum mPlatform platform, int playerCount, int visibleP
 
 static void _rollbackSetError(enum RebitRollbackError error) {
 	gRollback.lastError = (uint32_t) error;
+	gRollback.lastErrorDetail = RECORE_LINK_DETAIL_NONE;
+}
+
+static void _rollbackSetSnapshotError(uint32_t detail) {
+	_rollbackSetError(REBIT_ROLLBACK_INVALID_SNAPSHOT);
+	gRollback.lastErrorDetail = detail;
 }
 
 static void _rollbackResetRing(void) {
@@ -1414,7 +1421,7 @@ static bool _rollbackValidatePsgAux(const struct RebitRollbackPsgAux* psg) {
 
 static bool _rollbackValidateSnapshot(const uint8_t* data, uint32_t size, uint32_t expectedFrame, bool requireHashes) {
 	if (!data || size < sizeof(struct RebitRollbackSnapshotHeader)) {
-		_rollbackSetError(REBIT_ROLLBACK_INVALID_SNAPSHOT);
+		_rollbackSetSnapshotError(RECORE_LINK_DETAIL_SIZE);
 		return false;
 	}
 	const struct RebitRollbackSnapshotHeader* header = _rollbackConstHeader(data);
@@ -1422,32 +1429,43 @@ static bool _rollbackValidateSnapshot(const uint8_t* data, uint32_t size, uint32
 	uint32_t driverSize = 0;
 	uint32_t savedataCapacities[DEMO_MAX_PLAYERS];
 	uint32_t expectedSize = 0;
-	if (!_rollbackStateGeometry(&coreSize, &driverSize, savedataCapacities, &expectedSize)
-			|| header->magic != REBIT_ROLLBACK_MAGIC
+	if (!_rollbackStateGeometry(&coreSize, &driverSize, savedataCapacities, &expectedSize)) {
+		gRollback.lastErrorDetail = RECORE_LINK_DETAIL_GEOMETRY;
+		return false;
+	}
+	if (header->magic != REBIT_ROLLBACK_MAGIC
 			|| header->abiVersion != REBIT_ROLLBACK_ABI
 			|| header->headerSize != sizeof(*header)
-			|| header->totalSize != size
-			|| header->totalSize != expectedSize
-			|| header->playerCount != (uint32_t) _activePlayerCount()
-			|| header->attachedMask != _attachedMask()
-			|| header->coreStateSize != coreSize
-			|| header->driverStateSize != driverSize
 			|| header->playerAuxSize != sizeof(struct RebitRollbackPlayerAux)
-			|| header->coordinatorAuxSize != sizeof(struct RebitRollbackCoordinatorAux)
-			|| header->frame != expectedFrame) {
-		_rollbackSetError(REBIT_ROLLBACK_INVALID_SNAPSHOT);
+			|| header->coordinatorAuxSize != sizeof(struct RebitRollbackCoordinatorAux)) {
+		_rollbackSetSnapshotError(RECORE_LINK_DETAIL_HEADER);
+		return false;
+	}
+	if (header->totalSize != size
+			|| header->totalSize != expectedSize
+			|| header->coreStateSize != coreSize
+			|| header->driverStateSize != driverSize) {
+		_rollbackSetSnapshotError(RECORE_LINK_DETAIL_SIZE);
+		return false;
+	}
+	if (header->playerCount != (uint32_t) _activePlayerCount() || header->attachedMask != _attachedMask()) {
+		_rollbackSetSnapshotError(RECORE_LINK_DETAIL_ROSTER);
+		return false;
+	}
+	if (header->frame != expectedFrame) {
+		_rollbackSetSnapshotError(RECORE_LINK_DETAIL_FRAME);
 		return false;
 	}
 	for (uint32_t i = 0; i < header->playerCount; ++i) {
 		if (header->savedataCapacities[i] != savedataCapacities[i]) {
-			_rollbackSetError(REBIT_ROLLBACK_INVALID_SNAPSHOT);
+			_rollbackSetSnapshotError(RECORE_LINK_DETAIL_SAVEDATA);
 			return false;
 		}
 	}
 	if (requireHashes && (!_rollbackSnapshotHashesReady(header)
 			|| _rollbackCanonicalHash(data, header, 0) != header->canonicalHash
 			|| _rollbackIntegrityHash(data, header) != header->integrityHash)) {
-		_rollbackSetError(REBIT_ROLLBACK_INVALID_SNAPSHOT);
+		_rollbackSetSnapshotError(RECORE_LINK_DETAIL_HASH);
 		return false;
 	}
 	for (uint32_t i = 0; i < header->playerCount; ++i) {
@@ -1455,7 +1473,7 @@ static bool _rollbackValidateSnapshot(const uint8_t* data, uint32_t size, uint32
 			continue;
 		}
 		if (!_rollbackValidatePsgAux(&_rollbackConstPlayerAux(data, header, (int) i)->psg)) {
-			_rollbackSetError(REBIT_ROLLBACK_INVALID_SNAPSHOT);
+			_rollbackSetSnapshotError(RECORE_LINK_DETAIL_PSG);
 			return false;
 		}
 	}
@@ -2553,6 +2571,10 @@ RECORE_API uint32_t recore_ext_link_last_error(void) {
 	return gRollback.lastError;
 }
 
+RECORE_API uint32_t recore_ext_link_last_error_detail(void) {
+	return gRollback.lastErrorDetail;
+}
+
 RECORE_API uint32_t recore_ext_link_sio_transfers(void) {
 	return gOpen && gSession.coordinatorReady ? (uint32_t) GBASIOLockstepCoordinatorTransferCount(&gSession.coordinator) : 0u;
 }
@@ -2694,6 +2716,10 @@ RECORE_API void *recore_ext_link_save_data(uint32_t seat) {
 
 RECORE_API uint32_t recore_ext_link_last_error(void) {
 	return RECORE_LINK_ERROR_UNSUPPORTED;
+}
+
+RECORE_API uint32_t recore_ext_link_last_error_detail(void) {
+	return 0;
 }
 
 RECORE_API uint32_t recore_ext_link_sio_transfers(void) {

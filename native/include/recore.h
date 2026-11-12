@@ -238,6 +238,16 @@ RECORE_API int recore_ext_vice_set_now(int64_t now);
 #define RECORE_LINK_ERROR_SERIALIZE 6u
 #define RECORE_LINK_ERROR_DESERIALIZE 7u
 #define RECORE_LINK_ERROR_SNAPSHOT 8u
+/* recore_ext_link_last_error_detail: which check rejected a snapshot (RECORE_LINK_ERROR_SNAPSHOT; build 6) */
+#define RECORE_LINK_DETAIL_NONE 0u
+#define RECORE_LINK_DETAIL_GEOMETRY 1u /* the session cannot describe a snapshot (not loaded, sizes) */
+#define RECORE_LINK_DETAIL_HEADER 2u   /* magic, ABI or layout sizes */
+#define RECORE_LINK_DETAIL_SIZE 3u     /* total, core or driver state size */
+#define RECORE_LINK_DETAIL_ROSTER 4u   /* player count or attached seats */
+#define RECORE_LINK_DETAIL_FRAME 5u    /* not the expected logical frame */
+#define RECORE_LINK_DETAIL_SAVEDATA 6u /* a seat's save capacity */
+#define RECORE_LINK_DETAIL_HASH 7u     /* stored hashes do not match the bytes */
+#define RECORE_LINK_DETAIL_PSG 8u      /* a seat's sound channel state is out of range */
 #define RECORE_LINK_ERROR_FRAME 9u
 #define RECORE_LINK_ERROR_NO_PROGRESS 10u
 #define RECORE_LINK_ERROR_UNSUPPORTED 0xffffffffu
@@ -283,6 +293,7 @@ RECORE_API uint32_t recore_ext_link_slot_frame(uint32_t slot);
 RECORE_API uint32_t recore_ext_link_save_size(uint32_t seat);
 RECORE_API void *recore_ext_link_save_data(uint32_t seat);
 RECORE_API uint32_t recore_ext_link_last_error(void);
+RECORE_API uint32_t recore_ext_link_last_error_detail(void);
 /* Diagnostics: SIO transfers completed since load, runLoop slices of the last frame. */
 RECORE_API uint32_t recore_ext_link_sio_transfers(void);
 RECORE_API uint32_t recore_ext_link_slices(void);

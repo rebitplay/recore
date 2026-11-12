@@ -245,9 +245,12 @@ static void test_states_and_slots(const game *red) {
     saved[HEADER_SIZE + 1000u] ^= 1u;
     CHECK(recore_ext_link_state_load(saved, size, frame) == RECORE_E_CORE);
     CHECK(recore_ext_link_last_error() == RECORE_LINK_ERROR_SNAPSHOT);
+    CHECK(recore_ext_link_last_error_detail() == RECORE_LINK_DETAIL_HASH);
     saved[HEADER_SIZE + 1000u] ^= 1u;
     CHECK(recore_ext_link_state_load(saved, size - 1u, frame) == RECORE_E_CORE);
+    CHECK(recore_ext_link_last_error_detail() == RECORE_LINK_DETAIL_SIZE);
     CHECK(recore_ext_link_state_load(saved, size, frame + 1u) == RECORE_E_CORE);
+    CHECK(recore_ext_link_last_error_detail() == RECORE_LINK_DETAIL_FRAME);
     CHECK(recore_ext_link_state_load(NULL, size, frame) == RECORE_E_ARGUMENT);
     CHECK(current_identity() == before);
 
@@ -333,6 +336,7 @@ static void test_sweep_overflow_slots(void) {
     uint64_t straight = current_identity();
     CHECK(recore_ext_link_slot_load(0) == RECORE_OK);
     CHECK(recore_ext_link_last_error() == 0u);
+    CHECK(recore_ext_link_last_error_detail() == RECORE_LINK_DETAIL_NONE);
     CHECK(recore_ext_link_logical_frame() == start);
     CHECK(play(2, 6, RECORE_LINK_RUN_VIDEO | RECORE_LINK_RUN_REPLAY));
     CHECK(current_identity() == straight);
