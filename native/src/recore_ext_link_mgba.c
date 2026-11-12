@@ -1402,7 +1402,10 @@ static void _rollbackFinalizeSnapshotHashes(uint8_t* data, struct RebitRollbackS
 }
 
 static bool _rollbackValidatePsgAux(const struct RebitRollbackPsgAux* psg) {
-	return psg->ch1SweepStep >= 0 && psg->ch1SweepStep <= 8
+	/* No lower bound on the sweep step: when a rising sweep overflows, mGBA's _updateSweep returns
+	 * before reloading the step, and the frame sequencer then counts it below zero for as long as the
+	 * sweep stays enabled. Game sound effects do this; rejecting it ended rollback rooms. */
+	return psg->ch1SweepStep <= 8
 		&& psg->ch1Frequency >= 0 && psg->ch1Frequency < 0x800
 		&& psg->ch2Frequency >= 0 && psg->ch2Frequency < 0x800
 		&& psg->ch3Rate >= 0 && psg->ch3Rate < 0x800

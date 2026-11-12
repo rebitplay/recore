@@ -281,6 +281,72 @@ static void test_states_and_slots(const game *red) {
     CHECK(recore_ext_link_close() == RECORE_OK);
 }
 
+/*
+ * A self-made cartridge that plays a rising channel 1 sweep that overflows (frequency 0x7f0, shift 1,
+ * time 1), as game sound effects do. mGBA then leaves the sweep step below zero for as long as the
+ * sweep stays enabled; rollback slots taken after that must still load (production rooms crashed on
+ * "Loading whole-link state frame ... failed: invalid snapshot").
+ */
+static game sweep_overflow_rom(void) {
+    static const uint32_t code[] = {
+        0xE3A00404u, /* mov r0, #0x04000000 */
+        0xE3A01080u, /* mov r1, #0x80 */
+        0xE1C018B4u, /* strh r1, [r0, #0x84]  SOUNDCNT_X: sound on */
+        0xE3A01CFFu, /* mov r1, #0xff00 */
+        0xE3811077u, /* orr r1, r1, #0x77 */
+        0xE1C018B0u, /* strh r1, [r0, #0x80]  SOUNDCNT_L: every PSG channel, full volume */
+        0xE3A01011u, /* mov r1, #0x11 */
+        0xE1C016B0u, /* strh r1, [r0, #0x60]  SOUND1CNT_L: sweep up, shift 1, time 1 */
+        0xE3A01A0Fu, /* mov r1, #0xf000 */
+        0xE1C016B2u, /* strh r1, [r0, #0x62]  SOUND1CNT_H: volume 15 */
+        0xE3A01C87u, /* mov r1, #0x8700 */
+        0xE38110F0u, /* orr r1, r1, #0xf0 */
+        0xE1C016B4u, /* strh r1, [r0, #0x64]  SOUND1CNT_X: frequency 0x7f0, restart */
+        0xEAFFFFFEu, /* b . */
+    };
+    game g;
+    memset(&g, 0, sizeof(g));
+    g.rom_size = 0x1000u;
+    g.rom = calloc(1, g.rom_size);
+    const uint32_t branch = 0xEA00002Eu; /* b 0x080000c0 */
+    memcpy(g.rom, &branch, sizeof(branch));
+    memcpy(g.rom + 0xA0, "SWEEPTEST   ", 12);
+    memcpy(g.rom + 0xAC, "ZSWE01", 6);
+    g.rom[0xB2] = 0x96u;
+    uint8_t check = 0;
+    for (int i = 0xA0; i < 0xBD; i += 1) check = (uint8_t)(check - g.rom[i]);
+    g.rom[0xBD] = (uint8_t)(check - 0x19u);
+    memcpy(g.rom + 0xC0, code, sizeof(code));
+    memcpy(g.rom + 0x800, "SRAM_V113", 9);
+    return g;
+}
+
+static void test_sweep_overflow_slots(void) {
+    game rom = sweep_overflow_rom();
+    CHECK(open_session(&rom, 2, 0, false));
+    /* the sweep runs at 128 Hz: two seconds take the step far below zero */
+    CHECK(play(2, 120, RECORE_LINK_RUN_VIDEO | RECORE_LINK_RUN_AUDIO));
+    CHECK(recore_ext_link_slots_configure(8) == RECORE_OK);
+    uint32_t start = recore_ext_link_logical_frame();
+    CHECK(recore_ext_link_slot_save(0) == RECORE_OK);
+    CHECK(play(2, 6, RECORE_LINK_RUN_VIDEO));
+    uint64_t straight = current_identity();
+    CHECK(recore_ext_link_slot_load(0) == RECORE_OK);
+    CHECK(recore_ext_link_last_error() == 0u);
+    CHECK(recore_ext_link_logical_frame() == start);
+    CHECK(play(2, 6, RECORE_LINK_RUN_VIDEO | RECORE_LINK_RUN_REPLAY));
+    CHECK(current_identity() == straight);
+    /* the same bytes through the import path a joining or recovering player takes */
+    uint32_t size = 0;
+    uint8_t *saved = snapshot(&size);
+    uint32_t frame = recore_ext_link_logical_frame();
+    CHECK(saved != NULL);
+    CHECK(saved && recore_ext_link_state_load(saved, size, frame) == RECORE_OK);
+    free(saved);
+    CHECK(recore_ext_link_close() == RECORE_OK);
+    free(rom.rom);
+}
+
 static void test_saves(const game *red) {
     if (!red->sram) {
         return;
@@ -580,6 +646,7 @@ int main(int argc, char **argv) {
     CHECK((recore_capabilities() & RECORE_CAP_EXT_LINK_MGBA) != 0u);
     CHECK((recore_capabilities() & RECORE_CAP_EXT_MULTI) != 0u);
     CHECK(strcmp(recore_ext_link_version(), RECORE_LINK_VERSION) == 0);
+    test_sweep_overflow_slots();
     game red;
     game kirby;
     if (!load_game("246", &red) || !load_game("474", &kirby)) {

@@ -251,7 +251,7 @@ Both return `RECORE_E_UNSUPPORTED` in artifacts without a microphone and `RECORE
 consoles (build 5; see "Game Boy rooms" below). Built into artifacts whose recipe defines
 `RECORE_EXT_LINK_MGBA` and names `recore_ext_link_mgba.c` in `nativeCoreSources` (that source is
 compiled with the emulator core's own make flags, so mGBA's structs match the core's objects);
-today `mgba_recore_5`. `recore_info_json` lists `"multi"` and `"link-mgba"` in
+today `mgba_recore_6`. `recore_info_json` lists `"multi"` and `"link-mgba"` in
 `extensions` and adds `"link": {"version": "link-mgba-2", "snapshotAbi": 3, "minPlayers": 2,
 "maxPlayers": 4}`; capability bits 32 and 34 are set. Identity: `recore-abi-1+link-mgba-2`,
 snapshot ABI 3. Additive only: no existing export, struct or behaviour of `recore-abi-1` changes,
