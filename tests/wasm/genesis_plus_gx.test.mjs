@@ -12,7 +12,7 @@ import { genesisTestRom, segaEightBitTestRom } from '../fixtures/genesis-test-ro
 import { loadArtifact } from './harness.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const artifact = path.join(root, 'build/out/genesis_plus_gx_recore_1.js');
+const artifact = path.join(root, 'build/out/genesis_plus_gx_recore_2.js');
 const RETRO_MEMORY_SAVE_RAM = 0;
 const RETRO_MEMORY_SYSTEM_RAM = 2;
 const JOYPAD_B = 0;
@@ -21,7 +21,7 @@ const JOYPAD_A = 8;
 const STATE_D6 = 144168 + 6 * 4;
 const gameCounter = (state) => new DataView(state.buffer, state.byteOffset).getUint32(STATE_D6, true) & 0xff;
 
-test('genesis_plus_gx_recore_1 runs a Mega Drive cartridge with picture, sound, input, SRAM, cheats and determinism', { skip: !existsSync(artifact) }, async () => {
+test('genesis_plus_gx_recore_2 runs a Mega Drive cartridge with picture, sound, input, SRAM, cheats and determinism', { skip: !existsSync(artifact) }, async () => {
     const core = await loadArtifact(artifact);
     assert.equal(core.call('recore_init'), 0);
     const info = core.info();
@@ -192,7 +192,7 @@ for (const [extension, width, height, colour] of [
     ['sms', 256, 192, [0, 168, 248]],
     ['gg', 160, 144, [32, 136, 232]],
 ]) {
-    test(`genesis_plus_gx_recore_1 runs a ${extension === 'sms' ? 'Master System' : 'Game Gear'} cartridge from its .${extension} extension`, { skip: !existsSync(artifact) }, async () => {
+    test(`genesis_plus_gx_recore_2 runs a ${extension === 'sms' ? 'Master System' : 'Game Gear'} cartridge from its .${extension} extension`, { skip: !existsSync(artifact) }, async () => {
         const core = await loadArtifact(artifact);
         assert.equal(core.call('recore_init'), 0);
         core.loadContent(`/content/recore-test.${extension}`, segaEightBitTestRom(extension));
@@ -221,3 +221,32 @@ for (const [extension, width, height, colour] of [
         core.call('recore_deinit');
     });
 }
+
+const previousArtifact = path.join(root, 'build/out/genesis_plus_gx_recore_1.js');
+test('build 2 preserves the cartridge state layout, SRAM and frame execution of build 1', { skip: !existsSync(artifact) || !existsSync(previousArtifact) }, async () => {
+    for (const extension of ['md', 'sms', 'gg']) {
+        const rom = extension === 'md' ? genesisTestRom() : segaEightBitTestRom(extension);
+        const cores = await Promise.all([previousArtifact, artifact].map(loadArtifact));
+        try {
+            for (const core of cores) {
+                core.call('recore_init');
+                core.loadContent(`/content/game.${extension}`, rom);
+                for (let i = 0; i < 120; i++) core.runFrame();
+            }
+            const [oldState, newState] = cores.map(core => core.saveState());
+            assert.equal(oldState.length, newState.length);
+            assert.deepEqual(cores[0].memory(0), cores[1].memory(0), `${extension}: SRAM unchanged`);
+            // YM2612SaveContext serializes host pointers; YM2612LoadContext rebases those pointers.
+            // Loading into the same module address space must give byte-identical states. No field
+            // offsets, serialization code, or compatibility converter is changed by the BRAM patch.
+            cores[1].loadState(oldState);
+            assert.deepEqual(cores[1].saveState(), newState, `${extension}: identical state after native pointer rebasing`);
+            cores[0].loadState(newState);
+            assert.deepEqual(cores[0].saveState(), oldState, `${extension}: reverse compatibility`);
+            for (let i = 0; i < 120; i++) {
+                for (const core of cores) { core.setButtons(0, i % 20 < 5 ? 1 : 0); core.runFrame(); }
+                assert.deepEqual(cores[0].memory(2), cores[1].memory(2), `${extension}: matching execution`);
+            }
+        } finally { for (const core of cores) core.call('recore_deinit'); }
+    }
+});
