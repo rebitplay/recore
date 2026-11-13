@@ -1,19 +1,29 @@
 {
     "emulatorCore": "genesis_plus_gx",
-    "build": 1,
+    "build": 2,
     "system": "sega-genesis",
     "source": {
         "repository": "https://github.com/rebitplay/Genesis-Plus-GX.git",
         "commit": "0fe7db7e783842dbe50e8b70f35f3cf4571d411f",
         "checkout": "../build-cores/cores/libretro-genesis_plus_gx",
-        "note": "Same emulator core commit as the production RetroArch build (raw-video-2) and genesis_plus_gx_lockstep_9, so states stay compatible. It already carries the rollback determinism fixes (audio state in savestates), so no patch is needed."
+        "note": "Same emulator commit and savestate format as build 1 and genesis_plus_gx_lockstep_9. Build 1 proved cue/WAVE and CHD boot, CD-DA and state restore. Expose only internal Sega CD BRAM through SAVE_RAM; cartridge BRAM remains at its default."
     },
-    "patches": [],
+    "patches": [
+        {
+            "file": "patches/genesis_plus_gx-cd-bram.patch",
+            "sha256": "79020e1311f879200da3672f418ecde96662b1243dc9fbaac5dd3c648701aeb7",
+            "why": "Expose formatted internal Sega CD backup RAM (8 KiB) for frontend import/export while running. No changes to cartridge systems or state serialization."
+        }
+    ],
     "make": {
         "makefile": "Makefile.libretro",
         "directory": ".",
         "archive": "genesis_plus_gx_libretro_emscripten.bc",
-        "arguments": ["platform=emscripten", "STATIC_LINKING=1", "GIT_VERSION=\" 0fe7db7\""]
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1",
+            "GIT_VERSION=\" 0fe7db7\""
+        ]
     },
     "libretroCommon": {
         "directory": "libretro/libretro-common",
@@ -32,11 +42,20 @@
             "vfs/vfs_implementation.c"
         ]
     },
-    "cflags": ["-O2"],
+    "cflags": [
+        "-O2"
+    ],
     "defines": [],
     "raConsoleId": 1,
-    "raExtensionConsoles": "sms:11,bms:11,gg:15,sg:33",
+    "raExtensionConsoles": "sms:11,bms:11,gg:15,sg:33,cue:9,chd:9,iso:9,m3u:9",
     "achievements": true,
     "profile": "st",
-    "extensions": []
+    "extensions": [],
+    "systems": [
+        "sega-genesis",
+        "sega-master-system",
+        "sega-game-gear",
+        "sega-cd"
+    ],
+    "notes": "Sega CD achievements disabled by the client: this runtime compiles rcheevos with RC_HASH_NO_DISC and has no CHD CD-reader bridge. Console mapping 9 is reserved for future disc hashing support."
 }

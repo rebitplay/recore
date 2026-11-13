@@ -1,0 +1,22 @@
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3752,7 +3752,7 @@
+    switch (id)
+    {
+       case RETRO_MEMORY_SAVE_RAM:
+-         return sram.on ? sram.sram : NULL;
++         return (system_hw == SYSTEM_MCD) ? scd.bram : (sram.on ? sram.sram : NULL);
+       case RETRO_MEMORY_SYSTEM_RAM:
+          return work_ram;
+       default:
+@@ -3768,6 +3768,10 @@
+    {
+       case RETRO_MEMORY_SAVE_RAM:
+       {
++         /* Internal CD backup RAM is formatted by bram_load before frontend import. */
++         if (system_hw == SYSTEM_MCD)
++            return 0x2000;
++
+          /* return 0 if SRAM is disabled */
+          if (!sram.on)
+             return 0;
