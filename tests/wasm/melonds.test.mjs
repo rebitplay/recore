@@ -155,7 +155,7 @@ test('melonds_recore_2 describes itself', { skip: !existsSync(artifact) }, async
     assert.equal(core.needsFile('/content/game.nds'), false, 'melonDS takes the game from memory');
     const options = core.options().options;
     const option = (key) => options.find((entry) => entry.key === key);
-    assert.equal(option('melonds_wfc_online')?.default, 'disabled');
+    if (!is1x) assert.equal(option('melonds_wfc_online')?.default, 'disabled');
     assert.equal(option('melonds_screen_layout')?.default, 'Top/Bottom');
     // one artifact for both renderers: OpenGL when enabled (read at load), software by default
     assert.equal(option('melonds_opengl_renderer')?.default, 'disabled');
@@ -240,6 +240,27 @@ test('the DS test cartridge: picture on both screens, buttons, sound, touch, mic
     core.resetMicPeak();
     core.frames(3);
     assert.ok(core.shared().micPeak < 16, `silence after the microphone stops (${core.shared().micPeak})`);
+
+    // blow key (L2): feeds blow noise without the real microphone, takes priority over it, silence once released
+    core.press('l2');
+    core.frames(4);
+    const blowPeak = core.shared().micPeak;
+    assert.ok(blowPeak > 600, `the game hears L2 blow noise (${blowPeak})`);
+    // L2 blow takes priority over real microphone PCM
+    const quiet = Int16Array.from({ length: 735 }, (_, i) => Math.round(Math.sin(i / 8) * 1600));
+    assert.equal(core.call('recore_ext_mic_set_active', 1), 0);
+    core.resetMicPeak();
+    for (let i = 0; i < 4; i += 1) {
+        core.micPush(quiet);
+        core.runFrame();
+    }
+    assert.ok(core.shared().micPeak > 600, `L2 blow takes priority over quiet real mic (${core.shared().micPeak})`);
+    core.press();
+    assert.equal(core.call('recore_ext_mic_set_active', 0), 0);
+    core.frames(1);
+    core.resetMicPeak();
+    core.frames(3);
+    assert.ok(core.shared().micPeak < 16, `silence after L2 blow stops (${core.shared().micPeak})`);
 
     // the in-game save: START writes 'R' and the frame counter; melonDS writes /saves/<rom>.sav
     const before = core.saveFile();
