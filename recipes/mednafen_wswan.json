@@ -1,0 +1,47 @@
+{
+    "emulatorCore": "mednafen_wswan",
+    "build": 1,
+    "system": "wonderswan",
+    "source": {
+        "repository": "https://github.com/rebitplay/beetle-wswan-libretro.git",
+        "commit": "4b01295838ea89e3f1355bbe4cb5cf98aa6108cd",
+        "checkout": "../build-cores/cores/libretro-beetle-wswan",
+        "note": "rebitplay fork of upstream Beetle WonderSwan, unmodified at this commit (Recore applies its patch). No BIOS file."
+    },
+    "patches": [
+        {
+            "file": "patches/mednafen_wswan-software-rotation.patch",
+            "sha256": "4d2b99c850a18a43faca09da4fed4f8e5d5c6cb3ba145225fe01890418332499",
+            "why": "Rotate tall games in the core (geometry 144x224, aspect 9:14) instead of asking the frontend to rotate; Recore's renderer letterboxes by aspect but does not rotate frames."
+        }
+    ],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "mednafen_wswan_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro-common",
+        "sources": [
+            "compat/compat_strl.c",
+            "compat/compat_snprintf.c"
+        ],
+        "note": "The files the core's Makefile builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 53,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "wonderswan"
+    ]
+}

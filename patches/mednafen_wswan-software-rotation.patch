@@ -1,0 +1,14 @@
+--- a/libretro.c
++++ b/libretro.c
+@@ -1210,7 +1210,10 @@
+ 
+    /* Check whether 'hardware' rotation (via frontend
+     * gfx driver) is supported */
+-   hw_rotate_enabled = environ_cb(RETRO_ENVIRONMENT_SET_ROTATION, (void*)&rot_angle);
++   /* Rebit: rotate in the core, so a tall game arrives upright with its own geometry and
++    * aspect (Recore's renderer letterboxes by aspect and does not rotate frames). */
++   hw_rotate_enabled = false;
++   (void)rot_angle;
+ 
+    if (!hw_rotate_enabled && !rotate_buf)
+    {

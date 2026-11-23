@@ -53,6 +53,7 @@ and what owns it on Recore. Sources: `rebit-client/src/console/hooks/use-emulato
 | Arcade (`fbneo_cps12_recore_1`, `fbneo_neogeo_recore_1`) | No SAVE_RAM region; FBNeo keeps NVRAM/EEPROM itself. Save states only. |
 | Sega 32X (`picodrive_recore_1`) | SAVE_RAM is the cartridge SRAM window from the header (16 KiB for the test cartridge), the bytes RetroArch writes to `.srm`; odd-byte SRAM keeps its odd offsets. PicoDrive states have no SRAM chunk, so loading a state leaves the battery save as it was. |
 | Pokémon Mini (`pokemini_recore_1`) | SAVE_RAM is the 8 KiB EEPROM (Recore patch `pokemini-eeprom-save-ram.patch`; upstream only writes a `.eep` file when the game unloads). The core stamps host time into the EEPROM's RTC bytes at boot. |
+| WonderSwan / Color (`mednafen_wswan_recore_1`) | SAVE_RAM is the cartridge's EEPROM or SRAM (size from the header; none for carts without a save). |
 | Amiga/DOS save zips, PUAE flush, NDS firmware | Waves 3 and 6. |
 
 ## Other
