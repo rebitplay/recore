@@ -1,0 +1,41 @@
+{
+    "emulatorCore": "mednafen_vb",
+    "build": 1,
+    "system": "virtual-boy",
+    "source": {
+        "repository": "https://github.com/rebitplay/beetle-vb-libretro.git",
+        "commit": "d5ae54c8e23b573a3b34e888b2d48a588027e92c",
+        "checkout": "../build-cores/cores/libretro-beetle-vb",
+        "note": "rebitplay fork of upstream Beetle VB, unmodified at this commit. No BIOS file."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "mednafen_vb_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro-common",
+        "sources": [
+            "compat/compat_strl.c",
+            "compat/compat_snprintf.c"
+        ],
+        "note": "The files the core's Makefile builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 28,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "virtual-boy"
+    ]
+}
