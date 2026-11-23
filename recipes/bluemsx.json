@@ -1,0 +1,64 @@
+{
+    "emulatorCore": "bluemsx",
+    "build": 1,
+    "system": "msx",
+    "source": {
+        "repository": "https://github.com/rebitplay/blueMSX-libretro.git",
+        "commit": "e3086eb5d36d77fa11704cf53dc176686e70127d",
+        "checkout": "../build-cores/cores/libretro-bluemsx",
+        "note": "rebitplay fork of upstream blueMSX-libretro, unmodified at this commit (Recore applies its patch). Rebit ships only the free C-BIOS machines and the ROM database to /system (no proprietary machine ROMs), so cartridges run on the core's own C-BIOS fallback."
+    },
+    "patches": [
+        {
+            "file": "patches/bluemsx-board-savestate-signature.patch",
+            "sha256": "f3cb93ee35a94d3a49397a91e77632564d7a469db2544145057a6bbd7e50276d",
+            "why": "boardSaveState() calls the board's saveState(stateFile) through a no-prototype pointer, but every board defines saveState() with no parameters; native builds ignore the extra argument, WebAssembly's call_indirect traps (null function or function signature mismatch). Call it with no arguments."
+        }
+    ],
+    "make": {
+        "makefile": "Makefile.libretro",
+        "directory": ".",
+        "archive": "bluemsx_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro-common",
+        "sources": [
+            "file/retro_dirent.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "vfs/vfs_implementation.c",
+            "string/stdstring.c",
+            "time/rtime.c",
+            "encodings/encoding_utf.c",
+            "compat/compat_posix_string.c",
+            "compat/compat_snprintf.c",
+            "compat/compat_strcasestr.c",
+            "compat/compat_strl.c",
+            "compat/fopen_utf8.c"
+        ],
+        "note": "The files the core's Makefile builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "linkOptimization": [
+        "-O3",
+        "-flto"
+    ],
+    "linkOptimizationNote": "The core's emscripten build compiles with -flto (cross-unit devirtualization of the CPU memory callbacks), so the final link must be LTO as well.",
+    "defines": [],
+    "raConsoleId": 29,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "msx"
+    ]
+}

@@ -1,0 +1,14 @@
+--- a/Src/Board/Board.c
++++ b/Src/Board/Board.c
+@@ -1039,8 +1039,9 @@
+     // Save machine state
+     machineSaveState(boardMachine);
+ 
+-    // Call board dependent save state
+-    boardInfo.saveState(stateFile);
++    // Call board dependent save state. Rebit: every board's saveState() takes no arguments;
++    // passing stateFile is a signature mismatch that WebAssembly's call_indirect traps on.
++    boardInfo.saveState();
+ 
+     if (screenshot) {
+         bitmap = archScreenCapture(SC_SMALL, &size, 1);
