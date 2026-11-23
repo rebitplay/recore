@@ -152,11 +152,12 @@ if (recipe.libretroCommon) {
 }
 
 // Sources a static libretro build leaves to the frontend besides libretro-common (VICE's 7-Zip,
-// which RetroArch links in production), compiled from the emulator core's own tree.
+// which RetroArch links in production), compiled from the emulator core's own tree. `$SOURCE` in
+// their flags is the exported source directory.
 for (const extra of recipe.extraSources ?? []) {
     const extraDir = path.join(sourceDir, extra.directory);
     for (const source of extra.sources) {
-        compile(path.join(extraDir, source), [...cflags.split(' ').filter(Boolean), ...(extra.flags ?? [])], 'extra');
+        compile(path.join(extraDir, source), [...cflags.split(' ').filter(Boolean), ...(extra.flags ?? []).map((flag) => flag.replaceAll('$SOURCE', sourceDir))], 'extra');
     }
 }
 

@@ -23,18 +23,18 @@ const WORK_RAM = 0xff0000;
 const SIZE = { b: 1, w: 3, l: 2 }; // MOVE size field
 
 /** Effective addresses: mode, register and extension words. */
-const D = (n) => ({ mode: 0, reg: n, ext: [] });
-const A = (n) => ({ mode: 1, reg: n, ext: [] });
-const ind = (n) => ({ mode: 2, reg: n, ext: [] });
-const disp = (n, offset) => ({ mode: 5, reg: n, ext: [offset & 0xffff] });
-const abs = (address) => ({ mode: 7, reg: 1, ext: [(address >>> 16) & 0xffff, address & 0xffff] });
-const imm = (value, size) => ({
+export const D = (n) => ({ mode: 0, reg: n, ext: [] });
+export const A = (n) => ({ mode: 1, reg: n, ext: [] });
+export const ind = (n) => ({ mode: 2, reg: n, ext: [] });
+export const disp = (n, offset) => ({ mode: 5, reg: n, ext: [offset & 0xffff] });
+export const abs = (address) => ({ mode: 7, reg: 1, ext: [(address >>> 16) & 0xffff, address & 0xffff] });
+export const imm = (value, size) => ({
     mode: 7,
     reg: 4,
     ext: size === 'l' ? [(value >>> 16) & 0xffff, value & 0xffff] : [value & (size === 'b' ? 0xff : 0xffff)],
 });
 
-function assemble(build) {
+export function assemble(build) {
     const words = [];
     const labels = {};
     const fixups = [];
@@ -133,7 +133,7 @@ function program() {
     });
 }
 
-function ascii(rom, offset, length, text) {
+export function ascii(rom, offset, length, text) {
     const padded = text.padEnd(length, ' ');
     for (let i = 0; i < length; i += 1) rom[offset + i] = padded.charCodeAt(i);
 }

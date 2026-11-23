@@ -1,0 +1,31 @@
+--- a/platform/libretro/libretro.c
++++ b/platform/libretro/libretro.c
+@@ -416,6 +416,28 @@
+    free(ptr);
+ }
+ 
++#elif defined(__EMSCRIPTEN__)
++/* Emscripten's anonymous mmap fails for these sizes and hints; the heap gives the zeroed memory
++   PicoDrive expects (no fixed addresses are needed: no dynarec). */
++void *plat_mmap(unsigned long addr, size_t size, int need_exec, int is_fixed)
++{
++   (void)addr; (void)need_exec; (void)is_fixed;
++   return calloc(1, size);
++}
++
++void *plat_mremap(void *ptr, size_t oldsize, size_t newsize)
++{
++   void *ret = realloc(ptr, newsize);
++   if (ret != NULL && newsize > oldsize)
++      memset((char *)ret + oldsize, 0, newsize - oldsize);
++   return ret;
++}
++
++void plat_munmap(void *ptr, size_t size)
++{
++   (void)size;
++   free(ptr);
++}
+ #else
+ void *plat_mmap(unsigned long addr, size_t size, int need_exec, int is_fixed)
+ {

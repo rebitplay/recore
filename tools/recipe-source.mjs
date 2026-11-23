@@ -38,6 +38,21 @@ export function exportRecipeSource(recipe, root, checkout, sourceDir) {
     execFileSync('bash', ['-c', `git -C "$0" archive --format=tar "$1" | tar -x -C "$2"`, checkout, recipe.source.commit, sourceDir], {
         stdio: 'inherit',
     });
+    // Submodules at the commits the recipe's commit pins (git archive leaves them out). Each must be
+    // checked out in the checkout (`git submodule update --init`) so its objects are there.
+    if (recipe.source.submodules) {
+        const tree = git(['-C', checkout, 'ls-tree', '-r', recipe.source.commit]);
+        for (const line of tree.split('\n')) {
+            const match = /^160000 commit ([0-9a-f]{40})\t(.+)$/.exec(line);
+            if (!match) continue;
+            const [, commit, subPath] = match;
+            const target = path.join(sourceDir, subPath);
+            mkdirSync(target, { recursive: true });
+            execFileSync('bash', ['-c', `git -C "$0" archive --format=tar "$1" | tar -x -C "$2"`, path.join(checkout, subPath), commit, target], {
+                stdio: 'inherit',
+            });
+        }
+    }
     const patches = [];
     for (const patch of recipe.patches ?? []) {
         const file = path.resolve(root, patch.file);

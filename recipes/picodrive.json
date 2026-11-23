@@ -1,0 +1,75 @@
+{
+    "emulatorCore": "picodrive",
+    "build": 1,
+    "system": "sega-32x",
+    "source": {
+        "repository": "https://github.com/rebitplay/picodrive.git",
+        "commit": "1890c2932234c9d30f4cd3851d02228baae8f09e",
+        "checkout": "../build-cores/cores/libretro-picodrive",
+        "submodules": true,
+        "note": "rebitplay fork of upstream libretro PicoDrive, unmodified at this commit (Recore applies its patch). Its submodules (emu2413, dr_libs, libpicofe, libchdr, cyclone) are exported at the commits this commit pins; run `git submodule update --init` in the checkout first. Used for Sega 32X only; Genesis, Sega CD and Master System stay on genesis_plus_gx."
+    },
+    "patches": [
+        {
+            "file": "patches/picodrive-emscripten-heap.patch",
+            "sha256": "867b8afc1ff236573ef95fe88dc520ccd7c0a3c5efb5edfccaf62f35417323a4",
+            "why": "Emscripten's anonymous mmap traps when PicoDrive maps the cartridge and 32X memory; allocate them zeroed on the heap instead (PicoDrive asks for no fixed addresses without a dynarec)."
+        }
+    ],
+    "make": {
+        "makefile": "Makefile.libretro",
+        "directory": ".",
+        "archive": "picodrive_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1",
+            "use_libchdr=0",
+            "GIT_REVISION=-1890c29"
+        ]
+    },
+    "libretroCommon": {
+        "directory": "platform/libretro/libretro-common",
+        "sources": [
+            "compat/compat_posix_string.c",
+            "compat/compat_strl.c",
+            "compat/fopen_utf8.c",
+            "encodings/encoding_utf.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "string/stdstring.c",
+            "time/rtime.c",
+            "vfs/vfs_implementation.c"
+        ],
+        "note": "The files PicoDrive's Makefile builds when not statically linked (RetroArch supplies them in production). The PNG decoder for Sega Pico pages needs zlib, so it is in extraSources."
+    },
+    "extraSources": [
+        {
+            "directory": "platform/libretro/libretro-common",
+            "sources": [
+                "formats/png/rpng.c",
+                "streams/trans_stream.c",
+                "streams/trans_stream_pipe.c",
+                "streams/trans_stream_zlib.c"
+            ],
+            "flags": [
+                "-D__LIBRETRO__",
+                "-DHAVE_ZLIB",
+                "-I$SOURCE/platform/libretro/libretro-common/include",
+                "-I$SOURCE/zlib"
+            ]
+        }
+    ],
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 10,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "sega-32x"
+    ]
+}
