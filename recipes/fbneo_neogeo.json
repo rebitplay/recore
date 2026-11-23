@@ -1,0 +1,56 @@
+{
+    "emulatorCore": "fbneo_neogeo",
+    "build": 1,
+    "system": "arcade",
+    "source": {
+        "repository": "https://github.com/rebitplay/FBNeo.git",
+        "commit": "c04f5f536a46cd19e5e327d105ed96e9f54d6b6d",
+        "checkout": "../build-cores/cores/libretro-fbneo",
+        "note": "rebitplay fork of upstream FBNeo, unmodified. The Neo Geo MVS subset (SUBSET=, REGEN_HEADERS=1 regenerates the driver list for it)."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": "src/burner/libretro",
+        "archive": "fbneo_neogeo_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1",
+            "SUBSET=neogeo",
+            "REGEN_HEADERS=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "src/burner/libretro/libretro-common",
+        "sources": [
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "compat/fopen_utf8.c",
+            "compat/compat_strl.c",
+            "compat/compat_snprintf.c",
+            "compat/compat_strcasestr.c",
+            "compat/compat_strldup.c",
+            "compat/compat_posix_string.c",
+            "encodings/encoding_utf.c",
+            "encodings/encoding_crc32.c",
+            "vfs/vfs_implementation.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "file/retro_dirent.c",
+            "time/rtime.c",
+            "string/stdstring.c",
+            "lists/string_list.c",
+            "memmap/memalign.c"
+        ],
+        "note": "The emulator core's own libretro-common, the files its Makefile builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 27,
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}
