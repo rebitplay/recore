@@ -15,6 +15,7 @@ rcheevos.
 | Atari 7800 | prosystem | 51 | RetroArch | – | SW | – | 6 |
 | Atari Lynx | handy | 13 | RetroArch | Rotation, AV changes | SW | – | 6 |
 | Neo Geo Pocket / Color | mednafen_ngp | 14 | Recore (`mednafen_ngp_recore_1`) | Cartridge `.flash` file, committed after 30 quiet frames | SW | – | 6 |
+| PC Engine / TurboGrafx-16 | mednafen_pce_fast | 8 | Recore (`mednafen_pce_fast_recore_1`), HuCards only | 2 KiB backup RAM as SAVE_RAM (Populous: 32 KiB cartridge RAM); CD later (System Card BIOS) | SW | – | 6 |
 | C64 | vice_x64 | 30 | RetroArch + lockstep | Keyboard, mouse, disk control, real paths, `vice-trailer` | SW | – | 6 |
 | Amstrad CPC | cap32 | 37 | RetroArch | Keyboard, mouse, disk control | SW | – | 6 |
 | ZX Spectrum | fuse | 59 (off) | RetroArch | Keyboard, tape/disk control | SW | – | 6 |

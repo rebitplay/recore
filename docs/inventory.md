@@ -49,6 +49,7 @@ and what owns it on Recore. Sources: `rebit-client/src/console/hooks/use-emulato
 | `savestate_auto_load` | Not used by the client on either runtime (launch states are passed explicitly). |
 | `block_sram_overwrite: false`, `.srm` files, `_cmd_savefiles` | SRAM is `SAVE_RAM` memory, raw; written at load, read on export. Verified both ways. |
 | Neo Geo Pocket / Color (`mednafen_ngp_recore_1`) | Raw Beetle NeoPop `.flash` file in `/saves`, read before load and exported during play. The core commits after 30 quiet frames; loading a state updates flash. No SAVE_RAM region. Trimmed images retain erased backing through the low 2 MiB cartridge bank for homebrew high-score saves. |
+| PC Engine / TurboGrafx-16 (`mednafen_pce_fast_recore_1`) | SAVE_RAM is the 2 KiB backup RAM (32 KiB cartridge RAM for Populous), the same bytes RetroArch writes to `.srm`. The core pre-formats backup RAM with the `HUBM` header, so every game has a non-empty region; export it only once the game has changed it. HuCards load from memory. |
 | Amiga/DOS save zips, PUAE flush, NDS firmware | Waves 3 and 6. |
 
 ## Other

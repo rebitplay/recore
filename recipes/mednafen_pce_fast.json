@@ -1,0 +1,48 @@
+{
+    "emulatorCore": "mednafen_pce_fast",
+    "build": 1,
+    "system": "pc-engine",
+    "source": {
+        "repository": "https://github.com/rebitplay/beetle-pce-fast-libretro.git",
+        "commit": "4cf066e22533186d0cfad85a0fec2aced93e4e29",
+        "checkout": "../build-cores/cores/libretro-beetle-pce-fast",
+        "note": "rebitplay fork of upstream Beetle PCE Fast, unmodified at this commit."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "mednafen_pce_fast_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1",
+            "HAVE_CDROM=0"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro-common",
+        "sources": [
+            "streams/file_stream.c",
+            "compat/fopen_utf8.c",
+            "compat/compat_strl.c",
+            "compat/compat_snprintf.c",
+            "encodings/encoding_utf.c",
+            "vfs/vfs_implementation.c",
+            "file/file_path.c",
+            "time/rtime.c",
+            "string/stdstring.c",
+            "compat/compat_posix_string.c",
+            "encodings/encoding_crc32.c"
+        ],
+        "note": "The emulator core's own libretro-common, the files its Makefile builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 8,
+    "achievements": true,
+    "profile": "st",
+    "extensions": []
+}
