@@ -7,7 +7,7 @@ rcheevos.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | NES | fceumm | 7 | RetroArch + lockstep/rollback | Zapper | SW | – | 0 (+4 netplay) |
 | SNES | snes9x | 3 | RetroArch + lockstep/rollback | Multitap (4 ports), Super Scope, mouse | SW | – | 4 |
-| Genesis / SMS / GG | genesis_plus_gx | 1 / 11 / 15 | RetroArch + lockstep/rollback | `SET_SYSTEM_AV_INFO`, lightgun, per-extension RA ID | SW | – | 4 |
+| Genesis / SMS / GG / SG-1000 | genesis_plus_gx | 1 / 11 / 15 / 33 | RetroArch + lockstep/rollback | `SET_SYSTEM_AV_INFO`, lightgun, per-extension RA ID | SW | – | 4 |
 | Sega 32X | picodrive | 10 | Recore (`picodrive_recore_1`), no BIOS (built-in boot) | Six-button pad (`picodrive_input1/2`); SH-2 interpreter; states carry no SRAM; not lockstep-ready (pad I/O timing survives a state load) | SW | – | 6 |
 | Pokémon Mini | pokemini | 24 | Recore (`pokemini_recore_1`), built-in free BIOS | 8 KiB EEPROM as SAVE_RAM (Recore patch; no `.eep` file); RTC set from host time at boot; A, B, C (R), Shake (L), Power (Select) | SW | – | 6 |
 | WonderSwan / Color | mednafen_wswan | 53 | Recore (`mednafen_wswan_recore_1`), no BIOS | SAVE_RAM is the cartridge EEPROM or SRAM; Select rotates tall games in the core (Recore patch: software rotation, 144x224 at 9:14), D-pad/face buttons follow with `wswan_rotate_keymap=auto` | SW | – | 6 |
