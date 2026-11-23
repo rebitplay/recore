@@ -1,0 +1,24 @@
+--- a/platforms/libretro/libretro.cpp
++++ b/platforms/libretro/libretro.cpp
+@@ -2163,10 +2163,17 @@
+ 
+         const int threshold = 4000;
+ 
+-        joypad_ext[j][0] = (analog_left_x > threshold || analog_left_x < -threshold) ? 1 : 0;
+-        joypad_ext[j][1] = (analog_left_y > threshold || analog_left_y < -threshold) ? 1 : 0;
+-        joypad_ext[j][2] = (analog_right_x > threshold || analog_right_x < -threshold) ? 1 : 0;
+-        joypad_ext[j][3] = (analog_right_y > threshold || analog_right_y < -threshold) ? 1 : 0;
++        /* Rebit: the right stick's four directions are keypad 7, 8, 9 and 0 (left, right, up,
++         * down), so a frontend without L3/R3 or a left stick still reaches the whole keypad.
++         * The Super Action Controller's Blue/Purple buttons are not mapped. */
++        if (analog_right_x < -threshold)
++            joypad[j][14] = 1; /* Keypad 7 */
++        if (analog_right_x > threshold)
++            joypad[j][15] = 1; /* Keypad 8 */
++        joypad_ext[j][0] = (analog_left_x > threshold || analog_left_x < -threshold || analog_right_y > threshold) ? 1 : 0; /* Keypad 0 */
++        joypad_ext[j][1] = (analog_left_y > threshold || analog_left_y < -threshold || analog_right_y < -threshold) ? 1 : 0; /* Keypad 9 */
++        joypad_ext[j][2] = 0;
++        joypad_ext[j][3] = 0;
+     }
+ 
+     for (int j = 0; j < MAX_PADS; j++)

@@ -55,6 +55,7 @@ and what owns it on Recore. Sources: `rebit-client/src/console/hooks/use-emulato
 | Pokémon Mini (`pokemini_recore_1`) | SAVE_RAM is the 8 KiB EEPROM (Recore patch `pokemini-eeprom-save-ram.patch`; upstream only writes a `.eep` file when the game unloads). The core stamps host time into the EEPROM's RTC bytes at boot. |
 | WonderSwan / Color (`mednafen_wswan_recore_1`) | SAVE_RAM is the cartridge's EEPROM or SRAM (size from the header; none for carts without a save). |
 | Virtual Boy (`mednafen_vb_recore_1`) | SAVE_RAM is the 64 KiB cartridge RAM (GPRAM), reported for every game; export it only once the game has changed it. |
+| ColecoVision (`gearcoleco_recore_1`) | No battery saves on plain cartridges (SAVE_RAM is the mapper's save data when a cartridge has one). The OS-7 BIOS must be in `/system` or the game does not load. |
 | Amiga/DOS save zips, PUAE flush, NDS firmware | Waves 3 and 6. |
 
 ## Other

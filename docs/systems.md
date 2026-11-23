@@ -12,6 +12,7 @@ rcheevos.
 | Pokémon Mini | pokemini | 24 | Recore (`pokemini_recore_1`), built-in free BIOS | 8 KiB EEPROM as SAVE_RAM (Recore patch; no `.eep` file); RTC set from host time at boot; A, B, C (R), Shake (L), Power (Select) | SW | – | 6 |
 | WonderSwan / Color | mednafen_wswan | 53 | Recore (`mednafen_wswan_recore_1`), no BIOS | SAVE_RAM is the cartridge EEPROM or SRAM; Select rotates tall games in the core (Recore patch: software rotation, 144x224 at 9:14), D-pad/face buttons follow with `wswan_rotate_keymap=auto` | SW | – | 6 |
 | Virtual Boy | mednafen_vb | 28 | Recore (`mednafen_vb_recore_1`), no BIOS | 50.27 Hz; 2D black & red (anaglyph mode, preset off); right D-pad via the right stick (`vb_right_analog_to_digital=enabled`); SAVE_RAM is the 64 KiB cartridge RAM | SW | – | 6 |
+| ColecoVision | gearcoleco | 44 | Recore (`gearcoleco_recore_1`) | OS-7 BIOS `/system/colecovision.rom` (f.rebit.cc/bios/coleco/, MD5 2c66f591…); keypad: Y X L R L2 R2 = 1–6, Start `*`, Select `#`, right stick ◀▶▲▼ = 7 8 9 0 (Recore patch); fire = B (left/yellow), A (right/red) | SW | – | 6 |
 | GB / GBC | sameboy (mgba for link) | 4 / 6 | RetroArch; link cable via `mgba_gb_link` | Audit pending | SW | – | 4 (link: 2) |
 | GBA | mgba or gpsp | 5 | RetroArch; link cable and link rollback via mGBA builds | Audit pending; `multi` + `link-mgba` | SW | – | 1 (link: 2) |
 | Atari 2600 | stella2014 | 25 | RetroArch | Paddles (analog) | SW | – | 6 |

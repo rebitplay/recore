@@ -1,0 +1,39 @@
+{
+    "emulatorCore": "gearcoleco",
+    "build": 1,
+    "system": "colecovision",
+    "source": {
+        "repository": "https://github.com/rebitplay/Gearcoleco.git",
+        "commit": "e8d9ed7ab1fc7f8003b3c9ae0e5bfe7c782cf761",
+        "checkout": "../build-cores/cores/libretro-gearcoleco",
+        "note": "rebitplay fork of upstream Gearcoleco (drhelius), unmodified at this commit (Recore applies its patch). Needs the OS-7 BIOS as /system/colecovision.rom."
+    },
+    "patches": [
+        {
+            "file": "patches/gearcoleco-right-stick-keypad.patch",
+            "sha256": "b3a48f75cb5d04c5facd614a7e62dd1fe457ad3a14a501b3ac3d0fdc02041e16",
+            "why": "Keypad 7, 8, 9 and 0 sit on L3, R3 and the left stick, which Rebit's controls do not have. Put them on the right stick's four directions as well (left 7, right 8, up 9, down 0); the Super Action Controller's Blue/Purple lose their right-stick mapping."
+        }
+    ],
+    "make": {
+        "makefile": "Makefile",
+        "directory": "platforms/libretro",
+        "archive": "gearcoleco_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 44,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "colecovision"
+    ]
+}
