@@ -1,0 +1,31 @@
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -558,7 +558,8 @@
+ 	{
+ 		// >> Set CommandLine.eeprom_file
+ 		extract_basename(g_basename, game->path, sizeof(g_basename));
+-		sprintf(CommandLine.eeprom_file, "%s%c%s.eep", g_save_dir, slash, g_basename);
++		/* Rebit: no .eep file; the frontend keeps the EEPROM through RETRO_MEMORY_SAVE_RAM */
++		CommandLine.eeprom_file[0] = '\0';
+ 	}
+ 	// > BIOS path
+ 	// >> Set CommandLine.bios_file
+@@ -896,6 +897,9 @@
+ {
+ 	if (type == RETRO_MEMORY_SYSTEM_RAM)
+ 		return PM_RAM;
++	/* Rebit: the 8 KiB EEPROM is the game's save, read and written by the frontend like SRAM */
++	if (type == RETRO_MEMORY_SAVE_RAM)
++		return EEPROM;
+    return NULL;
+ }
+ 
+@@ -905,6 +909,8 @@
+ {
+ 	if (type == RETRO_MEMORY_SYSTEM_RAM)
+ 		return 0x2000;
++	if (type == RETRO_MEMORY_SAVE_RAM)
++		return EEPROM ? 0x2000 : 0;
+    return 0;
+ }
+ 

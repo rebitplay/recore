@@ -9,6 +9,7 @@ rcheevos.
 | SNES | snes9x | 3 | RetroArch + lockstep/rollback | Multitap (4 ports), Super Scope, mouse | SW | – | 4 |
 | Genesis / SMS / GG | genesis_plus_gx | 1 / 11 / 15 | RetroArch + lockstep/rollback | `SET_SYSTEM_AV_INFO`, lightgun, per-extension RA ID | SW | – | 4 |
 | Sega 32X | picodrive | 10 | Recore (`picodrive_recore_1`), no BIOS (built-in boot) | Six-button pad (`picodrive_input1/2`); SH-2 interpreter; states carry no SRAM; not lockstep-ready (pad I/O timing survives a state load) | SW | – | 6 |
+| Pokémon Mini | pokemini | 24 | Recore (`pokemini_recore_1`), built-in free BIOS | 8 KiB EEPROM as SAVE_RAM (Recore patch; no `.eep` file); RTC set from host time at boot; A, B, C (R), Shake (L), Power (Select) | SW | – | 6 |
 | GB / GBC | sameboy (mgba for link) | 4 / 6 | RetroArch; link cable via `mgba_gb_link` | Audit pending | SW | – | 4 (link: 2) |
 | GBA | mgba or gpsp | 5 | RetroArch; link cable and link rollback via mGBA builds | Audit pending; `multi` + `link-mgba` | SW | – | 1 (link: 2) |
 | Atari 2600 | stella2014 | 25 | RetroArch | Paddles (analog) | SW | – | 6 |

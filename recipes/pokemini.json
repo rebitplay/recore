@@ -1,0 +1,58 @@
+{
+    "emulatorCore": "pokemini",
+    "build": 1,
+    "system": "pokemon-mini",
+    "source": {
+        "repository": "https://github.com/rebitplay/PokeMini.git",
+        "commit": "132111b76343559860532a1ccc094f93f1ed5650",
+        "checkout": "../build-cores/cores/libretro-pokemini",
+        "note": "rebitplay fork of upstream libretro PokeMini, unmodified at this commit (Recore applies its patch). Runs on PokeMini's built-in free BIOS; no BIOS file."
+    },
+    "patches": [
+        {
+            "file": "patches/pokemini-eeprom-save-ram.patch",
+            "sha256": "6dd6af23bbc5c1d226dcfd5e682eab43bd395c61c9b51fd29c808eef9e177142",
+            "why": "The core writes its 8 KiB EEPROM to a .eep file only when the game is unloaded, which a browser rarely does. Expose it as RETRO_MEMORY_SAVE_RAM instead (the frontend reads and restores it like SRAM) and drop the .eep file."
+        }
+    ],
+    "make": {
+        "makefile": "Makefile.libretro",
+        "directory": ".",
+        "archive": "pokemini_libretro_emscripten.a",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1",
+            "STATIC_LINKING_LINK=1"
+        ]
+    },
+    "libretroCommon": {
+        "directory": "libretro/libretro-common",
+        "sources": [
+            "compat/compat_posix_string.c",
+            "compat/compat_strcasestr.c",
+            "compat/compat_strl.c",
+            "compat/fopen_utf8.c",
+            "encodings/encoding_utf.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "streams/memory_stream.c",
+            "string/stdstring.c",
+            "time/rtime.c",
+            "vfs/vfs_implementation.c"
+        ],
+        "note": "The files PokeMini's Makefile builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 24,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "pokemon-mini"
+    ]
+}
