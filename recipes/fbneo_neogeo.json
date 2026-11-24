@@ -1,14 +1,20 @@
 {
     "emulatorCore": "fbneo_neogeo",
-    "build": 1,
+    "build": 2,
     "system": "arcade",
     "source": {
         "repository": "https://github.com/rebitplay/FBNeo.git",
         "commit": "c04f5f536a46cd19e5e327d105ed96e9f54d6b6d",
         "checkout": "../build-cores/cores/libretro-fbneo",
-        "note": "rebitplay fork of upstream FBNeo, unmodified. The Neo Geo MVS subset (SUBSET=, REGEN_HEADERS=1 regenerates the driver list for it)."
+        "note": "rebitplay fork of upstream FBNeo. The Neo Geo subset (SUBSET=, REGEN_HEADERS=1 regenerates the driver list for it): Neo Geo MVS cartridges and the Neo Geo CD (neocdz driver; a CD game is read from a parent folder named neocd)."
     },
-    "patches": [],
+    "patches": [
+        {
+            "file": "patches/fbneo-neocd-memory-card.patch",
+            "sha256": "c977345f9936f5ac4096cb15670814dcf19bedfdb215e244205ad19227d96389",
+            "why": "FBNeo's libretro port exposes no SAVE_RAM, and keeps the Neo Geo CD's built-in memory card (16 KiB) in its .fs file, written only when the game unloads. As SAVE_RAM for CD games, the host restores it before boot and keeps it while playing, like any battery save. Cartridge games are unchanged (no SAVE_RAM)."
+        }
+    ],
     "make": {
         "makefile": "Makefile",
         "directory": "src/burner/libretro",

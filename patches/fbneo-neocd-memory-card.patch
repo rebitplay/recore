@@ -1,0 +1,59 @@
+diff --git a/src/burn/drv/neogeo/neo_run.cpp b/src/burn/drv/neogeo/neo_run.cpp
+index 9066afe..a095361 100644
+--- a/src/burn/drv/neogeo/neo_run.cpp
++++ b/src/burn/drv/neogeo/neo_run.cpp
+@@ -1288,6 +1288,18 @@ static void NeoMapActiveCartridge()
+ // -----------------------------------------------------------------------------
+ // Savestate support
+ 
++// Rebit: the Neo Geo CD's built-in memory card (what ACB_NVRAM scans for CD systems), for the
++// frontend's SAVE_RAM; NULL for cartridge systems.
++UINT8* RebitNeoCDMemoryCard(UINT32* pnLen)
++{
++	if (!(nNeoSystemType & NEO_SYS_CD) || NeoMemoryCard == NULL) {
++		*pnLen = 0;
++		return NULL;
++	}
++	*pnLen = 0x004000;
++	return NeoMemoryCard;
++}
++
+ INT32 NeoScan(INT32 nAction, INT32* pnMin)
+ {
+ 	INT32 nOldBIOS = nBIOS;
+diff --git a/src/burner/libretro/retro_memory.cpp b/src/burner/libretro/retro_memory.cpp
+index 45d7b9c..6d0efe7 100644
+--- a/src/burner/libretro/retro_memory.cpp
++++ b/src/burner/libretro/retro_memory.cpp
+@@ -204,13 +204,31 @@ void CheevosExit()
+ 	bMemoryMapFound = false;
+ }
+ 
++#ifdef BUILD_NEOGEO
++// Rebit: a Neo Geo CD game's saves are its memory card (neo_run.cpp), which FBNeo only writes to
++// its .fs file when the game unloads; as SAVE_RAM, the frontend restores and keeps it while playing.
++UINT8* RebitNeoCDMemoryCard(UINT32* pnLen);
++#endif
++
+ void *retro_get_memory_data(unsigned id)
+ {
++#ifdef BUILD_NEOGEO
++	if (id == RETRO_MEMORY_SAVE_RAM) {
++		UINT32 nLen;
++		return RebitNeoCDMemoryCard(&nLen);
++	}
++#endif
+ 	return id == RETRO_MEMORY_SYSTEM_RAM ? pMainRamData : NULL;
+ }
+ 
+ size_t retro_get_memory_size(unsigned id)
+ {
++#ifdef BUILD_NEOGEO
++	if (id == RETRO_MEMORY_SAVE_RAM) {
++		UINT32 nLen;
++		return RebitNeoCDMemoryCard(&nLen) ? nLen : 0;
++	}
++#endif
+ 	return id == RETRO_MEMORY_SYSTEM_RAM ? nMainRamSize : 0;
+ }
+ 
