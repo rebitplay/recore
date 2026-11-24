@@ -8,7 +8,13 @@
         "checkout": "../build-cores/cores/libretro-supergrafx",
         "note": "rebitplay fork of upstream Beetle SuperGrafx, unmodified at this commit. SuperGrafx cards (.sgx); PC Engine cards and CD stay on Beetle PCE Fast."
     },
-    "patches": [],
+    "patches": [
+        {
+            "file": "patches/supergrafx-content-ext.patch",
+            "sha256": "fda9a5e2f62134a8bee76addd59156d6a99034195f56dfb719572fc55e3048fd",
+            "why": "The core reads the content extension only when the frontend passes a path; Recore loads content from memory, so .sgx cards (which pick SuperGrafx mode by extension) ran as plain PC Engine HuCards unless their CRC was in the core's table."
+        }
+    ],
     "make": {
         "makefile": "Makefile",
         "directory": ".",

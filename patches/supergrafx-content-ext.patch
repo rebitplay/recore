@@ -1,0 +1,18 @@
+diff --git a/libretro.cpp b/libretro.cpp
+index 58d7a19..9b77c85 100644
+--- a/libretro.cpp
++++ b/libretro.cpp
+@@ -1358,9 +1358,12 @@ bool retro_load_game(const struct retro_game_info *info)
+       /* Content path information is only required
+        * if we do not have a valid data buffer */
+       if (!content_data)
+-      {
+          content_path = info_ext->full_path;
+ 
++      /* Rebit: the extension also picks SuperGrafx mode (.sgx) for
++       * content loaded from memory. */
++      if (info_ext->ext)
++      {
+          strncpy(content_ext, info_ext->ext, sizeof(content_ext));
+          content_ext[sizeof(content_ext) - 1] = '\0';
+       }
