@@ -97,3 +97,27 @@ test('neocd: states load, and two consoles continue identically from one', { ski
     frames(fresh, 120);
     assert.equal(fresh.stateHash(), core.stateHash(), 'deterministic after a shared state');
 });
+
+test('neocd: CD audio plays from the disc (the suite’s CDDA sound test)', { skip }, async (t) => {
+    const core = await boot(t);
+    frames(core, BOOT_FRAMES);
+    // main menu (Start), Audio Tests (two down), its first entry the YM2610 & CDDA Sound Test (A twice)
+    press(core, JOYPAD.START);
+    press(core, JOYPAD.DOWN);
+    press(core, JOYPAD.DOWN);
+    press(core, JOYPAD.B);
+    press(core, JOYPAD.B);
+    // its sixth row is CDDA Play: a track of music, not a short sample
+    for (let k = 0; k < 5; k++) press(core, JOYPAD.DOWN);
+    press(core, JOYPAD.B);
+    const windows = [];
+    for (let w = 0; w < 6; w++) {
+        let peak = 0;
+        for (let i = 0; i < 60; i++) {
+            core.runFrame();
+            peak = Math.max(peak, core.audioPeak());
+        }
+        windows.push(peak);
+    }
+    assert.ok(windows.every((peak) => peak > 1000), `audio over 6 s: ${windows}`);
+});
