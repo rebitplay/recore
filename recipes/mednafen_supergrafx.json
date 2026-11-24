@@ -24,20 +24,27 @@
         "directory": "libretro-common",
         "sources": [
             "streams/file_stream.c",
-            "compat/fopen_utf8.c",
+            "streams/file_stream_transforms.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "file/retro_dirent.c",
+            "lists/string_list.c",
+            "lists/dir_list.c",
             "compat/compat_strl.c",
             "compat/compat_snprintf.c",
-            "encodings/encoding_utf.c",
-            "vfs/vfs_implementation.c",
-            "file/file_path.c",
-            "time/rtime.c",
-            "string/stdstring.c",
             "compat/compat_posix_string.c",
+            "compat/fopen_utf8.c",
+            "compat/compat_strcasestr.c",
+            "encodings/encoding_utf.c",
             "encodings/encoding_crc32.c",
-            "streams/file_stream_transforms.c",
-            "file/file_path_io.c"
+            "features/features_cpu.c",
+            "vfs/vfs_implementation.c",
+            "memmap/memalign.c",
+            "string/stdstring.c",
+            "string/rstrtod.c",
+            "time/rtime.c"
         ],
-        "note": "The emulator core's own libretro-common, the files its Makefile builds when not statically linked (RetroArch supplies them in production)."
+        "note": "The files the core's Makefile.common builds when not statically linked (RetroArch supplies them in production); Beetle SuperGrafx always builds its CD code."
     },
     "cflags": [
         "-O2"
