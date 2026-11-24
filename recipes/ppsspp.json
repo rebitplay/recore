@@ -1,24 +1,24 @@
 {
     "emulatorCore": "ppsspp",
-    "build": 2,
+    "build": 3,
     "system": "psp",
     "source": {
         "repository": "https://github.com/rebitplay/ppsspp.git",
         "commit": "cdf563b85c42c275ec2835a0883f48d63a9c9406",
         "checkout": "../build-cores/cores/libretro-ppsspp",
         "submodules": true,
-        "note": "SPIKE: upstream hrydgard/ppsspp at this commit (rebitplay/ppsspp must be synced before a release). Upstream's own emscripten libretro target (-pthread, simd128, GLES, no FFmpeg)."
+        "note": "hrydgard/ppsspp at this commit, on the rebitplay/ppsspp fork's rebit branch. Upstream's own emscripten libretro target (-pthread, simd128, GLES, no FFmpeg: no video cutscenes yet)."
     },
     "patches": [
         {
             "file": "patches/ppsspp-emscripten.patch",
             "sha256": "a28b7d72b510d683a47f41e945f5af29d8c62b07225ea15b3860f92be142599e",
-            "why": "SPIKE: upstream's emscripten libretro target no longer compiles. PPSSPP treats WebAssembly as 32-bit x86 (for SSE->SIMD128), so x86-only intrinsics (x86intrin rotates, _mm_setcsr) are routed to the portable code; xxhash's SIMDe/NEON path clashes with the SSE flags; cpu_features has no WebAssembly hwcaps; SO_NOSIGPIPE does not exist. The x86 CPU and vertex-decoder JITs are skipped (WebAssembly cannot run generated code), so PPSSPP uses its IR interpreter; the no-JIT VertexDecoderJitCache stub gains GetSpaceLeft(); pthread_setname_np is skipped."
+            "why": "Upstream's emscripten libretro target no longer compiles. PPSSPP treats WebAssembly as 32-bit x86 (for SSE->SIMD128), so x86-only intrinsics (x86intrin rotates, _mm_setcsr) are routed to the portable code; xxhash's SIMDe/NEON path clashes with the SSE flags; cpu_features has no WebAssembly hwcaps; SO_NOSIGPIPE does not exist. The x86 CPU and vertex-decoder JITs are skipped (WebAssembly cannot run generated code); the no-JIT VertexDecoderJitCache stub gains GetSpaceLeft(); pthread_setname_np is skipped."
         },
         {
-            "file": "patches/ppsspp-spike-speed-log.patch",
-            "sha256": "4406013e853115d3071c5b8f18f4640ff784061f472aaccb01d5fed5d555a9d0",
-            "why": "SPIKE ONLY: log __DisplayGetFPS every 300 frames to measure the emu thread's real speed."
+            "file": "patches/ppsspp-rebit-ir.patch",
+            "sha256": "51eabd32fb33daf06822749b151a6c4672341db25aaf833d4faeee854d424aec",
+            "why": "The libretro port forced PPSSPP's plain interpreter on Emscripten: the IR interpreter is the default instead (about twice as fast; ppsspp_cpu_core=Interpreter still picks the plain one). vfpu_dot gets a WebAssembly SIMD version (the NEON one's method; Emscripten's emulation of the SSE2 one is slow), bit-exact with the reference over 20M random inputs. sleep_ms and friends used emscripten_sleep, which needs Asyncify and aborted save states: with pthreads they sleep normally."
         }
     ],
     "make": {
@@ -54,7 +54,7 @@
     "profile": "mt",
     "threads": {
         "poolSize": 8,
-        "note": "SPIKE: PPSSPP starts several threads (emu/GPU, I/O, thread pool); the pool keeps Workers ready because the Emscripten main thread cannot start one while it blocks in retro_run."
+        "note": "PPSSPP starts several threads (emu/GPU, I/O, thread pool); the pool keeps Workers ready because the Emscripten main thread cannot start one while it blocks in retro_run."
     },
     "extensions": [],
     "systems": [

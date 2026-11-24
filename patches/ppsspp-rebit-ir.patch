@@ -1,0 +1,120 @@
+diff --git a/Common/TimeUtil.cpp b/Common/TimeUtil.cpp
+index f47de58..9d55ed1 100644
+--- a/Common/TimeUtil.cpp
++++ b/Common/TimeUtil.cpp
+@@ -300,7 +300,7 @@ void sleep_ms(int ms, const char *reason) {
+ 	Sleep(ms);
+ #elif PPSSPP_PLATFORM(SWITCH)
+ 	svcSleepThread(ms * 1000000);
+-#elif defined(__EMSCRIPTEN__)
++#elif defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)  // Rebit: emscripten_sleep needs Asyncify; with threads, sleeping works
+ 	emscripten_sleep(ms);
+ #else
+ 	usleep(ms * 1000);
+@@ -320,7 +320,7 @@ void sleep_us(int us, const char *reason) {
+ 	Sleep(us / 1000);
+ #elif defined(HAVE_LIBNX)
+ 	svcSleepThread(us * 1000);
+-#elif defined(__EMSCRIPTEN__)
++#elif defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)  // Rebit: emscripten_sleep needs Asyncify; with threads, sleeping works
+ 	emscripten_sleep(us / 1000);
+ #else
+ 	usleep(us);
+@@ -380,7 +380,7 @@ void sleep_precise(double seconds, const char *reason) {
+ 	// On other platforms, we just do a conversion with more input precision than in sleep_ms which is restricted to whole milliseconds.
+ #elif defined(HAVE_LIBNX)
+ 	svcSleepThread((int64_t)(seconds * 1000000000.0));
+-#elif defined(__EMSCRIPTEN__)
++#elif defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)  // Rebit: emscripten_sleep needs Asyncify; with threads, sleeping works
+ 	emscripten_sleep(seconds * 1000.0);
+ #else
+ 	usleep(seconds * 1000000.0);
+@@ -409,7 +409,7 @@ void sleep_approx(double seconds, const char *reason) {
+ 	Sleep(std::max(1, (int)(seconds * 1000.0 + 0.5)));
+ #elif defined(HAVE_LIBNX)
+ 	svcSleepThread((int64_t)(seconds * 1000000000.0));
+-#elif defined(__EMSCRIPTEN__)
++#elif defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)  // Rebit: emscripten_sleep needs Asyncify; with threads, sleeping works
+ 	emscripten_sleep(seconds * 1000.0);
+ #else
+ 	usleep(seconds * 1000000.0);
+diff --git a/Core/MIPS/MIPSVFPUUtils.cpp b/Core/MIPS/MIPSVFPUUtils.cpp
+index 5c0d689..1f89c0d 100644
+--- a/Core/MIPS/MIPSVFPUUtils.cpp
++++ b/Core/MIPS/MIPSVFPUUtils.cpp
+@@ -921,6 +921,46 @@ static inline float vfpu_dot_finish(int32_t val, uint32_t ehi) {
+ 	return ret;
+ }
+ 
++#if defined(__EMSCRIPTEN__) && defined(__wasm_simd128__)
++#include <wasm_simd128.h>
++// Rebit: the NEON version in WebAssembly SIMD (Emscripten's SSE2 emulation of the x86 one is slow).
++// Bit-exact with the reference. No per-lane shift, so p >> d is (p * 2^(28 - d)) >> 28.
++static float vfpu_dot_wasm(const float a[4], const float b[4]) {
++	const v128_t x = wasm_v128_load(a), y = wasm_v128_load(b);
++	const v128_t expBits = wasm_i32x4_splat(0x7F800000);
++	const v128_t xe = wasm_v128_and(x, expBits), ye = wasm_v128_and(y, expBits);
++	const v128_t zero = wasm_i32x4_splat(0);
++	const v128_t normal = wasm_v128_and(wasm_i32x4_ne(xe, zero), wasm_i32x4_ne(ye, zero));
++	const v128_t special = wasm_i32x4_eq(wasm_u32x4_max(xe, ye), expBits);
++	const v128_t e = wasm_i32x4_add(wasm_v128_and(wasm_u32x4_shr(wasm_i32x4_add(xe, ye), 23), normal), wasm_u32x4_shr(special, 21));
++	v128_t emax = wasm_u32x4_max(e, wasm_i32x4_shuffle(e, e, 2, 3, 0, 1));
++	emax = wasm_u32x4_max(emax, wasm_i32x4_shuffle(emax, emax, 1, 0, 3, 2));
++	const uint32_t ehi = wasm_u32x4_extract_lane(emax, 0);
++	if (ehi >= 0x7FF)
++		return vfpu_dot_special(a, b);
++	const v128_t mantMask = wasm_i32x4_splat(0x007FFFFF), implicitBit = wasm_i32x4_splat(0x00800000);
++	const v128_t mx = wasm_v128_bitselect(x, implicitBit, mantMask);
++	const v128_t my = wasm_v128_bitselect(y, implicitBit, mantMask);
++	const v128_t plo = wasm_u64x2_extmul_low_u32x4(mx, my);
++	const v128_t phi = wasm_u64x2_extmul_high_u32x4(mx, my);
++	const v128_t kept = wasm_i32x4_shuffle(wasm_u64x2_shr(plo, 21), wasm_u64x2_shr(phi, 21), 0, 2, 4, 6);
++	const v128_t dropped = wasm_v128_and(wasm_i32x4_shuffle(plo, phi, 0, 2, 4, 6), wasm_i32x4_splat((1 << 21) - 1));
++	const v128_t p = wasm_v128_and(wasm_v128_or(kept, wasm_u32x4_min(dropped, wasm_i32x4_splat(1))), normal);
++	// p >> d per lane (no per-lane shift): (p * 2^(28 - d)) >> 28, the power of two from float bits.
++	const v128_t d = wasm_u32x4_min(wasm_i32x4_sub(emax, e), wasm_i32x4_splat(28));
++	const v128_t scale = wasm_u32x4_trunc_sat_f32x4(wasm_i32x4_shl(wasm_i32x4_sub(wasm_i32x4_splat(127 + 28), d), 23));
++	const v128_t sLo = wasm_u64x2_shr(wasm_u64x2_extmul_low_u32x4(p, scale), 28);
++	const v128_t sHi = wasm_u64x2_shr(wasm_u64x2_extmul_high_u32x4(p, scale), 28);
++	v128_t v = wasm_i32x4_shuffle(sLo, sHi, 0, 2, 4, 6);
++	const v128_t sign = wasm_i32x4_shr(wasm_v128_xor(x, y), 31);
++	v = wasm_i32x4_sub(wasm_v128_xor(v, sign), sign);
++	v = wasm_i32x4_add(v, wasm_i32x4_shuffle(v, v, 2, 3, 0, 1));
++	v = wasm_i32x4_add(v, wasm_i32x4_shuffle(v, v, 1, 0, 3, 2));
++	return vfpu_dot_finish(wasm_i32x4_extract_lane(v, 0), ehi);
++}
++
++#endif
++
+ // The reference without its branches, for hosts with no SIMD version. Bit-exact with it.
+ float vfpu_dot_scalar(const float a[4], const float b[4]) {
+ 	uint32_t x[4], y[4], e[4];
+@@ -1081,7 +1121,9 @@ static float vfpu_dot_lsx(const float a[4], const float b[4]) {
+ #endif
+ 
+ float vfpu_dot(const float a[4], const float b[4]) {
+-#if PPSSPP_ARCH(ARM64_NEON)
++#if defined(__EMSCRIPTEN__) && defined(__wasm_simd128__)
++	return vfpu_dot_wasm(a, b);
++#elif PPSSPP_ARCH(ARM64_NEON)
+ 	return vfpu_dot_neon(a, b);
+ #elif PPSSPP_ARCH(SSE2)
+ 	return vfpu_dot_sse2(a, b);
+diff --git a/libretro/libretro.cpp b/libretro/libretro.cpp
+index 50e9903..74a6d86 100644
+--- a/libretro/libretro.cpp
++++ b/libretro/libretro.cpp
+@@ -596,7 +596,12 @@ static void check_variables(CoreParameter &coreParam)
+        g_Config.iCpuCore = (int)CPUCore::IR_INTERPRETER;
+    }
+ #else
+-   g_Config.iCpuCore = (int)CPUCore::INTERPRETER;
++   // Rebit: the IR interpreter (about twice the plain interpreter's speed), unless asked for the
++   // plain one. There's no JIT on WebAssembly.
++   g_Config.iCpuCore = (int)CPUCore::IR_INTERPRETER;
++   var.key = "ppsspp_cpu_core";
++   if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value && !strcmp(var.value, "Interpreter"))
++      g_Config.iCpuCore = (int)CPUCore::INTERPRETER;
+ #endif
+ 
+    var.key = "ppsspp_fast_memory";
