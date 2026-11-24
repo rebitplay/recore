@@ -1,0 +1,39 @@
+{
+    "emulatorCore": "freeintv",
+    "build": 1,
+    "system": "intellivision",
+    "source": {
+        "repository": "https://github.com/rebitplay/FreeIntv.git",
+        "commit": "ef3e0fe322bec62a7f916c0bb0834c08c348d0b4",
+        "checkout": "../build-cores/cores/libretro-freeintv",
+        "note": "rebitplay fork of upstream FreeIntv (libretro), unmodified at this commit (Recore applies its patch). Needs the Executive ROM and the GROM as /system/exec.bin and /system/grom.bin."
+    },
+    "patches": [
+        {
+            "file": "patches/freeintv-keypad-buttons.patch",
+            "sha256": "a8a3e3c5da7fe4dca144ba5daa25a2c0feadca215005be93fdf45c57fbd5a78f",
+            "why": "FreeIntv reaches the 12-key keypad through a mini keypad steered with the D-pad (L/R), its last key (X), L2/R2, L3/R3 and the right stick's eight directions, and uses Start to pause and Select to swap the controllers. Rebit has an on-screen keypad instead, so every key gets its own button, as on Rebit's ColecoVision: 1-6 on X, L, R, L2, R2, L3; 7 8 9 0 on the right stick (left, right, up, down); Clear on Select, Enter on Start. The frontend pauses; default_p1_controller still picks which controller player 1 is."
+        }
+    ],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "freeintv_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 45,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "intellivision"
+    ]
+}
