@@ -10,7 +10,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadArtifact } from './harness.mjs';
 
-const artifact = (name) => fileURLToPath(new URL(`../../build/out/${name}_recore_1.js`, import.meta.url));
+const build = (name) => JSON.parse(readFileSync(fileURLToPath(new URL(`../../recipes/${name}.json`, import.meta.url)), 'utf8')).build;
+const artifact = (name) => fileURLToPath(new URL(`../../build/out/${name}_recore_${build(name)}.js`, import.meta.url));
 const fixture = (name) => process.env.REBIT_FIXTURES && path.join(process.env.REBIT_FIXTURES, 'fbneo', name);
 const frames = (core, count, buttons = 0) => {
     for (let i = 0; i < count; i++) {
