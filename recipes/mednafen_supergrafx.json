@@ -1,0 +1,51 @@
+{
+    "emulatorCore": "mednafen_supergrafx",
+    "build": 1,
+    "system": "supergrafx",
+    "source": {
+        "repository": "https://github.com/rebitplay/beetle-supergrafx-libretro.git",
+        "commit": "9c11dcd213a79d57d2c86313971631af801f2cdc",
+        "checkout": "../build-cores/cores/libretro-supergrafx",
+        "note": "rebitplay fork of upstream Beetle SuperGrafx, unmodified at this commit. SuperGrafx cards (.sgx); PC Engine cards and CD stay on Beetle PCE Fast."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "mednafen_supergrafx_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1",
+            "HAVE_CDROM=0"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro-common",
+        "sources": [
+            "streams/file_stream.c",
+            "compat/fopen_utf8.c",
+            "compat/compat_strl.c",
+            "compat/compat_snprintf.c",
+            "encodings/encoding_utf.c",
+            "vfs/vfs_implementation.c",
+            "file/file_path.c",
+            "time/rtime.c",
+            "string/stdstring.c",
+            "compat/compat_posix_string.c",
+            "encodings/encoding_crc32.c"
+        ],
+        "note": "The emulator core's own libretro-common, the files its Makefile builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 8,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "supergrafx"
+    ]
+}
