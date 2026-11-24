@@ -99,3 +99,25 @@ test('vecx states restore and continue identically', { skip }, async (t) => {
     assert.deepEqual(fresh.memory(SYSTEM_RAM), core.memory(SYSTEM_RAM));
     assert.equal(fresh.stateHash(), core.stateHash(), 'deterministic after a shared state');
 });
+
+test('vecx: a state is exactly what the core writes, so a copy followed by other bytes loads', { skip }, async (t) => {
+    const core = await boot(t);
+    frames(core, BOOT_FRAMES);
+    const size = core.call('recore_state_size');
+    // fill a bigger buffer with a sentinel: the core must write exactly `size` bytes
+    const pointer = core.call('recore_alloc', size + 64);
+    core.module.HEAPU8.fill(0xa5, pointer, pointer + size + 64);
+    const written = core.call('recore_state_save', pointer, size);
+    assert.equal(written, size);
+    assert.ok(core.module.HEAPU8.subarray(pointer + size, pointer + size + 64).every((byte) => byte === 0xa5), 'nothing written past the state');
+    // load it from a copy with 0xFF after it (as a client's freshly allocated buffer may have)
+    const state = core.module.HEAPU8.slice(pointer, pointer + size);
+    core.call('recore_free', pointer);
+    const copy = core.call('recore_alloc', size + 64);
+    core.module.HEAPU8.fill(0xff, copy, copy + size + 64);
+    core.module.HEAPU8.set(state, copy);
+    assert.equal(core.call('recore_state_load', copy, size), 0);
+    core.call('recore_free', copy);
+    frames(core, 10);
+    assert.equal(core.call('recore_state_size'), size);
+});
