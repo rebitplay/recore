@@ -1,0 +1,60 @@
+{
+    "emulatorCore": "ppsspp",
+    "build": 1,
+    "system": "psp",
+    "source": {
+        "repository": "https://github.com/rebitplay/ppsspp.git",
+        "commit": "cdf563b85c42c275ec2835a0883f48d63a9c9406",
+        "checkout": "../build-cores/cores/libretro-ppsspp",
+        "submodules": true,
+        "note": "SPIKE: upstream hrydgard/ppsspp at this commit (rebitplay/ppsspp must be synced before a release). Upstream's own emscripten libretro target (-pthread, simd128, GLES, no FFmpeg)."
+    },
+    "patches": [
+        {
+            "file": "patches/ppsspp-emscripten.patch",
+            "sha256": "a28b7d72b510d683a47f41e945f5af29d8c62b07225ea15b3860f92be142599e",
+            "why": "SPIKE: upstream's emscripten libretro target no longer compiles. PPSSPP treats WebAssembly as 32-bit x86 (for SSE->SIMD128), so x86-only intrinsics (x86intrin rotates, _mm_setcsr) are routed to the portable code; xxhash's SIMDe/NEON path clashes with the SSE flags; cpu_features has no WebAssembly hwcaps; SO_NOSIGPIPE does not exist. The x86 CPU and vertex-decoder JITs are skipped (WebAssembly cannot run generated code), so PPSSPP uses its IR interpreter; the no-JIT VertexDecoderJitCache stub gains GetSpaceLeft(); pthread_setname_np is skipped."
+        },
+        {
+            "file": "patches/ppsspp-spike-speed-log.patch",
+            "sha256": "4406013e853115d3071c5b8f18f4640ff784061f472aaccb01d5fed5d555a9d0",
+            "why": "SPIKE ONLY: log __DisplayGetFPS every 300 frames to measure the emu thread's real speed."
+        }
+    ],
+    "make": {
+        "makefile": "Makefile",
+        "directory": "libretro",
+        "archive": "ppsspp_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1",
+            "WITH_DYNAREC=0"
+        ],
+        "gitFromCheckout": true
+    },
+    "cflags": [
+        "-O3",
+        "-msimd128"
+    ],
+    "linkOptimization": [
+        "-O3"
+    ],
+    "defines": [],
+    "hwRender": true,
+    "link": [
+        "-sFULL_ES3=1",
+        "-sINITIAL_MEMORY=536870912",
+        "-sSTACK_SIZE=4194304"
+    ],
+    "raConsoleId": 41,
+    "achievements": false,
+    "profile": "mt",
+    "threads": {
+        "poolSize": 8,
+        "note": "SPIKE: PPSSPP starts several threads (emu/GPU, I/O, thread pool); the pool keeps Workers ready because the Emscripten main thread cannot start one while it blocks in retro_run."
+    },
+    "extensions": [],
+    "systems": [
+        "psp"
+    ]
+}

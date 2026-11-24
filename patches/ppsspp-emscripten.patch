@@ -1,0 +1,238 @@
+diff --git a/Common/CommonFuncs.h b/Common/CommonFuncs.h
+index b9153ba..31e3a38 100644
+--- a/Common/CommonFuncs.h
++++ b/Common/CommonFuncs.h
+@@ -71,7 +71,7 @@
+ 
+ #if defined(_MSC_VER)
+ #include <cstdlib>
+-#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64))
++#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)) && !defined(__EMSCRIPTEN__)
+ #include <x86intrin.h>
+ #endif
+ 
+@@ -90,7 +90,7 @@
+ inline u32 __rotl(u32 x, int shift) {
+ #if defined(_MSC_VER)
+ 	return _rotl(x, shift);
+-#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64))
++#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)) && !defined(__EMSCRIPTEN__)
+ 	return __rold(x, shift);
+ #else
+ 	shift &= 31;
+@@ -113,7 +113,7 @@ inline u64 __rotl64(u64 x, unsigned int shift){
+ inline u32 __rotr(u32 x, int shift) {
+ #if defined(_MSC_VER)
+ 	return _rotr(x, shift);
+-#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64))
++#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)) && !defined(__EMSCRIPTEN__)
+ 	return __rord(x, shift);
+ #else
+     shift &= 31;
+diff --git a/Core/MIPS/MIPS.cpp b/Core/MIPS/MIPS.cpp
+index c624a97..af12a17 100644
+--- a/Core/MIPS/MIPS.cpp
++++ b/Core/MIPS/MIPS.cpp
+@@ -113,7 +113,7 @@ void ApplyHostRoundingMode(const MIPSState *mips) {
+ 	}
+ 	int rmode = fcr1Bits & 3;
+ 	bool ftz = (fcr1Bits & 0x01000000) != 0;
+-#if PPSSPP_ARCH(SSE2)
++#if PPSSPP_ARCH(SSE2) && !defined(__EMSCRIPTEN__)
+ 	if (!g_hostModeSaved) {
+ 		g_savedHostMode = _mm_getcsr() & ~0xE040;
+ 		g_hostModeSaved = true;
+@@ -163,7 +163,7 @@ void ApplyHostRoundingMode(const MIPSState *mips) {
+ void RestoreHostRoundingMode(bool force) {
+ 	if (!g_hostModeSaved) {
+ 		if (force) {
+-#if PPSSPP_ARCH(SSE2)
++#if PPSSPP_ARCH(SSE2) && !defined(__EMSCRIPTEN__)
+ 			_mm_setcsr(_mm_getcsr() & ~0xE040);
+ #elif PPSSPP_ARCH(ARM64)
+ 			ARM64WriteFPCR(ARM64ReadFPCR() & ~(7 << 22));
+@@ -176,7 +176,7 @@ void RestoreHostRoundingMode(bool force) {
+ 		return;
+ 	}
+ 	g_hostModeSaved = false;
+-#if PPSSPP_ARCH(SSE2)
++#if PPSSPP_ARCH(SSE2) && !defined(__EMSCRIPTEN__)
+ 	_mm_setcsr(g_savedHostMode);
+ #elif PPSSPP_ARCH(ARM64)
+ 	ARM64WriteFPCR(g_savedHostMode);
+diff --git a/ext/aemu_postoffice/client/sock_impl_linux.c b/ext/aemu_postoffice/client/sock_impl_linux.c
+index c1071a2..ed1dafd 100644
+--- a/ext/aemu_postoffice/client/sock_impl_linux.c
++++ b/ext/aemu_postoffice/client/sock_impl_linux.c
+@@ -155,7 +155,7 @@ int native_connect_tcp_sock(const struct aemu_postoffice_sock_addr *addr4, const
+ 	setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &sockopt, sizeof(sockopt));
+ 	setsockopt(sock, SOL_SOCKET, SO_RCVBUF, &sockopt, sizeof(sockopt));
+ 
+-	#ifndef __linux__
++	#if !defined(__linux__) && defined(SO_NOSIGPIPE)
+ 	sockopt = 1;
+ 	setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &sockopt, sizeof(sockopt));
+ 	#endif
+@@ -177,7 +177,7 @@ int native_connect_tcp_sock(const struct aemu_postoffice_sock_addr *addr4, const
+ 	get_ret = getsockopt(sock, SOL_SOCKET, SO_RCVBUF, &sockopt, &opt_len);
+ 	LOG("%s: SO_RCVBUF is %d (0x%x)\n", __func__, sockopt, get_ret == -1 ? errno : 0);
+ 
+-	#ifndef __linux__
++	#if !defined(__linux__) && defined(SO_NOSIGPIPE)
+ 	opt_len = sizeof(sockopt);
+ 	sockopt = 0;
+ 	get_ret = getsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &sockopt, &opt_len);
+diff --git a/ext/aemu_postoffice/server_cpp/native_socket_linux.cpp b/ext/aemu_postoffice/server_cpp/native_socket_linux.cpp
+index d20f717..ebeb2e1 100644
+--- a/ext/aemu_postoffice/server_cpp/native_socket_linux.cpp
++++ b/ext/aemu_postoffice/server_cpp/native_socket_linux.cpp
+@@ -163,7 +163,7 @@ int native_accept(int sock_fd, std::string *peer_addr, uint16_t *peer_port){
+ 	setsockopt(accept_result, SOL_SOCKET, SO_SNDBUF, &sockopt, sizeof(sockopt));
+ 	setsockopt(accept_result, SOL_SOCKET, SO_RCVBUF, &sockopt, sizeof(sockopt));
+ 
+-	#ifndef __linux__
++	#if !defined(__linux__) && defined(SO_NOSIGPIPE)
+ 	sockopt = 1;
+ 	setsockopt(accept_result, SOL_SOCKET, SO_NOSIGPIPE, &sockopt, sizeof(sockopt));
+ 	#endif
+diff --git a/ext/cpu_features/src/hwcaps.c b/ext/cpu_features/src/hwcaps.c
+index f44f6c3..bb3c3db 100644
+--- a/ext/cpu_features/src/hwcaps.c
++++ b/ext/cpu_features/src/hwcaps.c
+@@ -60,7 +60,13 @@ const char* CpuFeatures_GetBasePlatformPointer(void);
+ #define AT_PLATFORM 15
+ #define AT_BASE_PLATFORM 24
+ 
+-#if defined(HAVE_STRONG_GETAUXVAL)
++#if defined(__EMSCRIPTEN__)
++/* Rebit: WebAssembly has no ELF hardware capabilities. */
++static unsigned long GetElfHwcapFromGetauxval(uint32_t hwcap_type) {
++  (void)hwcap_type;
++  return 0;
++}
++#elif defined(HAVE_STRONG_GETAUXVAL)
+ #include <sys/auxv.h>
+ static unsigned long GetElfHwcapFromGetauxval(uint32_t hwcap_type) {
+   return getauxval(hwcap_type);
+diff --git a/ext/xxhash.h b/ext/xxhash.h
+index 79ead5f..8b48052 100644
+--- a/ext/xxhash.h
++++ b/ext/xxhash.h
+@@ -3878,7 +3878,7 @@ XXH_PUBLIC_API XXH64_hash_t XXH64_hashFromCanonical(XXH_NOESCAPE const XXH64_can
+ #  if defined(__ARM_NEON__) || defined(__ARM_NEON) \
+    || (defined(_M_ARM) && _M_ARM >= 7) \
+    || defined(_M_ARM64) || defined(_M_ARM64EC) \
+-   || (defined(__wasm_simd128__) && XXH_HAS_INCLUDE(<arm_neon.h>)) /* WASM SIMD128 via SIMDe */
++   /* Rebit: WASM SIMD128 via SIMDe disabled (conflicts with the SSE emulation flags) */
+ #    define inline __inline__  /* circumvent a clang bug */
+ #    include <arm_neon.h>
+ #    undef inline
+@@ -4009,7 +4009,7 @@ XXH_PUBLIC_API XXH64_hash_t XXH64_hashFromCanonical(XXH_NOESCAPE const XXH64_can
+ #  if ( \
+         defined(__ARM_NEON__) || defined(__ARM_NEON) /* gcc */ \
+      || defined(_M_ARM) || defined(_M_ARM64) || defined(_M_ARM64EC) /* msvc */ \
+-     || (defined(__wasm_simd128__) && XXH_HAS_INCLUDE(<arm_neon.h>)) /* wasm simd128 via SIMDe */ \
++     /* Rebit: wasm simd128 via SIMDe disabled */ \
+    ) && ( \
+         defined(_WIN32) || defined(__LITTLE_ENDIAN__) /* little endian only */ \
+     || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__) \
+diff --git a/Common/Thread/ThreadUtil.cpp b/Common/Thread/ThreadUtil.cpp
+index 5ea4f54..eb7ae4e 100644
+--- a/Common/Thread/ThreadUtil.cpp
++++ b/Common/Thread/ThreadUtil.cpp
+@@ -141,7 +141,7 @@ void SetCurrentThreadName(const char *threadName) {
+ 	wchar_t buffer[256];
+ 	ConvertUTF8ToWString(buffer, ARRAY_SIZE(buffer), threadName);
+ 	SetThreadDescription(GetCurrentThread(), buffer);
+-#elif PPSSPP_PLATFORM(ANDROID) || PPSSPP_PLATFORM(LINUX)
++#elif (PPSSPP_PLATFORM(ANDROID) || PPSSPP_PLATFORM(LINUX)) && !defined(__EMSCRIPTEN__)
+ 	pthread_setname_np(pthread_self(), threadName);
+ #elif defined(__APPLE__)
+ 	pthread_setname_np(threadName);
+@@ -229,7 +229,7 @@ int GetCurrentThreadIdForDebug() {
+ 	uint64_t tid = 0;
+ 	pthread_threadid_np(NULL, &tid);
+ 	return (int)tid;
+-#elif PPSSPP_PLATFORM(ANDROID) || PPSSPP_PLATFORM(LINUX)
++#elif (PPSSPP_PLATFORM(ANDROID) || PPSSPP_PLATFORM(LINUX)) && !defined(__EMSCRIPTEN__)
+ 	// See issue 14545
+ 	return (int)syscall(__NR_gettid);
+ 	// return (int)gettid();
+diff --git a/Core/MIPS/JitCommon/JitCommon.cpp b/Core/MIPS/JitCommon/JitCommon.cpp
+index 1d8d978..a3de0b7 100644
+--- a/Core/MIPS/JitCommon/JitCommon.cpp
++++ b/Core/MIPS/JitCommon/JitCommon.cpp
+@@ -44,7 +44,7 @@
+ #include "../ARM/ArmIRJit.h"
+ #elif PPSSPP_ARCH(ARM64)
+ #include "../ARM64/Arm64IRJit.h"
+-#elif PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)
++#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)) && !defined(__EMSCRIPTEN__)
+ #include "../x86/X64IRJit.h"
+ #elif PPSSPP_ARCH(RISCV64)
+ #include "../RiscV/RiscVJit.h"
+@@ -98,7 +98,7 @@ namespace MIPSComp {
+ 		return new MIPSComp::ArmIRJit(mipsState);
+ #elif PPSSPP_ARCH(ARM64)
+ 		return new MIPSComp::Arm64IRJit(mipsState);
+-#elif PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)
++#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)) && !defined(__EMSCRIPTEN__)
+ 		return new MIPSComp::X64IRJit(mipsState);
+ #elif PPSSPP_ARCH(RISCV64)
+ 		return new MIPSComp::RiscVJit(mipsState);
+diff --git a/GPU/Common/VertexDecoderCommon.cpp b/GPU/Common/VertexDecoderCommon.cpp
+index 8998f37..d0dbe68 100644
+--- a/GPU/Common/VertexDecoderCommon.cpp
++++ b/GPU/Common/VertexDecoderCommon.cpp
+@@ -1643,7 +1643,7 @@ std::string VertexDecoder::GetString(DebugShaderStringType stringType) const {
+ 			lines = DisassembleArm64((const u8 *)jitted_, jittedSize_);
+ #elif PPSSPP_ARCH(ARM)
+ 			lines = DisassembleArm2((const u8 *)jitted_, jittedSize_);
+-#elif PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)
++#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)) && !defined(__EMSCRIPTEN__)
+ 			lines = DisassembleX86((const u8 *)jitted_, jittedSize_);
+ #elif PPSSPP_ARCH(RISCV64)
+ 			lines = DisassembleRV64((const u8 *)jitted_, jittedSize_);
+diff --git a/GPU/Common/VertexDecoderCommon.h b/GPU/Common/VertexDecoderCommon.h
+index a14f9c6..7de914a 100644
+--- a/GPU/Common/VertexDecoderCommon.h
++++ b/GPU/Common/VertexDecoderCommon.h
+@@ -36,7 +36,7 @@
+ #include "Common/ArmEmitter.h"
+ #elif PPSSPP_ARCH(ARM64)
+ #include "Common/Arm64Emitter.h"
+-#elif PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)
++#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)) && !defined(__EMSCRIPTEN__)
+ #include "Common/x64Emitter.h"
+ #elif PPSSPP_ARCH(RISCV64)
+ #include "Common/RiscVEmitter.h"
+@@ -354,7 +354,7 @@ const char *GetStepFunctionName(StepFunction func);
+ #define VERTEXDECODER_JIT_BACKEND ArmGen::ARMXCodeBlock
+ #elif PPSSPP_ARCH(ARM64)
+ #define VERTEXDECODER_JIT_BACKEND Arm64Gen::ARM64CodeBlock
+-#elif PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)
++#elif (PPSSPP_ARCH(X86) || PPSSPP_ARCH(AMD64)) && !defined(__EMSCRIPTEN__)
+ #define VERTEXDECODER_JIT_BACKEND Gen::XCodeBlock
+ #elif PPSSPP_ARCH(RISCV64)
+ #define VERTEXDECODER_JIT_BACKEND RiscVGen::RiscVCodeBlock
+@@ -471,6 +471,7 @@ class VertexDecoderJitCache {
+ 		return nullptr;
+ 	}
+ 	void Clear() {}
++	size_t GetSpaceLeft() const { return (size_t)1 << 30; }
+ 	bool IsInSpace(const u8 *ptr) const { return false; }
+ };
+ #endif
+diff --git a/ext/aemu_postoffice/server_cpp/common.cpp b/ext/aemu_postoffice/server_cpp/common.cpp
+index abe37ab..6ff1cdc 100644
+--- a/ext/aemu_postoffice/server_cpp/common.cpp
++++ b/ext/aemu_postoffice/server_cpp/common.cpp
+@@ -21,7 +21,7 @@ std::string mac_bytes_to_mac_string(std::string mac){
+ }
+ 
+ void set_thread_name(std::string name){
+-	#if __unix__
++	#if __unix__ && !defined(__EMSCRIPTEN__)
+ 	pthread_t tid = pthread_self();
+ 	pthread_setname_np(tid, name.c_str());
+ 	#else

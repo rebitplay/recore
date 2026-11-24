@@ -46,6 +46,16 @@ export function exportRecipeSource(recipe, root, checkout, sourceDir) {
             const match = /^160000 commit ([0-9a-f]{40})\t(.+)$/.exec(line);
             if (!match) continue;
             const [, commit, subPath] = match;
+            // An uninitialized submodule is an empty folder that git resolves to the parent repository:
+            // skip it (the recipe's build does not use it).
+            const subCheckout = path.join(checkout, subPath);
+            let top = '';
+            try {
+                top = git(['-C', subCheckout, 'rev-parse', '--show-toplevel']);
+            } catch {
+                top = '';
+            }
+            if (path.resolve(top) !== path.resolve(subCheckout)) continue;
             const target = path.join(sourceDir, subPath);
             mkdirSync(target, { recursive: true });
             execFileSync('bash', ['-c', `git -C "$0" archive --format=tar "$1" | tar -x -C "$2"`, path.join(checkout, subPath), commit, target], {

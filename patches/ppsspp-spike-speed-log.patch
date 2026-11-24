@@ -1,0 +1,34 @@
+--- a/libretro/libretro.cpp
++++ b/libretro/libretro.cpp
+@@ -49,6 +49,8 @@
+ #include "Core/System.h"
+ #include "Core/CoreTiming.h"
+ #include "Core/HW/Display.h"
++#include <fcntl.h>
++#include <unistd.h>
+ #include "Core/CwCheat.h"
+ #include "Core/ELF/ParamSFO.h"
+ 
+@@ -1794,7 +1796,22 @@
+ }
+ 
+ // Called every frame by retroarch.
++// Rebit SPIKE: log PPSSPP's own emulation speed every 300 frontend frames.
++#include "Core/HW/Display.h"
++#include <fcntl.h>
++#include <unistd.h>
++static void RebitLogSpeed() {
++   static unsigned calls = 0;
++   if (++calls % 300) return;
++   float vps = 0, fps = 0, actual = 0;
++   __DisplayGetFPS(&vps, &fps, &actual);
++   char line[96];
++   int length = snprintf(line, sizeof(line), "vps=%.1f fps=%.1f actual=%.1f\n", vps, fps, actual);
++   int fd = ::open("/rebit-speed.txt", O_WRONLY | O_CREAT | O_APPEND, 0644);
++   if (fd >= 0) { (void)::write(fd, line, length); ::close(fd); }
++}
+ void retro_run(void) {
++   RebitLogSpeed();
+    // Hold the graphics context for the frame. SwapBuffers lets go of it before handing the frame over.
+    ctx->BeginFrameAccess();
+    struct FrameAccessEnd {
