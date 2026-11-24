@@ -1,6 +1,6 @@
 {
     "emulatorCore": "ppsspp",
-    "build": 1,
+    "build": 2,
     "system": "psp",
     "source": {
         "repository": "https://github.com/rebitplay/ppsspp.git",
@@ -34,10 +34,13 @@
     },
     "cflags": [
         "-O3",
-        "-msimd128"
+        "-msimd128",
+        "-flto"
     ],
     "linkOptimization": [
-        "-O3"
+        "-O3",
+        "-flto",
+        "-msimd128"
     ],
     "defines": [],
     "hwRender": true,
