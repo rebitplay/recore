@@ -6,7 +6,7 @@
  *
  *   REBIT_FIXTURES=/tmp/rt-fixtures REBIT_CLIENT_DIR=../rebit-client node tests/local/ppsspp-real.mjs
  *
- * Checks: info and AV, boot to a picture with sound, input reaching the game, a save state that
+ * Checks: info and AV, boot to a picture, input reaching the game (into play, with sound), a save state that
  * loads back the same frame and keeps running (repeatedly), the memory stick under /saves, and
  * ms/frame. PPSSPP is not deterministic across a state load (its emu thread and GPU thread run on
  * their own), so there is no determinism check: PSP stays out of lockstep and rollback.
@@ -124,15 +124,16 @@ const boot = await page.evaluate(
             }
             return list;
         };
-        if (call('recore_init') !== 0) throw new Error('init');
-        M.recoreWebGL = gl;
-        if (call('recore_hw_attach') !== 0) throw new Error('attach');
+        // PPSSPP looks for its system files while it initializes.
         for (const file of systemFiles) {
             const bytes = new Uint8Array(await (await fetch(`/assets/${file}`)).arrayBuffer());
             const target = `/system/PPSSPP/${file}`;
             M.FS.mkdirTree(target.slice(0, target.lastIndexOf('/')));
             M.FS.writeFile(target, bytes);
         }
+        if (call('recore_init') !== 0) throw new Error('init');
+        M.recoreWebGL = gl;
+        if (call('recore_hw_attach') !== 0) throw new Error('attach');
         const content = `/content/${game}`;
         const needsFile = call('recore_needs_file', str(content)) === 1;
         const bytes = new Uint8Array(await (await fetch('/game')).arrayBuffer());
@@ -160,17 +161,33 @@ const boot = await page.evaluate(
                 view().setUint32(b + 4, buttons >>> 0, true);
                 analog.forEach((value, i) => view().setInt16(b + 8 + i * 2, value, true));
             },
-            run(frames, flags = 7) {
-                const t0 = performance.now();
-                for (let i = 0; i < frames; i += 1) if (call('recore_run_frame', flags) !== 0) throw new Error('run');
-                return (performance.now() - t0) / frames;
+            // Frames at the real rate: PPSSPP boots and loads on its own threads meanwhile. Returns the
+            // time recore_run_frame took per frame.
+            async run(frames, flags = 7) {
+                let busy = 0;
+                for (let i = 0; i < frames; i += 1) {
+                    const t0 = performance.now();
+                    if (call('recore_run_frame', flags) !== 0) throw new Error('run');
+                    // drained every frame, as the app does (a full buffer makes PSP games wait)
+                    window.psp.drainAudio();
+                    const spent = performance.now() - t0;
+                    busy += spent;
+                    await new Promise((resolve) => setTimeout(resolve, Math.max(0, 16.7 - spent)));
+                }
+                return busy / frames;
             },
-            audioPeak() {
-                let peak = 0;
+            peak: 0,
+            drainAudio() {
                 for (let n = call('recore_audio_read', 8192); n; n = call('recore_audio_read', 8192)) {
                     const pcm = new Int16Array(M.HEAPU8.buffer, call('recore_audio_buffer'), n * 2);
-                    for (const s of pcm) peak = Math.max(peak, Math.abs(s));
+                    for (const s of pcm) this.peak = Math.max(this.peak, Math.abs(s));
                 }
+            },
+            // the loudest sample since the last call
+            audioPeak() {
+                this.drainAudio();
+                const peak = this.peak;
+                this.peak = 0;
                 return peak;
             },
             picture() {
@@ -258,27 +275,47 @@ await check('info and AV', async () => {
     return `${boot.info.libraryVersion}, ${boot.info.validExtensions}, ${boot.av.width}x${boot.av.height} at ${boot.av.fps.toFixed(2)} Hz, ${boot.av.sampleRate} Hz audio`;
 });
 
-await check('boots to a picture with sound', async () => {
-    let peak = 0;
-    for (let i = 0; i < 20; i += 1) {
-        await run(30);
-        peak = Math.max(peak, await page.evaluate(() => window.psp.audioPeak()));
+await check('boots to a picture (Tekken 6 waits at its save dialog)', async () => {
+    let best = null;
+    for (let i = 0; i < 30 && !(best && best.lit > 0.2); i += 1) {
+        await run(60);
+        const picture = await shot('1-boot');
+        if (!best || picture.lit > best.lit) best = picture;
     }
-    const picture = await shot('1-boot');
-    assert.ok(picture.colors > 50, `colours ${picture.colors}`);
-    assert.ok(peak > 500, `audio peak ${peak}`);
-    return `${picture.width}x${picture.height}, ${picture.colors} colours, audio peak ${peak}`;
+    assert.ok(best.lit > 0.2, `lit ${best.lit}`);
+    return `${best.width}x${best.height}, ${(best.lit * 100).toFixed(0)}% lit`;
 });
 
-await check('input reaches the game (Cross and Start through its menus)', async () => {
+await check('input reaches the game (Cross and Start through its menus, into play)', async () => {
+    await run(20 * 60);
     const before = (await shot('2-before-input')).sum;
-    for (let i = 0; i < 12; i += 1) {
-        await press(i % 2 ? JOYPAD.START : JOYPAD.B);
-        await run(60);
+    // Tekken 6: the save dialog, the title, then Arcade with the default fighter into a fight.
+    for (let i = 0; i < 8; i += 1) {
+        await press(JOYPAD.B);
+        await run(90);
+        await press(JOYPAD.START);
+        await run(90);
+        if (process.env.REBIT_VERBOSE) await shot(`2-menu-${i}`);
     }
-    const after = await shot('3-after-input');
+    for (let i = 0; i < 10; i += 1) {
+        await press(JOYPAD.B);
+        await run(72);
+    }
+    // between fights the screen goes black for a while: wait for the next picture
+    await page.evaluate(() => window.psp.audioPeak());
+    let peak = 0;
+    let after = null;
+    for (let i = 0; i < 40 && !(after && after.colors > 50 && peak > 500); i += 1) {
+        // a black attract movie (no FFmpeg in this build) ends with Start
+        if (i % 5 === 4) await press(i % 10 === 4 ? JOYPAD.START : JOYPAD.B);
+        await run(60);
+        peak = Math.max(peak, await page.evaluate(() => window.psp.audioPeak()));
+        after = await shot('3-after-input');
+    }
     assert.notEqual(after.sum, before, 'the picture changed');
-    return `${after.colors} colours`;
+    assert.ok(after.colors > 50, `colours ${after.colors}`);
+    assert.ok(peak > 500, `audio peak ${peak}`);
+    return `${after.colors} colours, audio peak ${peak}`;
 });
 
 let msPerFrame = 0;
@@ -304,7 +341,7 @@ await check('save state loads back the same frame and runs on, three times', asy
             await run(20);
         }
         assert.equal(await page.evaluate(() => window.psp.loadState(window.saved)), 0, 'load result');
-        await run(1);
+        await run(2);
         const loaded = await shot(`4-state-${round}-loaded`);
         const diff = Math.abs(loaded.sum - at.sum) / Math.max(1, Math.abs(at.sum));
         assert.ok(diff < 0.05, `the loaded frame differs from the saved one by ${(diff * 100).toFixed(1)}%`);
@@ -313,13 +350,16 @@ await check('save state loads back the same frame and runs on, three times', asy
     return `${(size / 1e6).toFixed(1)} MB raw`;
 });
 
-await check('memory stick under /saves', async () => {
+await check('memory stick under /saves (firmware from the disc in PSP/NAND, not a save)', async () => {
     const files = await page.evaluate(() => window.psp.saves());
-    return files.length ? `${files.length} files, e.g. ${files[0]}` : 'no save written yet (the game decides when)';
+    const nand = files.filter((file) => file.startsWith('/saves/PSP/NAND/'));
+    const other = files.filter((file) => !file.startsWith('/saves/PSP/NAND/'));
+    return `${nand.length} firmware files in PSP/NAND; others: ${other.slice(0, 6).join(', ') || 'none'}`;
 });
 
 console.log('\n' + results.join('\n'));
 console.log(`\n${artifact} on ${game}${gpu ? ' (GPU)' : ' (SwiftShader)'}; screenshots in ${shots}`);
+if (process.env.REBIT_VERBOSE) console.log((await page.evaluate(() => [...window.psp.lines.slice(-40), ...window.psp.events()])).join('\n'));
 const errors = logs.filter((line) => /abort|pageerror|RuntimeError/i.test(line));
 if (errors.length) console.log('page errors:\n' + errors.slice(0, 10).join('\n'));
 await browser.close();
