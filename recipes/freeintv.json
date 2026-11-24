@@ -26,7 +26,8 @@
         "gitFromCheckout": true
     },
     "cflags": [
-        "-O2"
+        "-O2",
+        "-DR=freeintv_cp1610_R"
     ],
     "defines": [],
     "raConsoleId": 45,
@@ -35,5 +36,6 @@
     "extensions": [],
     "systems": [
         "intellivision"
-    ]
+    ],
+    "cflagsNote": "FreeIntv's CP1610 registers are a global named R, as is Recore's own context: the core's is renamed at compile time."
 }
