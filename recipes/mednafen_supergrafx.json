@@ -33,7 +33,9 @@
             "time/rtime.c",
             "string/stdstring.c",
             "compat/compat_posix_string.c",
-            "encodings/encoding_crc32.c"
+            "encodings/encoding_crc32.c",
+            "streams/file_stream_transforms.c",
+            "file/file_path_io.c"
         ],
         "note": "The emulator core's own libretro-common, the files its Makefile builds when not statically linked (RetroArch supplies them in production)."
     },
