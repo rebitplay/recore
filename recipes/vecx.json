@@ -6,9 +6,15 @@
         "repository": "https://github.com/rebitplay/libretro-vecx.git",
         "commit": "dccff5402a16d1ea7c112095a8e42632bf149506",
         "checkout": "../build-cores/cores/libretro-vecx",
-        "note": "rebitplay fork of upstream libretro-vecx, unmodified. The Vectrex system ROM is built in (bios/system.h); the emscripten target draws the vectors in software (HAS_GPU=0)."
+        "note": "rebitplay fork of upstream libretro-vecx. The Vectrex system ROM is built in (bios/system.h); the emscripten target draws the vectors in software (HAS_GPU=0)."
     },
-    "patches": [],
+    "patches": [
+        {
+            "file": "patches/vecx-state-size.patch",
+            "sha256": "d8bbdc59a2c676d5e96e202d289c9a459427384a76b6cad07a24f6017aa472b5",
+            "why": "vecx_statesz() assumed 8-byte longs; on wasm32 it is 8 bytes short of what vecx_serialize writes, so the vector counts went past the state and came back as whatever followed it, and the first frame after a load wrote out of bounds (a trap, a crashed tab in Chrome's headless shell)."
+        }
+    ],
     "make": {
         "makefile": "Makefile",
         "directory": ".",

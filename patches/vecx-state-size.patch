@@ -1,0 +1,20 @@
+diff --git a/vecx.c b/vecx.c
+index 512a6cf..71b0836 100644
+--- a/vecx.c
++++ b/vecx.c
+@@ -136,8 +136,13 @@ void set_cart(unsigned pos, unsigned char data)
+ 
+ int vecx_statesz(void)
+ {
+-   return 1025 + (sizeof(unsigned) * 37) + (sizeof(long) * 12) +
+-      e6809_statesz() + 58;
++   /* Rebit: exactly what vecx_serialize writes: the CPU, 70 bytes of PSG,
++    * 1 KiB of RAM, 38 ints (VIA and analog), 10 longs (beam and vector
++    * counts) and the vector colour. The old formula was only right where
++    * long is 8 bytes; on wasm32 it came up 8 bytes short, so the vector
++    * counts were written past the state and read back from beyond it. */
++   return e6809_statesz() + 70 + 1024 + (sizeof(int) * 38) +
++      (sizeof(long) * 10) + 1;
+ }
+ 
+ /* hide all the ugly at the bottom.
