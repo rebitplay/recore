@@ -25,6 +25,24 @@
         ],
         "gitFromCheckout": true
     },
+    "libretroCommon": {
+        "directory": "src/deps/libretro-common",
+        "sources": [
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "compat/compat_posix_string.c",
+            "compat/compat_snprintf.c",
+            "compat/compat_strl.c",
+            "compat/compat_strcasestr.c",
+            "compat/fopen_utf8.c",
+            "encodings/encoding_utf.c",
+            "string/stdstring.c",
+            "streams/file_stream.c",
+            "time/rtime.c",
+            "vfs/vfs_implementation.c"
+        ],
+        "note": "The files FreeIntv's Makefile builds when not statically linked (RetroArch supplies them in production)."
+    },
     "cflags": [
         "-O2",
         "-DR=freeintv_cp1610_R"
