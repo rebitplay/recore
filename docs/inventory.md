@@ -57,6 +57,7 @@ and what owns it on Recore. Sources: `rebit-client/src/console/hooks/use-emulato
 | Virtual Boy (`mednafen_vb_recore_1`) | SAVE_RAM is the 64 KiB cartridge RAM (GPRAM), reported for every game; export it only once the game has changed it. |
 | ColecoVision (`gearcoleco_recore_1`) | No battery saves on plain cartridges (SAVE_RAM is the mapper's save data when a cartridge has one). The OS-7 BIOS must be in `/system` or the game does not load. |
 | MSX (`bluemsx_recore_1`) | No SAVE_RAM (cartridge SRAM games are rare); states are a fixed 4 MiB buffer. System files must be in /system or the game does not load. |
+| Famicom Disk System (`fceumm_recore_1`) | SAVE_RAM is the whole disk image (every side, without the fwNES header): FDS games save by writing their disk. Written before boot like SRAM, it restores the saved disk; its size is fixed per game. |
 | PSP (`ppsspp_recore_3`) | No SAVE_RAM: the game's saves are files on the memory stick, `/saves/PSP/SAVEDATA/<game id><slot>/`, written through PPSSPP's savedata dialog. The host keeps the folder (list and replace under `/saves`, as PUAE's). States are 40 MB raw (about 10 MB RZIP); saving and loading pause the emu thread at a frame boundary. |
 | Amiga/DOS save zips, PUAE flush, NDS firmware | Waves 3 and 6. |
 

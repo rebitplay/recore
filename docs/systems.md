@@ -6,6 +6,7 @@ rcheevos.
 | System | Emulator core | RA ID | Today | Needs beyond a basic joypad | Video | Threads | Wave |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | NES | fceumm | 7 | RetroArch + lockstep/rollback | Zapper | SW | – | 0 (+4 netplay) |
+| Famicom Disk System | fceumm | 81 (RA off) | Recore (`fceumm_recore_1`, the NES build) | BIOS `/system/disksys.rom` (f.rebit.cc/bios/fds/, MD5 ca30b50f…); `.fds` in memory; L flips the disk side, R ejects/inserts; SAVE_RAM is the whole disk (FDSROM, header-less), so a saved disk is restored before boot; FDS audio counters are outside the state (the sound's clock divider drifts after a load, the game does not): no lockstep or rollback | SW | – | 6 |
 | SNES | snes9x | 3 | RetroArch + lockstep/rollback | Multitap (4 ports), Super Scope, mouse | SW | – | 4 |
 | Genesis / SMS / GG / SG-1000 | genesis_plus_gx | 1 / 11 / 15 / 33 | RetroArch + lockstep/rollback | `SET_SYSTEM_AV_INFO`, lightgun, per-extension RA ID | SW | – | 4 |
 | Sega 32X | picodrive | 10 | Recore (`picodrive_recore_1`), no BIOS (built-in boot) | Six-button pad (`picodrive_input1/2`); SH-2 interpreter; states carry no SRAM; not lockstep-ready (pad I/O timing survives a state load) | SW | – | 6 |
