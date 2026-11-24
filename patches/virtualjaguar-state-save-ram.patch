@@ -1,0 +1,19 @@
+diff --git a/libretro.c b/libretro.c
+index 1ed4fdb9..1d6c5a8f 100644
+--- a/libretro.c
++++ b/libretro.c
+@@ -5609,6 +5609,14 @@ bool retro_unserialize(const void *data, size_t size)
+     * could commit against a partner write issued after the load. */
+    M68KResetRiscWordLatch();
+ 
++   /* Rebit: the state carries the EEPROM (and CD/Memory Track NVRAM), but
++    * SAVE_RAM is a packed copy refreshed only when the game writes. Repack
++    * it so the frontend saves what the state restored, and drop a pending
++    * first-frame unpack so the loaded EEPROM is not overwritten by the
++    * buffer the frontend wrote at load time. */
++   eeprom_pack_save_buf();
++   save_data_needs_unpack = false;
++
+    return true;
+ }
+ 

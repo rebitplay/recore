@@ -1,0 +1,58 @@
+{
+    "emulatorCore": "virtualjaguar",
+    "build": 1,
+    "system": "jaguar",
+    "source": {
+        "repository": "https://github.com/rebitplay/virtualjaguar-libretro.git",
+        "commit": "4e27ea44da58978d7f02a68a4d6bf36553cc25a2",
+        "checkout": "../build-cores/cores/libretro-virtualjaguar",
+        "note": "rebitplay fork of upstream virtualjaguar-libretro (v3.13.1). The cartridge BIOS is built in (src/bios/jagbios.h), so cartridges need no BIOS file."
+    },
+    "patches": [
+        {
+            "file": "patches/virtualjaguar-state-save-ram.patch",
+            "sha256": "51e3f889b32a5c164f8bfc53cf40462e508f42c3a6326fad5ccb976e0f8a527e",
+            "why": "States carry the cartridge EEPROM, but SAVE_RAM is a packed copy the core refreshes only when the game writes, so after a state load the frontend kept saving the pre-load EEPROM, and a state loaded before the first frame was overwritten by the save the frontend wrote at load. Rebit's in-game save follows the state (as on mGBA)."
+        }
+    ],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "virtualjaguar_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro-common",
+        "sources": [
+            "compat/compat_strcasestr.c",
+            "encodings/encoding_utf.c",
+            "compat/compat_snprintf.c",
+            "compat/compat_strl.c",
+            "compat/compat_posix_string.c",
+            "compat/fopen_utf8.c",
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "string/stdstring.c",
+            "vfs/vfs_implementation.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "time/rtime.c"
+        ],
+        "note": "The files the core's Makefile.common builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 17,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "jaguar"
+    ]
+}
