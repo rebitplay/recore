@@ -1,0 +1,33 @@
+{
+    "emulatorCore": "vecx",
+    "build": 1,
+    "system": "vectrex",
+    "source": {
+        "repository": "https://github.com/rebitplay/libretro-vecx.git",
+        "commit": "dccff5402a16d1ea7c112095a8e42632bf149506",
+        "checkout": "../build-cores/cores/libretro-vecx",
+        "note": "rebitplay fork of upstream libretro-vecx, unmodified. The Vectrex system ROM is built in (bios/system.h); the emscripten target draws the vectors in software (HAS_GPU=0)."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "vecx_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 46,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "vectrex"
+    ]
+}
