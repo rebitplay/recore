@@ -1,7 +1,9 @@
 /* FinalBurn Neo subsets. The smoke tests need no ROMs: FBNeo names a known set's missing files.
  * The gameplay test uses author-released homebrew kept outside the repo:
  * REBIT_FIXTURES=/tmp/rt-fixtures node --test tests/wasm/fbneo.test.mjs
- * with fbneo/doubled1.zip (Double Dragon One, OzzyOuzo, free on itch.io) and fbneo/neogeo.zip.
+ * with fbneo/doubled1.zip (Double Dragon One, OzzyOuzo, free on itch.io) and fbneo/neogeo.zip, and
+ * arcade-free/gridlee.zip and robby.zip (Gridlee and Robby Roto, free for non-commercial use from
+ * https://www.mamedev.org/roms/ with their rights holders' permission).
  */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -35,6 +37,18 @@ for (const [core, set, label] of [
     ['fbneo_cps12', 'sf2', 'Street Fighter II'],
     ['fbneo_cps12', 'ssf2t', 'Super Street Fighter II Turbo'],
     ['fbneo_neogeo', 'mslug', 'Metal Slug'],
+    ['fbneo_sega', 'goldnaxe', 'Golden Axe'],
+    ['fbneo_sega', 'outrun', 'Out Run'],
+    ['fbneo_konami', 'tmnt', 'Teenage Mutant Ninja Turtles'],
+    ['fbneo_konami', 'simpsons', 'The Simpsons'],
+    ['fbneo_taito', 'bublbobl', 'Bubble Bobble'],
+    ['fbneo_taito', 'pbobble2', 'Puzzle Bobble 2'],
+    ['fbneo_shmup', 'ddonpach', 'DoDonPachi'],
+    ['fbneo_shmup', 'batsugun', 'Batsugun'],
+    ['fbneo_pre90s', 'pacman', 'Pac-Man'],
+    ['fbneo_pre90s', 'galaga', 'Galaga'],
+    ['fbneo_misc', 'rtype', 'R-Type'],
+    ['fbneo_misc', 'mk', 'Mortal Kombat'],
 ]) {
     test(`${core} knows ${label} and names its missing files`, { skip: !existsSync(artifact(core)) }, async (t) => {
         // An empty zip: end-of-central-directory record only.
@@ -98,3 +112,52 @@ test('fbneo_neogeo identical inputs from a shared state produce identical hashes
     }
     assert.equal(a.stateHash(), b.stateHash());
 });
+
+const freeRom = (name) => process.env.REBIT_FIXTURES && path.join(process.env.REBIT_FIXTURES, 'arcade-free', name);
+
+for (const [set, label] of [['gridlee', 'Gridlee'], ['robby', 'Robby Roto']]) {
+    const zip = freeRom(`${set}.zip`);
+    const skipFree = !existsSync(artifact('fbneo_pre90s')) || !zip || !existsSync(zip);
+
+    test(`fbneo_pre90s plays ${label}: picture, coin and start, sound, states, determinism`, { skip: skipFree }, async (t) => {
+        const files = { [`/content/${set}.zip`]: readFileSync(zip) };
+        const core = await boot(t, 'fbneo_pre90s', set, files);
+        frames(core, 300);
+        const { width, height } = core.frame();
+        assert.ok(width > 0 && height > 0);
+        let lit = 0;
+        for (let y = 0; y < height; y += 2) for (let x = 0; x < width; x += 2) {
+            const [r, g, b] = core.pixel(core.frame(), x, y);
+            if (r + g + b > 60) lit++;
+        }
+        assert.ok(lit > 100, `the attract screen draws (${lit})`);
+        // coin (Select), then start (Start)
+        const before = core.memory(2);
+        frames(core, 30, (frame) => (frame < 8 ? 1 << 2 : 0));
+        frames(core, 60, (frame) => (frame < 8 ? 1 << 3 : 0));
+        frames(core, 240, (frame) => (frame % 20 < 10 ? 1 << 8 : 1 << 6));
+        if (before) assert.notDeepEqual(core.memory(2), before, 'the game reacts to the coin and start');
+        // Gridlee stays silent until the game is under way: play on for a while
+        let peak = 0;
+        for (let i = 0; i < 1500; i++) {
+            frames(core, 1, (i % 20 < 10 ? 1 << 8 : 0) | (i % 60 < 30 ? 1 << 6 : 1 << 7) | (i % 90 < 10 ? 1 << 3 : 0));
+            peak = Math.max(peak, core.audioPeak(8192));
+        }
+        assert.ok(peak > 500, `the game plays sound (${peak})`);
+        // Two consoles that load the same state stay in step. (Robby Roto's Astrocade driver keeps a
+        // little state outside the save, so the console that saved it can drift from them: a known
+        // FBNeo quirk; arcade rooms are streamed, so only the loaders have to agree.)
+        const state = core.saveState();
+        const [one, two] = [await boot(t, 'fbneo_pre90s', set, files), await boot(t, 'fbneo_pre90s', set, files)];
+        frames(one, 5);
+        frames(two, 9);
+        one.loadState(state);
+        two.loadState(state);
+        for (let i = 0; i < 180; i++) {
+            const buttons = (i % 11 < 5 ? 1 << 8 : 0) | (i % 23 < 9 ? 1 << 6 : 1 << 7);
+            frames(one, 1, buttons);
+            frames(two, 1, buttons);
+        }
+        assert.equal(one.stateHash(), two.stateHash());
+    });
+}
