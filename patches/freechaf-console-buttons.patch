@@ -1,0 +1,40 @@
+diff --git a/src/libretro.c b/src/libretro.c
+index 6a72217..04fdada 100644
+--- a/src/libretro.c
++++ b/src/libretro.c
+@@ -317,10 +317,21 @@ void retro_run(void)
+ 	joypad1[8] = !!InputState(1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START);
+ 	joypad1[9] = !!InputState(1, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT);
+ 
+-	// swap console/controller input //
+-	if((joypad0[8]==1 && joypre0[8]==0) || (joypad1[8]==1 && joypre1[8]==0))
++	// Rebit: the console's front-panel buttons are buttons of their own: L, R, L2, R2 are
++	// 1 TIME, 2 MODE, 3 HOLD, 4 START, and Start is START too, instead of Start toggling
++	// a cursor overlay (which a touchscreen cannot steer).
+ 	{
+-		console_input = !console_input;
++		int panel = 0, port;
++		for (port = 0; port < 2; port++)
++		{
++			if (InputState(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L))  panel |= 1;
++			if (InputState(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R))  panel |= 2;
++			if (InputState(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_L2)) panel |= 4;
++			if (InputState(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_R2)) panel |= 8;
++			if (InputState(port, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START)) panel |= 8;
++		}
++		console_input = false;
++		CONTROLLER_setInput(0, panel);
+ 	}
+ 	
+ 	// swap left/right controllers //
+@@ -635,8 +646,8 @@ bool retro_unserialize(const void *data, size_t size)
+ 	{
+ 		unsigned i;
+ 
+-		cursorX = retro_be_to_cpu16(st->cursorX);
+-		cursorDown = retro_be_to_cpu16(st->cursorDown);
++		cursorX = retro_be_to_cpu32(st->cursorX); /* Rebit: saved as 32 bits */
++		cursorDown = retro_be_to_cpu32(st->cursorDown); /* Rebit: saved as 32 bits */
+ 
+ 		AUDIO_sampleInCycle = retro_be_to_cpu32(st->AUDIO_sampleInCycle);
+ 		AUDIO_ticks = retro_be_to_cpu32(st->AUDIO_ticks);

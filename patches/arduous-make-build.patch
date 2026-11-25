@@ -1,0 +1,41 @@
+diff --git a/Makefile b/Makefile
+new file mode 100644
+index 0000000..2aa0d47
+--- /dev/null
++++ b/Makefile
+@@ -0,0 +1,35 @@
++# Rebit: a plain make build of the core for Recore (upstream builds with CMake). Same sources and
++# include paths as CMakeLists.txt; builds the static archive arduous_libretro_emscripten.bc.
++CORE_DIR := .
++CC ?= emcc
++CXX ?= em++
++AR ?= emar
++TARGET := arduous_libretro_emscripten.bc
++
++INCLUDES := -I$(CORE_DIR)/include -I$(CORE_DIR)/simavr/simavr/sim -I$(CORE_DIR)/simavr/simavr/cores -I$(CORE_DIR)/simavr/examples/parts
++SIM := $(CORE_DIR)/simavr/simavr/sim
++SOURCES_C := $(addprefix $(SIM)/,avr_acomp.c avr_adc.c avr_bitbang.c avr_eeprom.c avr_extint.c avr_flash.c avr_ioport.c avr_lin.c avr_spi.c avr_timer.c avr_twi.c avr_uart.c avr_usb.c avr_watchdog.c sim_avr.c sim_cmds.c sim_core.c sim_cycle_timers.c sim_hex.c sim_interrupts.c sim_io.c sim_irq.c sim_utils.c sim_vcd_file.c) \
++	$(CORE_DIR)/simavr/simavr/cores/sim_mega32u4.c \
++	$(CORE_DIR)/simavr/examples/parts/ssd1306_virt.c \
++	$(CORE_DIR)/src/sim_fake_gdb.c
++SOURCES_CXX := $(shell find $(CORE_DIR)/src -name '*.cpp')
++OBJECTS := $(SOURCES_C:.c=.o) $(SOURCES_CXX:.cpp=.o)
++
++CFLAGS += -std=gnu99 $(INCLUDES) -DGIT_VERSION='" recore"'
++CXXFLAGS += -std=c++11 $(INCLUDES) -DGIT_VERSION='" recore"'
++
++all: $(TARGET)
++
++$(TARGET): $(OBJECTS)
++	$(AR) rcs $@ $(OBJECTS)
++
++%.o: %.c
++	$(CC) $(CFLAGS) -c $< -o $@
++
++%.o: %.cpp
++	$(CXX) $(CXXFLAGS) -c $< -o $@
++
++clean:
++	rm -f $(OBJECTS) $(TARGET)
++
++.PHONY: all clean

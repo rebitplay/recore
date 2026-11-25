@@ -1,0 +1,50 @@
+{
+    "emulatorCore": "o2em",
+    "build": 1,
+    "system": "odyssey2",
+    "source": {
+        "repository": "https://github.com/rebitplay/libretro-o2em.git",
+        "commit": "679d6fec04963f6e70a7ec217e3d0ebb1fe472fc",
+        "checkout": "../build-cores/cores/libretro-o2em",
+        "note": "rebitplay fork of upstream libretro-o2em. Needs the Odyssey 2 BIOS o2rom.bin in the system folder."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "o2em_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro-common",
+        "sources": [
+            "streams/file_stream.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "vfs/vfs_implementation.c",
+            "encodings/encoding_utf.c",
+            "encodings/encoding_crc32.c",
+            "compat/compat_strl.c",
+            "compat/fopen_utf8.c",
+            "compat/compat_strcasestr.c",
+            "compat/compat_posix_string.c",
+            "time/rtime.c"
+        ],
+        "note": "The libretro-common files the core uses that RetroArch supplies in production."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 23,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "odyssey2"
+    ]
+}

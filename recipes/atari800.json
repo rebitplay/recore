@@ -1,0 +1,48 @@
+{
+    "emulatorCore": "atari800",
+    "build": 1,
+    "system": "atari-8bit",
+    "source": {
+        "repository": "https://github.com/rebitplay/libretro-atari800.git",
+        "commit": "4e7fbc73765c1a9670c7506616046ad1d4ccda51",
+        "checkout": "../build-cores/cores/libretro-atari800",
+        "note": "rebitplay fork of upstream libretro-atari800 (Atari800 7.0.0). The AltirraOS replacement OS and BASIC are built in, so no BIOS file is needed."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "atari800_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "libretro/libretro-common",
+        "sources": [
+            "compat/compat_strl.c",
+            "compat/compat_strcasestr.c",
+            "compat/fopen_utf8.c",
+            "encodings/encoding_utf.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "string/stdstring.c",
+            "time/rtime.c",
+            "vfs/vfs_implementation.c"
+        ],
+        "note": "The files the core's Makefile.common builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 0,
+    "achievements": false,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "atari-8bit"
+    ]
+}

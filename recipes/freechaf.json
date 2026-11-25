@@ -1,0 +1,59 @@
+{
+    "emulatorCore": "freechaf",
+    "build": 1,
+    "system": "channel-f",
+    "source": {
+        "repository": "https://github.com/rebitplay/FreeChaF.git",
+        "commit": "76c7a84f1f7e80f3e6f2bba96fe100cb24e99124",
+        "checkout": "../build-cores/cores/libretro-freechaf",
+        "note": "rebitplay fork of upstream FreeChaF. Needs the Channel F BIOS sl31253.bin and sl31254.bin (and sl90025.bin for System II) in the system folder.",
+        "submodules": true
+    },
+    "patches": [
+        {
+            "file": "patches/freechaf-console-buttons.patch",
+            "sha256": "f7cdbd0dce94f954c097618ae3975d5f4673b435f59193d5bcd4141a361cd5f8",
+            "why": "The Channel F's front-panel buttons (1 TIME, 2 MODE, 3 HOLD, 4 START) are reached through an overlay Start toggles and the D-pad steers, which a touchscreen cannot use. They become buttons of their own: L, R, L2, R2 are 1-4, and Start is 4 (START). Also: cursorX and cursorDown are saved as 32 bits but were loaded as 16, so a loaded state never matched the saved one."
+        }
+    ],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "freechaf_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "src/deps/libretro-common",
+        "sources": [
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "vfs/vfs_implementation.c",
+            "string/stdstring.c",
+            "encodings/encoding_utf.c",
+            "encodings/encoding_crc32.c",
+            "compat/compat_strl.c",
+            "compat/fopen_utf8.c",
+            "compat/compat_strcasestr.c",
+            "compat/compat_posix_string.c",
+            "time/rtime.c"
+        ],
+        "note": "The libretro-common files the core uses that RetroArch supplies in production."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 57,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "channel-f"
+    ]
+}

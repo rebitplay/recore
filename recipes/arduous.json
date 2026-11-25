@@ -1,0 +1,39 @@
+{
+    "emulatorCore": "arduous",
+    "build": 1,
+    "system": "arduboy",
+    "source": {
+        "repository": "https://github.com/rebitplay/arduous.git",
+        "commit": "831b83e67ad46e8c86b8165649ff81bc6fc6c157",
+        "checkout": "../build-cores/cores/libretro-arduous",
+        "submodules": true,
+        "note": "rebitplay fork of upstream arduous (Arduboy on simavr). No BIOS."
+    },
+    "patches": [
+        {
+            "file": "patches/arduous-make-build.patch",
+            "sha256": "934faa439129d16777e2ab8a83b2811fe08d67f2914fec5351cabfa4bafa7d1f",
+            "why": "Upstream builds with CMake only; Recore's build drives make. The patch adds a Makefile with CMakeLists.txt's sources and include paths."
+        }
+    ],
+    "make": {
+        "makefile": "Makefile",
+        "directory": ".",
+        "archive": "arduous_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten"
+        ],
+        "gitFromCheckout": true
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 71,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "arduboy"
+    ]
+}

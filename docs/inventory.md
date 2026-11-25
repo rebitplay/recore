@@ -61,6 +61,9 @@ and what owns it on Recore. Sources: `rebit-client/src/console/hooks/use-emulato
 | Neo Geo CD (`fbneo_neogeo_recore_2`) | SAVE_RAM is the console's 16 KiB built-in memory card (Recore patch `fbneo-neocd-memory-card.patch`; FBNeo itself only writes it to its .fs file when the game unloads). Cartridge Neo Geo games still have no SAVE_RAM. |
 | Vectrex (`vecx_recore_1`) | No SAVE_RAM (Vectrex cartridges have none); states only. |
 | Atari Jaguar (`virtualjaguar_recore_1`) | SAVE_RAM is the 128-byte cartridge serial EEPROM, packed big-endian as RetroArch's `.srm`. Every cart exposes it (0xFF when blank). States carry the EEPROM; patched so SAVE_RAM is repacked on a state load and a state loaded before the first frame wins over the save written at load. |
+| Atari 8-bit (`atari800_recore_1`) | No SAVE_RAM (disk writes stay in the session); states only. |
+| Odyssey 2 (`o2em_recore_1`), Channel F (`freechaf_recore_1`), Supervision (`potator_recore_1`), Mega Duck (`sameduck_recore_1`) | No SAVE_RAM; states only. |
+| Arduboy (`arduous_recore_1`) | SAVE_RAM is the 1 KiB EEPROM games save to. |
 | Intellivision (`freeintv_recore_1`) | No SAVE_RAM (Intellivision cartridges have no battery saves); states only. The BIOS must be in /system before `recore_init`. |
 | Famicom Disk System (`fceumm_recore_1`) | SAVE_RAM is the whole disk image (every side, without the fwNES header): FDS games save by writing their disk. Written before boot like SRAM, it restores the saved disk; its size is fixed per game. |
 | PSP (`ppsspp_recore_3`) | No SAVE_RAM: the game's saves are files on the memory stick, `/saves/PSP/SAVEDATA/<game id><slot>/`, written through PPSSPP's savedata dialog. The host keeps the folder (list and replace under `/saves`, as PUAE's). States are 40 MB raw (about 10 MB RZIP); saving and loading pause the emu thread at a frame boundary. |

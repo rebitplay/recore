@@ -1,0 +1,33 @@
+{
+    "emulatorCore": "potator",
+    "build": 1,
+    "system": "supervision",
+    "source": {
+        "repository": "https://github.com/rebitplay/potator.git",
+        "commit": "227c5f6f3ce74d32e9002ce24c1420288559a860",
+        "checkout": "../build-cores/cores/libretro-potator",
+        "note": "rebitplay fork of upstream potator (Watara Supervision). No BIOS."
+    },
+    "patches": [],
+    "make": {
+        "makefile": "Makefile",
+        "directory": "platform/libretro",
+        "archive": "potator_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 63,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "supervision"
+    ]
+}
