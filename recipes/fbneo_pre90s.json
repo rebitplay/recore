@@ -1,0 +1,65 @@
+{
+    "emulatorCore": "fbneo_pre90s",
+    "build": 1,
+    "system": "arcade",
+    "source": {
+        "repository": "https://github.com/rebitplay/FBNeo.git",
+        "commit": "c04f5f536a46cd19e5e327d105ed96e9f54d6b6d",
+        "checkout": "../build-cores/cores/libretro-fbneo",
+        "note": "rebitplay fork of upstream FBNeo. The pre90s family subset: Pre-1990 boards (FBNeo's pre90s directory) and Galaxian hardware. Every CPU, sound chip and device is compiled; the static archive keeps only what the drivers use (SUBSET=, REGEN_HEADERS=1 regenerates the driver list)."
+    },
+    "patches": [
+        {
+            "file": "patches/fbneo-family-subsets.patch",
+            "sha256": "0f693a0af01d901e7e5963a39b3ad7746b5593c8233c014c5eb54dabe0a5830b",
+            "why": "FBNeo ships only the cps12, neogeo and pre68k subsets; the full core is a 40 MB WASM. The patch adds family subsets (Makefile.family plus one Makefile per family) so each artifact carries one family's drivers."
+        }
+    ],
+    "make": {
+        "makefile": "Makefile",
+        "directory": "src/burner/libretro",
+        "archive": "fbneo_pre90s_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1",
+            "SUBSET=pre90s",
+            "REGEN_HEADERS=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "src/burner/libretro/libretro-common",
+        "sources": [
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "compat/fopen_utf8.c",
+            "compat/compat_strl.c",
+            "compat/compat_snprintf.c",
+            "compat/compat_strcasestr.c",
+            "compat/compat_strldup.c",
+            "compat/compat_posix_string.c",
+            "encodings/encoding_utf.c",
+            "encodings/encoding_crc32.c",
+            "vfs/vfs_implementation.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "file/retro_dirent.c",
+            "time/rtime.c",
+            "string/stdstring.c",
+            "lists/string_list.c",
+            "memmap/memalign.c"
+        ],
+        "note": "The emulator core's own libretro-common, the files its Makefile builds when not statically linked (RetroArch supplies them in production)."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 27,
+    "achievements": true,
+    "profile": "st",
+    "extensions": [],
+    "link": [
+        "-sINITIAL_MEMORY=67108864"
+    ]
+}
