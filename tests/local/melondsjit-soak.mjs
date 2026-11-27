@@ -24,7 +24,7 @@ if (!dir || !existsSync(path.join(dir, 'meta.json'))) {
     process.exit(0);
 }
 const minutes = Number(minutesArg ?? 60);
-const artifact = artifactArg ?? 'melondsjit_recore_5';
+const artifact = artifactArg ?? 'melondsjit_recore_8';
 const meta = JSON.parse(readFileSync(path.join(dir, 'meta.json'), 'utf8'));
 const BIOS = ['biosnds7.rom', 'biosnds9.rom', 'firmware.bin', 'BIOSGBA.ROM', 'key.cfg'];
 const B = { B: 0, Y: 1, SELECT: 2, START: 3, UP: 4, DOWN: 5, LEFT: 6, RIGHT: 7, A: 8, X: 9, L: 10, R: 11 };
@@ -62,7 +62,7 @@ function input(frame) {
     return buttons;
 }
 
-const jit = () => core.module.rebitJit ?? { used: [], free: [], table: { length: 0 } };
+const jit = () => core.module.rebitJit ?? { used: new Set(), free: [], table: { length: 0 } };
 const mb = (bytes) => (bytes / 1048576).toFixed(0);
 console.log(`${meta.name} (${gameId}) on ${artifact}: ${minutes} emulated minutes, uncapped, software renderer`);
 console.log('min | ms/frame mean  p95  worst | blocks +compiled  compile ms | live modules  table | heap MB  rss MB');
@@ -97,7 +97,7 @@ for (let minute = 1; minute <= minutes; minute += 1) {
     console.log(
         `${String(minute).padStart(3)} | ${mean.toFixed(2).padStart(6)} ${sorted[Math.floor(3600 * 0.95)].toFixed(2).padStart(5)} ${sorted[3599].toFixed(1).padStart(6)}` +
             ` | ${String(stats.blocks).padStart(6)} ${String(stats.blocks - compiledBefore).padStart(6)} ${String(stats.compileMs - compileMsBefore).padStart(9)}` +
-            ` | ${String(used.length).padStart(12)} ${String(table.length).padStart(6)} | ${mb(memory.heapUsed).padStart(7)} ${mb(memory.rss).padStart(6)}`,
+            ` | ${String(used.size ?? used.length).padStart(12)} ${String(table.length).padStart(6)} | ${mb(memory.heapUsed).padStart(7)} ${mb(memory.rss).padStart(6)}`,
     );
     compiledBefore = stats.blocks;
     compileMsBefore = stats.compileMs;

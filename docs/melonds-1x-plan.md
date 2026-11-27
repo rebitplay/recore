@@ -143,3 +143,18 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   SIMD matrix/vertex maths (bit-exact with i64x2.extmul) and trivial-accept clipping. The client
   compresses save states in a Worker (rebit-client state-compress.ts): an autosave costs a mid phone
   0-9 game frames, not 20-32.
+- 2026-11-27: **`melondsjit_recore_8`** (fork `aed33806` + `8f9c4b24`): native multiplies (MUL/MLA and
+  the long forms, Thumb MUL), MRS/MSR CPSR (the interpreter only for a mode switch), CLZ and the
+  ignored CP15 cache operations (interpreter fallbacks a frame: MKDS 8,558 → 2,107, Platinum 8,888 →
+  5,509); timers only count when one can overflow and the scheduler keeps its next event time
+  (bit-identical states); the JIT's register branches skip the pipeline refill the JIT never reads
+  (on the ARM7 two full bus reads; bit-identical); idle loops may load from RAM again, checked at
+  runtime so hardware polling (the microphone's SPI loop) still runs (Platinum's ARM7 spent 70% of
+  its dispatches waiting on its stack); a block is interpreted its first 4 runs before its
+  WebAssembly module compiles (44% of Platinum's blocks run once; worst boot frame 84 → 59-76 ms,
+  MKDS's compile burst after a state load 258 → 130 ms). Emulation (null renderer) against build 7:
+  Platinum -11% at sync 64 and -17% at 256 (what a slow device runs), MKDS -6% and -9%; 4x CPU
+  throttle in Chromium, MKDS 50.3 → 51.8 fps (auto sync already at 512 there, the geometry engine and
+  rendering are the rest). 15-minute soaks flat (no compile growth, heap 12-19 MB). Measured flat: per-block dispatch (~7 ns), PU
+  region updates (boot only). Next: flags in locals across instructions, the geometry engine (~17%
+  of MKDS in the browser), an inline fast path for BX/POP pc.

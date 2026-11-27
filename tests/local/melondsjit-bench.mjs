@@ -5,8 +5,8 @@
  *   REBIT_FIXTURES=/tmp/rt-fixtures node tests/local/melondsjit-bench.mjs <artifact> [mkds|pkmn|kh...]
  * Workloads: mkds (game 1043 from its state.bin, racing), pkmn (14136, boot, Continue, walking), kh
  * (5341, boot to the menus). OPTS=key=value,... sets core options (melonds_sync_cycles=512). The
- * state hash at the end shows the emulation is unchanged between builds (states from a boot carry the
- * host clock, so they differ between runs). Typical spread between runs is under 1%.
+ * state hash at the end shows the emulation is unchanged between builds; the host clock is pinned so
+ * the RTC (and states from a boot) are the same every run. Typical spread between runs is under 1%.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -14,6 +14,12 @@ import { fileURLToPath } from 'node:url';
 
 import { loadArtifact } from '../wasm/harness.mjs';
 import { decodeRetroArchState } from './retroarch-state.mjs';
+
+// the RTC reads the host clock: pinned, boots replay the same
+{
+    const fixed = Date.UTC(2026, 10, 27, 12, 0, 0);
+    Date.now = () => fixed;
+}
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const fixtures = process.env.REBIT_FIXTURES;
