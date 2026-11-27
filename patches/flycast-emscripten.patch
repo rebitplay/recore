@@ -1,0 +1,604 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index fee2357..1f13f4e 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -148,7 +148,7 @@ if(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+ 		OUTPUT_VARIABLE GIT_HASH
+ 		OUTPUT_STRIP_TRAILING_WHITESPACE
+ 	)
+-else()
++elseif(NOT DEFINED GIT_VERSION)
+ 	set(GIT_VERSION "v0.0.0-0-g000000000")
+ 	set(GIT_HASH "000000000")
+ endif()
+@@ -195,6 +195,13 @@ if(NINTENDO_SWITCH)
+ 		SA_NOCLDWAIT=0
+ 		IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS)
+ 
++elseif(LIBRETRO AND EMSCRIPTEN)
++	# Recore: a static libretro core linked into the Recore WebAssembly module, on WebGL2 (GLES3)
++	add_library(${PROJECT_NAME} STATIC core/emulator.cpp)
++	set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "flycast_libretro_emscripten")
++	target_compile_definitions(${PROJECT_NAME} PRIVATE LIBRETRO GLES GLES3 HAVE_OPENGLES HAVE_OPENGLES3
++		# single-threaded WebAssembly: asio (network only) without threads
++		ASIO_DISABLE_THREADS)
+ elseif(LIBRETRO)
+ 	add_library(${PROJECT_NAME} SHARED core/emulator.cpp)
+ 	if(APPLE)
+@@ -328,7 +335,7 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
+ 		$<$<BOOL:${WINDOWS_STORE}>:_WIN32_WINNT=0x0A00>
+ 		$<$<OR:$<BOOL:${MINGW}>,$<BOOL:${MSVC}>>:_USE_MATH_DEFINES>)
+ 
+-if(UNIX AND NOT ANDROID AND NOT APPLE)
++if(UNIX AND NOT ANDROID AND NOT APPLE AND NOT EMSCRIPTEN)
+ 	execute_process(COMMAND getconf PAGESIZE OUTPUT_VARIABLE PAGE_SIZE OUTPUT_STRIP_TRAILING_WHITESPACE)
+ 	target_compile_definitions(${PROJECT_NAME} PRIVATE PAGE_SIZE=${PAGE_SIZE})
+ endif()
+@@ -1018,6 +1025,14 @@ if(WIN32)
+ 			core/windows/fault_handler.cpp
+ 			core/windows/unwind_info.cpp
+ 			core/windows/win_vmem.cpp)
++elseif(EMSCRIPTEN)
++	target_sources(${PROJECT_NAME} PRIVATE
++			core/linux/common.cpp
++			core/linux/context.cpp
++			core/emscripten/wasm_vmem.cpp
++			core/emscripten/wasm_vmem.h
++			core/linux/unwind_info.cpp
++			core/rec-wasm/rec_wasm.cpp)
+ else()
+ 	target_sources(${PROJECT_NAME} PRIVATE
+ 			core/linux/common.cpp
+diff --git a/core/build.h b/core/build.h
+index 6ea5355..5ff88e1 100755
+--- a/core/build.h
++++ b/core/build.h
+@@ -17,6 +17,7 @@
+ #define CPU_ARM      0x20000002
+ #define CPU_ARM64    0x20000003
+ #define CPU_X64      0x20000004
++#define CPU_GENERIC  0x20000005
+ 
+ //FEAT_SHREC, FEAT_AREC, FEAT_DSPREC
+ #define DYNAREC_NONE	0x40000001
+@@ -32,6 +33,20 @@
+ 	#define HOST_CPU CPU_ARM
+ #elif defined(__aarch64__) || defined(_M_ARM64)
+ 	#define HOST_CPU CPU_ARM64
++#elif defined(__wasm__)
++	// Emscripten's <limits.h> defines PAGE_SIZE as the 64 KiB WebAssembly page, which would override a
++	// -DPAGE_SIZE in some files and not others: Flycast's protection pages are 4 KiB everywhere
++	#include <limits.h>
++	#undef PAGE_SIZE
++	#define PAGE_SIZE 4096
++	// WebAssembly (Recore): the SH4 runs on the WebAssembly dynarec (rec-wasm), the ARM7 and the AICA
++	// DSP on their interpreters (RECORE_SH4_INTERPRETER builds the SH4 interpreter only)
++	#define HOST_CPU CPU_GENERIC
++	#ifdef RECORE_SH4_INTERPRETER
++		#define TARGET_NO_REC
++	#else
++		#define TARGET_NO_AREC
++	#endif
+ #else
+ 	#error Unsupported architecture
+ #endif
+diff --git a/core/deps/libretro-common/glsm/glsm.c b/core/deps/libretro-common/glsm/glsm.c
+index b7b7f9e..c13e244 100644
+--- a/core/deps/libretro-common/glsm/glsm.c
++++ b/core/deps/libretro-common/glsm/glsm.c
+@@ -2772,7 +2772,7 @@ static void glsm_state_setup(void)
+    gl_state.cap_translate[SGL_DEPTH_CLAMP]          = GL_DEPTH_CLAMP;
+    gl_state.cap_translate[SGL_PRIMITIVE_RESTART]    = GL_PRIMITIVE_RESTART;
+ #endif
+-#ifdef GL_PRIMITIVE_RESTART_FIXED_INDEX
++#if defined(GL_PRIMITIVE_RESTART_FIXED_INDEX) && !defined(__EMSCRIPTEN__)
+    gl_state.cap_translate[SGL_PRIMITIVE_RESTART_FIXED_INDEX] = GL_PRIMITIVE_RESTART_FIXED_INDEX;
+ #endif
+ 
+diff --git a/core/emscripten/wasm_vmem.cpp b/core/emscripten/wasm_vmem.cpp
+new file mode 100644
+index 0000000..eec1c6b
+--- /dev/null
++++ b/core/emscripten/wasm_vmem.cpp
+@@ -0,0 +1,124 @@
++// The virtual memory API on WebAssembly (Recore). WebAssembly memory cannot be remapped or
++// write-protected, so:
++// - init() fails and addrspace falls back to plain allocations (slow memory paths, which the
++//   interpreter uses anyway);
++// - region_lock/unlock keep a software bitmap of write-locked pages instead of mprotect, and every
++//   writer into VRAM calls wasm_vram_written() first, which does what the SIGSEGV handler does on
++//   other platforms: it invalidates the textures on a locked page and unlocks it (VramLockedWrite).
++#ifdef __EMSCRIPTEN__
++#include "types.h"
++#include "oslib/virtmem.h"
++#include "emscripten/wasm_vmem.h"
++#include "rend/TexCache.h"
++#include "hw/sh4/dyna/blockmanager.h"
++
++#include <cstring>
++
++namespace virtmem
++{
++
++// one bit per page of the 4 GiB WebAssembly address space
++u32 lockedPages[(1ull << 32) / PAGE_SIZE / 32];
++
++static void setPages(void *start, size_t len, bool locked)
++{
++	if (len == 0)
++		return;
++	const uintptr_t first = (uintptr_t)start / PAGE_SIZE;
++	const uintptr_t last = ((uintptr_t)start + len - 1) / PAGE_SIZE;
++	for (uintptr_t page = first; page <= last; page++)
++	{
++		if (locked)
++			lockedPages[page >> 5] |= 1u << (page & 31);
++		else
++			lockedPages[page >> 5] &= ~(1u << (page & 31));
++	}
++}
++
++bool region_lock(void *start, size_t len)
++{
++	setPages(start, len, true);
++	return true;
++}
++
++bool region_unlock(void *start, size_t len)
++{
++	setPages(start, len, false);
++	return true;
++}
++
++bool region_set_exec(void *start, size_t len)
++{
++	return false;
++}
++
++bool init(void **vmem_base_addr, void **sh4rcb_addr, size_t ramSize)
++{
++	return false;
++}
++
++void destroy()
++{
++	memset(lockedPages, 0, sizeof(lockedPages));
++}
++
++void reset_mem(void *ptr, unsigned size_bytes)
++{
++	memset(ptr, 0, size_bytes);
++}
++
++void ondemand_page(void *address, unsigned size_bytes)
++{
++}
++
++void create_mappings(const Mapping *vmem_maps, unsigned nummaps)
++{
++	die("no virtual memory mappings on WebAssembly");
++}
++
++// rec-wasm emits WebAssembly modules, not code into this buffer: the "code cache" only counts the
++// bytes generated, so that the block manager resets the cache after so many
++static u8 codeCacheStandIn[16];
++
++bool prepare_jit_block(void *code_area, size_t size, void **code_area_rwx)
++{
++	*code_area_rwx = codeCacheStandIn;
++	return true;
++}
++
++bool prepare_jit_block(void *code_area, size_t size, void **code_area_rw, ptrdiff_t *rx_offset)
++{
++	return false;
++}
++
++void release_jit_block(void *code_area, size_t size)
++{
++}
++
++void release_jit_block(void *code_area1, void *code_area2, size_t size)
++{
++}
++
++void jit_set_exec(void *code, size_t size, bool enable)
++{
++}
++
++void flush_cache(void *icache_start, void *icache_end, void *dcache_start, void *dcache_end)
++{
++}
++
++} // namespace virtmem
++
++void wasm_vram_written_slow(const void *start, size_t len)
++{
++	const uintptr_t first = (uintptr_t)start / PAGE_SIZE;
++	const uintptr_t last = ((uintptr_t)start + len - 1) / PAGE_SIZE;
++	for (uintptr_t page = first; page <= last; page++)
++		if (virtmem::lockedPages[page >> 5] & (1u << (page & 31)))
++		{
++			if (!VramLockedWrite((u8 *)(page * PAGE_SIZE)) && !bm_RamWriteAccess((void *)(page * PAGE_SIZE)))
++				// not VRAM nor RAM holding compiled code (a memory watch): unlock so writes stay fast
++				virtmem::region_unlock((void *)(page * PAGE_SIZE), PAGE_SIZE);
++		}
++}
++#endif
+diff --git a/core/emscripten/wasm_vmem.h b/core/emscripten/wasm_vmem.h
+new file mode 100644
+index 0000000..a447f91
+--- /dev/null
++++ b/core/emscripten/wasm_vmem.h
+@@ -0,0 +1,23 @@
++// Software write locks of VRAM pages on WebAssembly (see wasm_vmem.cpp).
++#pragma once
++#include "types.h"
++
++#ifdef __EMSCRIPTEN__
++namespace virtmem {
++extern u32 lockedPages[];
++}
++void wasm_vram_written_slow(const void *start, size_t len);
++
++// Call before writing len bytes at start, which may be in VRAM: a write to a locked page
++// invalidates the textures on it, as the fault handler does where pages can be write-protected.
++static inline void wasm_vram_written(const void *start, size_t len)
++{
++	const uintptr_t first = (uintptr_t)start / PAGE_SIZE;
++	const uintptr_t last = ((uintptr_t)start + len - 1) / PAGE_SIZE;
++	if (first == last && !(virtmem::lockedPages[first >> 5] & (1u << (first & 31))))
++		return;
++	wasm_vram_written_slow(start, len);
++}
++#else
++static inline void wasm_vram_written(const void *, size_t) {}
++#endif
+diff --git a/core/hw/maple/maple_if.cpp b/core/hw/maple/maple_if.cpp
+index 0cade32..cf617eb 100644
+--- a/core/hw/maple/maple_if.cpp
++++ b/core/hw/maple/maple_if.cpp
+@@ -1,4 +1,5 @@
+ #include "maple_if.h"
++#include "emscripten/wasm_vmem.h"
+ #include "maple_cfg.h"
+ #include "maple_helper.h"
+ #include "hw/holly/holly_intc.h"
+@@ -325,6 +326,7 @@ static int maple_schd(int tag, int cycles, int jitter, void *arg)
+ 			}
+ 			size_t size = pair.second.size() * sizeof(u32);
+ 			u32 *p = (u32 *)GetMemPtr(pair.first, size);
++			wasm_vram_written(p, size);
+ 			memcpy(p, pair.second.data(), size);
+ 		}
+ 		SB_MDST = 0;
+diff --git a/core/hw/mem/addrspace.cpp b/core/hw/mem/addrspace.cpp
+index 8cf3722..581efcc 100644
+--- a/core/hw/mem/addrspace.cpp
++++ b/core/hw/mem/addrspace.cpp
+@@ -1,4 +1,5 @@
+ #include "addrspace.h"
++#include "emscripten/wasm_vmem.h"
+ #include "hw/aica/aica_if.h"
+ #include "hw/pvr/pvr_mem.h"
+ #include "hw/pvr/elan.h"
+@@ -171,6 +172,7 @@ void DYNACALL writet(u32 addr, T data)
+ 		addr <<= (iirf & HANDLER_MAX);
+ 		addr >>= (iirf & HANDLER_MAX);
+ 
++		wasm_vram_written(&((u8 *)ptr)[addr], sizeof(T));
+ 		*(T *)&((u8 *)ptr)[addr] = data;
+ 	}
+ 	else
+diff --git a/core/hw/pvr/pvr_mem.cpp b/core/hw/pvr/pvr_mem.cpp
+index 4b809d6..0722f42 100644
+--- a/core/hw/pvr/pvr_mem.cpp
++++ b/core/hw/pvr/pvr_mem.cpp
+@@ -5,6 +5,7 @@
+ 	Most of this was hacked together when i needed support for YUV-dma for thps2 ;)
+ */
+ #include "pvr_mem.h"
++#include "emscripten/wasm_vmem.h"
+ #include "Renderer_if.h"
+ #include "ta.h"
+ #include "hw/holly/sb.h"
+@@ -100,6 +101,8 @@ static void YUV_ConvertMacroBlock(const u8 *datap)
+ 	//do shit
+ 	TA_YUV_TEX_CNT++;
+ 
++	// a 16x16 macroblock spans 16 lines of the destination texture
++	wasm_vram_written(&vram[YUV_dest & VRAM_MASK], std::min<size_t>(VRAM_SIZE - (YUV_dest & VRAM_MASK), (size_t)YUV_x_size * 2 * 16));
+ 	YUV_Block384(datap, &vram[YUV_dest]);
+ 
+ 	YUV_dest+=32;
+@@ -230,6 +233,7 @@ void DYNACALL pvr_write32p(u32 addr, T data)
+ 	if (vaddr >= fb_watch_addr_start && vaddr < fb_watch_addr_end)
+ 		fb_dirty = true;
+ 
++	wasm_vram_written(&vram[pvr_map32(addr)], sizeof(T));
+ 	*(T *)&vram[pvr_map32(addr)] = data;
+ }
+ template void pvr_write32p<u8, false>(u32 addr, u8 data);
+@@ -271,6 +275,7 @@ void DYNACALL TAWriteSQ(u32 address, const SQBuffer *sqb)
+ 		{
+ 			// 64b path
+ 			SQBuffer *dest = (SQBuffer *)&vram[address_w & VRAM_MASK];
++			wasm_vram_written(dest, sizeof(SQBuffer));
+ 			*dest = *sq;
+ 		}
+ 		else
+@@ -326,7 +331,10 @@ void DYNACALL pvr_write_area4(u32 addr, T data)
+ 	if (access32)
+ 		pvr_write32p(addr, data);
+ 	else
++	{
++		wasm_vram_written(&vram[addr & VRAM_MASK], sizeof(T));
+ 		*(T*)&vram[addr & VRAM_MASK] = data;
++	}
+ }
+ template void pvr_write_area4<u8, false>(u32 addr, u8 data);
+ template void pvr_write_area4<u16, false>(u32 addr, u16 data);
+diff --git a/core/hw/sh4/dyna/shil_canonical.h b/core/hw/sh4/dyna/shil_canonical.h
+index a1be200..5ca2ad6 100644
+--- a/core/hw/sh4/dyna/shil_canonical.h
++++ b/core/hw/sh4/dyna/shil_canonical.h
+@@ -747,6 +747,20 @@ u32,f1,(f32 f1),
+ 	}
+ 	return res;
+ )
++#else
++shil_canonical
++(
++u32,f1,(f32 f1),
++	// portable: what the SH4 returns, without relying on the host's out-of-range conversion
++	s32 res;
++	if (std::isnan(f1) || f1 < -2147483648.0f)
++		res = 0x80000000;
++	else if (f1 > 2147483520.0f) // IEEE 754: 0x4effffff
++		res = 0x7fffffff;
++	else
++		res = (s32)f1;
++	return res;
++)
+ #endif
+ 
+ shil_compile
+diff --git a/core/hw/sh4/sh4_core_regs.cpp b/core/hw/sh4/sh4_core_regs.cpp
+index 88c1405..05e919a 100644
+--- a/core/hw/sh4/sh4_core_regs.cpp
++++ b/core/hw/sh4/sh4_core_regs.cpp
+@@ -120,6 +120,8 @@ static void setHostRoundingMode(u32 roundingMode, u32 denorm2zero)
+                 : "r"(off_mask), "r"(on_mask)
+ 				: "x10"
+             );
++    #elif HOST_CPU == CPU_GENERIC
++		// WebAssembly always rounds to nearest and keeps denormals: there is no FP control register
+     #else
+ 	#error "SetFloatStatusReg: Unsupported platform"
+     #endif
+diff --git a/core/hw/sh4/sh4_mem.cpp b/core/hw/sh4/sh4_mem.cpp
+index 196cdf5..6841e1d 100644
+--- a/core/hw/sh4/sh4_mem.cpp
++++ b/core/hw/sh4/sh4_mem.cpp
+@@ -3,6 +3,7 @@
+ 	Most of the work is now delegated on vtlb and only helpers are here
+ */
+ #include "types.h"
++#include "emscripten/wasm_vmem.h"
+ 
+ #include "sh4_mem.h"
+ #include "hw/holly/sb_mem.h"
+@@ -209,6 +210,7 @@ void WriteMemBlock_nommu_dma(u32 dst, u32 src, u32 size)
+ 
+ 	if (dst_ismem && src_ismem)
+ 	{
++		wasm_vram_written(dst_ptr, size);
+ 		memcpy(dst_ptr, src_ptr, size);
+ 	}
+ 	else if (src_ismem)
+@@ -231,6 +233,7 @@ void WriteMemBlock_nommu_ptr(u32 dst, const u32 *src, u32 size)
+ 
+ 	if (dst_ismem)
+ 	{
++		wasm_vram_written(dst_ptr, size);
+ 		memcpy(dst_ptr, src, size);
+ 	}
+ 	else
+@@ -263,6 +266,7 @@ void WriteMemBlock_nommu_sq(u32 dst, const SQBuffer *src)
+ 	SQBuffer *pdst = (SQBuffer *)GetMemPtr(dst, sizeof(SQBuffer));
+ 	if (pdst != nullptr)
+ 	{
++		wasm_vram_written(pdst, sizeof(SQBuffer));
+ 		*pdst = *src;
+ 	}
+ 	else
+diff --git a/core/linux/context.cpp b/core/linux/context.cpp
+index 461ff26..f78cc52 100644
+--- a/core/linux/context.cpp
++++ b/core/linux/context.cpp
+@@ -130,6 +130,8 @@ static void context_segfault(host_context_t* hostctx, void* segfault_ctx)
+     #else
+         #error "Unsupported OS"
+ 	#endif
++#elif HOST_CPU == CPU_GENERIC
++	// WebAssembly has no signals: fast memory and its fault handler are never used
+ #else
+ 	#error Unsupported HOST_CPU
+ #endif
+diff --git a/core/oslib/virtmem.h b/core/oslib/virtmem.h
+index 2a02ab6..0beef20 100644
+--- a/core/oslib/virtmem.h
++++ b/core/oslib/virtmem.h
+@@ -1,7 +1,7 @@
+ #pragma once
+ #include "types.h"
+ 
+-#if defined(_WIN32) || defined(__APPLE__)
++#if defined(_WIN32) || defined(__APPLE__) || defined(__EMSCRIPTEN__)
+ #define DECLARE_CODE_CACHE(Name, Size) static u8 *Name;
+ #elif defined(__ANDROID__)
+ #define DECLARE_CODE_CACHE(Name, Size) alignas(4096) static u8 Name[Size];
+diff --git a/core/reios/gdrom_hle.cpp b/core/reios/gdrom_hle.cpp
+index 99c493c..9d02faa 100644
+--- a/core/reios/gdrom_hle.cpp
++++ b/core/reios/gdrom_hle.cpp
+@@ -5,6 +5,7 @@
+ */
+ 
+ #include <cstdio>
++#include "emscripten/wasm_vmem.h"
+ #include "types.h"
+ #include "hw/sh4/sh4_mem.h"
+ #include "hw/sh4/sh4_sched.h"
+@@ -174,6 +175,7 @@ static void GDROM_HLE_ReadTOC()
+ 		u32* pDst = (u32*)GetMemPtr(dest, sizeof(toc));
+ 		if (pDst != NULL)
+ 		{
++			wasm_vram_written(pDst, sizeof(toc));
+ 			memcpy(pDst, toc, sizeof(toc));
+ 			return;
+ 		}
+@@ -191,6 +193,7 @@ static void readSectors(u32 addr, u32 sector, u32 count, bool virtualAddr)
+ 
+ 		if (pDst != NULL)
+ 		{
++			wasm_vram_written(pDst, count * 2048);
+ 			libGDR_ReadSector(pDst, sector, count, 2048);
+ 			return;
+ 		}
+@@ -292,7 +295,10 @@ static void GDCC_HLE_GETSCD()
+ 	verify(scd[3] == size);
+ 
+ 	if (!mmu_enabled() && GetMemPtr(dest, size) != NULL)
++	{
++		wasm_vram_written(GetMemPtr(dest, size), size);
+ 		memcpy(GetMemPtr(dest, size), scd, size);
++	}
+ 	else
+ 	{
+ 		for (u32 i = 0; i < size; i++)
+diff --git a/core/reios/reios.cpp b/core/reios/reios.cpp
+index 0ecde79..9be3a5d 100644
+--- a/core/reios/reios.cpp
++++ b/core/reios/reios.cpp
+@@ -9,6 +9,7 @@
+ */
+ 
+ #include "reios.h"
++#include "emscripten/wasm_vmem.h"
+ 
+ #include "reios_elf.h"
+ 
+@@ -131,6 +132,8 @@ static bool reios_locate_bootfile(const char* bootfile)
+ 	else
+ 		memcpy(&data[16], &syscfg.time_lo, 8);
+ 
++	wasm_vram_written(GetMemPtr(0x8c000068, sizeof(data)), sizeof(data));
++
+ 	memcpy(GetMemPtr(0x8c000068, sizeof(data)), data, sizeof(data));
+ 
+ 	return true;
+@@ -179,6 +182,8 @@ static void reios_sys_system() {
+ 			for (u32 i  = 0; i < 5; i++)
+ 				data[8 + i] = flashrom->Read8(0x1a000 + i);
+ 
++			wasm_vram_written(GetMemPtr(0x8c000068, sizeof(data)), sizeof(data));
++
+ 			memcpy(GetMemPtr(0x8c000068, sizeof(data)), data, sizeof(data));
+ 
+ 			p_sh4rcb->cntx.r[0] = 0;
+diff --git a/core/rend/gles/gles.cpp b/core/rend/gles/gles.cpp
+index 945ecf7..ade851e 100644
+--- a/core/rend/gles/gles.cpp
++++ b/core/rend/gles/gles.cpp
+@@ -1185,8 +1185,14 @@ bool OpenGLRenderer::renderFrame(int width, int height)
+ 		resetN2UniformCache(&it.second);
+ 	}
+ #ifndef GLES2
++#ifndef __EMSCRIPTEN__
++	// (WebGL2 always restarts primitives at the fixed index and has no such capability)
+ 	if (gl.prim_restart_fixed_supported)
+ 		glEnable(GL_PRIMITIVE_RESTART_FIXED_INDEX);
++#else
++	if (false)
++		;
++#endif
+ #ifndef GLES
+ 	else if (gl.prim_restart_supported) {
+ 		glEnable(GL_PRIMITIVE_RESTART);
+diff --git a/core/rend/gles/gltex.cpp b/core/rend/gles/gltex.cpp
+index 075b8eb..651bc80 100644
+--- a/core/rend/gles/gltex.cpp
++++ b/core/rend/gles/gltex.cpp
+@@ -1,4 +1,5 @@
+ #include "glcache.h"
++#include "emscripten/wasm_vmem.h"
+ #include "gles.h"
+ #include "hw/pvr/pvr_mem.h"
+ 
+@@ -236,6 +237,7 @@ void ReadRTTBuffer()
+ 		glPixelStorei(GL_PACK_ALIGNMENT, 1);
+ 
+ 		u16 *dst = (u16 *)&vram[tex_addr];
++		wasm_vram_written(dst, std::min<size_t>(VRAM_SIZE - tex_addr, (size_t)gl.rendContext->fb_W_LINESTRIDE * 8 * h));
+ 
+ 		u32 linestride = gl.rendContext->fb_W_LINESTRIDE * 8;
+ 		if (linestride == 0)
+diff --git a/shell/cmake/DetectArchitecture.cmake b/shell/cmake/DetectArchitecture.cmake
+index 9a4b855..c015863 100644
+--- a/shell/cmake/DetectArchitecture.cmake
++++ b/shell/cmake/DetectArchitecture.cmake
+@@ -37,3 +37,5 @@ detect_architecture("_M_X64" x86_64)
+ detect_architecture("__i386" x86)
+ detect_architecture("__i386__" x86)
+ detect_architecture("_M_IX86" x86)
++
++detect_architecture("__wasm32__" wasm32)
+diff --git a/shell/libretro/libretro_core_options.h b/shell/libretro/libretro_core_options.h
+index 81c631f..69de0cf 100644
+--- a/shell/libretro/libretro_core_options.h
++++ b/shell/libretro/libretro_core_options.h
+@@ -630,6 +630,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
+       },
+       "enabled",
+    },
++#ifndef __EMSCRIPTEN__
+    {
+       CORE_OPTION_NAME "_threaded_rendering",
+       "Threaded Rendering",
+@@ -644,6 +645,8 @@ struct retro_core_option_v2_definition option_defs_us[] = {
+       },
+       "enabled",
+    },
++#endif
++#ifndef __EMSCRIPTEN__
+    {
+       CORE_OPTION_NAME "_vblank_pacing",
+       "Vblank Pacing",
+@@ -658,6 +661,7 @@ struct retro_core_option_v2_definition option_defs_us[] = {
+       },
+       "disabled",
+    },
++#endif
+    {
+       CORE_OPTION_NAME "_auto_skip_frame",
+       "Auto Skip Frame",
+diff --git a/shell/libretro/option.cpp b/shell/libretro/option.cpp
+index ee041d7..0ed9501 100644
+--- a/shell/libretro/option.cpp
++++ b/shell/libretro/option.cpp
+@@ -88,8 +88,14 @@ Option<int> RenderResolution("", 480);
+ Option<bool> IntegerScale("");
+ Option<bool> LinearInterpolation("", true);
+ Option<bool> VSync("", true);
++#ifdef __EMSCRIPTEN__
++// Recore: single-threaded, paced by the frame rate (one vblank per frame): not options there
++Option<bool> ThreadedRendering("", false);
++Option<bool> VblankPacing("", true);
++#else
+ Option<bool> ThreadedRendering(CORE_OPTION_NAME "_threaded_rendering", true);
+ Option<bool> VblankPacing(CORE_OPTION_NAME "_vblank_pacing");
++#endif
+ Option<int> AnisotropicFiltering(CORE_OPTION_NAME "_anisotropic_filtering");
+ Option<int> TextureFiltering(CORE_OPTION_NAME "_texture_filtering");
+ Option<bool> PowerVR2Filter(CORE_OPTION_NAME "_pvr2_filtering");

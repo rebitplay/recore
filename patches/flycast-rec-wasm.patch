@@ -1,0 +1,1879 @@
+diff --git a/core/hw/sh4/dyna/blockmanager.cpp b/core/hw/sh4/dyna/blockmanager.cpp
+index b476853..f875f80 100644
+--- a/core/hw/sh4/dyna/blockmanager.cpp
++++ b/core/hw/sh4/dyna/blockmanager.cpp
+@@ -477,6 +477,7 @@ void RuntimeBlockInfo::Discard()
+ 			block_list.erase(this);
+ 		}
+ 	}
++	Discarded();
+ }
+ 
+ void RuntimeBlockInfo::SetProtectedFlags()
+diff --git a/core/hw/sh4/dyna/blockmanager.h b/core/hw/sh4/dyna/blockmanager.h
+index d72d188..856d4db 100644
+--- a/core/hw/sh4/dyna/blockmanager.h
++++ b/core/hw/sh4/dyna/blockmanager.h
+@@ -63,7 +63,11 @@ struct RuntimeBlockInfo
+ 	void RemRef(const RuntimeBlockInfoPtr& other);
+ 
+ 	void Discard();
++	// called at the end of Discard() (rec-wasm: direct links to the block stop being taken)
++	virtual void Discarded() {}
+ 	void SetProtectedFlags();
++	// Setup() for a block the dynarec compiles ahead (rec-wasm regions): no SH4 exception on failure
++	bool SetupSpeculative(u32 pc, fpscr_t fpu_cfg);
+ };
+ 
+ void bm_WriteBlockMap(const std::string& file);
+diff --git a/core/hw/sh4/dyna/driver.cpp b/core/hw/sh4/dyna/driver.cpp
+index 2c41f45..bb1bd02 100644
+--- a/core/hw/sh4/dyna/driver.cpp
++++ b/core/hw/sh4/dyna/driver.cpp
+@@ -153,6 +153,38 @@ bool RuntimeBlockInfo::Setup(u32 rpc,fpscr_t rfpu_cfg)
+ 	return true;
+ }
+ 
++bool RuntimeBlockInfo::SetupSpeculative(u32 rpc, fpscr_t rfpu_cfg)
++{
++	if ((rpc & 1) || mmu_enabled())
++		return false;
++	addr = host_code_size = 0;
++	guest_cycles = guest_opcodes = host_opcodes = 0;
++	sh4_code_size = 0;
++	pBranchBlock = pNextBlock = 0;
++	code = 0;
++	has_jcond = false;
++	BranchBlock = NullAddress;
++	NextBlock = NullAddress;
++	BlockType = BET_SCL_Intr;
++	has_fpu_op = false;
++	temp_block = false;
++	vaddr = rpc;
++	addr = vaddr;
++	fpu_cfg = rfpu_cfg;
++	oplist.clear();
++	try {
++		if (!dec_DecodeBlock(this, SH4_TIMESLICE / 2))
++			return false;
++	}
++	catch (...) {
++		// not code (data after an unconditional branch, a path never taken): just don't compile it ahead
++		return false;
++	}
++	SetProtectedFlags();
++	AnalyseBlock(this);
++	return true;
++}
++
+ //Called to compile code @pc
+ static DynarecCodeEntryPtr compilePC(u32 blockcheck_failures)
+ {
+@@ -363,6 +395,10 @@ void Sh4Recompiler::Init()
+ 	verify(CodeCache != nullptr);
+ 
+ 	TempCodeCache = CodeCache + CODE_SIZE;
++#ifdef __EMSCRIPTEN__
++	extern void recwasm_register();
++	recwasm_register();
++#endif
+ 	sh4Dynarec->init(*getContext(), codeBuffer);
+ 	bm_ResetCache();
+ }
+diff --git a/core/rec-wasm/rec_wasm.cpp b/core/rec-wasm/rec_wasm.cpp
+new file mode 100644
+index 0000000..7bd3af4
+--- /dev/null
++++ b/core/rec-wasm/rec_wasm.cpp
+@@ -0,0 +1,1791 @@
++/*
++	SH4 dynarec for WebAssembly (Recore).
++
++	Each SH4 block becomes a small WebAssembly module with one function, compiled synchronously and put
++	into the main module's function table, so the block manager, the FPCB table and the C main loop
++	call it through an ordinary function pointer (its table index). While the timeslice lasts, a block
++	tail-calls the next one through the FPCB table (WebAssembly tail calls, when the browser has them).
++
++	Within a block, the 32-bit SH4 registers it uses live in WebAssembly locals (floats as their bits):
++	they are loaded on first use and written back to Sh4Context at the block's exits and before any call
++	that can see Sh4Context. 64-bit and vector operands are used in memory, flushing and invalidating
++	the cached registers they cover. Main RAM is read and written inline (writes to write-locked pages,
++	which hold compiled code or textures, go through the memory handlers); other memory goes through the
++	current ReadMem/WriteMem handlers. The shil ops WebAssembly does well are native, the others call
++	their canonical C implementation through call_indirect.
++
++	WebAssembly memory cannot be write-protected: page locks are a bitmap (see wasm_vmem.cpp) checked by
++	every RAM writer, and every block also checks its SH4 code on entry and discards itself when the code
++	changed (self-modifying code, overlays loaded by DMA).
++*/
++#include "build.h"
++
++#if FEAT_SHREC == DYNAREC_JIT && defined(__EMSCRIPTEN__)
++#include <emscripten.h>
++
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++#include "types.h"
++#include "hw/sh4/sh4_opcode_list.h"
++#include "hw/sh4/dyna/ngen.h"
++#include "hw/sh4/sh4_core.h"
++#include "hw/sh4/sh4_interrupts.h"
++#include "hw/sh4/sh4_mem.h"
++#include "hw/sh4/modules/mmu.h"
++#include "hw/sh4/sh4_interpreter.h"
++#include "hw/sh4/sh4_rom.h"
++#include "emscripten/wasm_vmem.h"
++
++// Installs a region module exporting f0..f<count-1>; writes their table indexes to out.
++EM_JS(void, recwasm_install_region, (const void *code, u32 size, u32 count, int *out), {
++	var table = wasmExports['__indirect_function_table'];
++	var bytes = HEAPU8.slice(code, code + size);
++	if (Module.recwasmDump && Module.recwasmDump.length < 64) Module.recwasmDump.push(bytes);
++	var instance = new WebAssembly.Instance(new WebAssembly.Module(bytes), { e: { m: wasmMemory, t: table } });
++	var free = Module.recwasmFree || (Module.recwasmFree = []);
++	var heap = new Int32Array(wasmMemory.buffer);
++	for (var i = 0; i < count; i++) {
++		var index = free.length ? free.pop() : table.grow(1);
++		table.set(index, instance.exports['f' + i]);
++		heap[(out >> 2) + i] = index;
++	}
++});
++
++EM_JS(void, recwasm_release, (int index), {
++	wasmExports['__indirect_function_table'].set(index, null);
++	(Module.recwasmFree || (Module.recwasmFree = [])).push(index);
++});
++
++// Dev switches (Module.recwasmFlags, Module.recwasmNoNative = [shop numbers]), read at init:
++// bit 0 no native ops, bit 1 no inline RAM reads, bit 2 no inline RAM writes, bits 3-6 no inline RAM
++// writes of 1, 2, 4, 8 bytes, bit 7 no block chaining, bit 8 check every block (not only unprotected ones),
++// bit 9 count block runs, bit 10 no register cache
++EM_JS(u32, recwasm_flags, (), { return Module.recwasmFlags | 0; });
++EM_JS(int, recwasm_no_native, (int op), { return (Module.recwasmNoNative || []).indexOf(op) >= 0 ? 1 : 0; });
++// WebAssembly tail calls (Chrome 112, Firefox 121, Safari 18.2): blocks chain to the next block
++EM_JS(int, recwasm_has_tail_calls, (), {
++	try {
++		// (type (func)) (table 0 funcref) (func (type 0) i32.const 0 return_call_indirect (type 0))
++		return new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,4,4,1,112,0,0,
++			10,9,1,7,0,65,0,19,0,0,11])) ? 1 : 0;
++	} catch (e) {
++		return 0;
++	}
++});
++
++namespace {
++
++u32 devFlags;
++u32 blockRuns;
++u32 slowReads;
++u32 slowWrites;
++u32 sqWrites;
++u32 indirectByType[8];
++u32 blocksCompiled;
++u32 wasmBytes;
++bool noNative[shop_max];
++bool tailCalls;
++
++// WebAssembly binary encoding
++enum : u8 {
++	OP_BLOCK = 0x02, OP_LOOP = 0x03, OP_IF = 0x04, OP_BR = 0x0C, OP_ELSE = 0x05, OP_END = 0x0B, OP_BR_IF = 0x0D, OP_RETURN = 0x0F,
++	OP_CALL_INDIRECT = 0x11, OP_RETURN_CALL = 0x12, OP_RETURN_CALL_INDIRECT = 0x13, OP_DROP = 0x1A, OP_SELECT = 0x1B,
++	OP_LOCAL_GET = 0x20, OP_LOCAL_SET = 0x21, OP_LOCAL_TEE = 0x22,
++	OP_I32_LOAD = 0x28, OP_I64_LOAD = 0x29, OP_F32_LOAD = 0x2A,
++	OP_I32_LOAD8_S = 0x2C, OP_I32_LOAD16_S = 0x2E,
++	OP_I32_STORE = 0x36, OP_I64_STORE = 0x37, OP_F32_STORE = 0x38, OP_I32_STORE8 = 0x3A, OP_I32_STORE16 = 0x3B,
++	OP_I32_CONST = 0x41, OP_I64_CONST = 0x42, OP_F32_CONST = 0x43,
++	OP_I32_EQZ = 0x45, OP_I32_EQ = 0x46, OP_I32_NE = 0x47,
++	OP_I32_LT_S = 0x48, OP_I32_LT_U = 0x49, OP_I32_GT_S = 0x4A, OP_I32_GT_U = 0x4B, OP_I32_GE_S = 0x4E, OP_I32_GE_U = 0x4F,
++	OP_I64_NE = 0x52,
++	OP_F32_EQ = 0x5B, OP_F32_NE = 0x5C, OP_F32_GT = 0x5E,
++	OP_I32_ADD = 0x6A, OP_I32_SUB = 0x6B, OP_I32_MUL = 0x6C, OP_I32_AND = 0x71, OP_I32_OR = 0x72, OP_I32_XOR = 0x73,
++	OP_I32_SHL = 0x74, OP_I32_SHR_S = 0x75, OP_I32_SHR_U = 0x76, OP_I32_ROTR = 0x78,
++	OP_I64_ADD = 0x7C, OP_I64_SUB = 0x7D, OP_I64_MUL = 0x7E, OP_I64_AND = 0x83,
++	OP_I64_OR = 0x84, OP_I64_XOR = 0x85, OP_I64_SHR_U = 0x88,
++	OP_F32_ABS = 0x8B, OP_F32_NEG = 0x8C, OP_F32_SQRT = 0x91, OP_F32_ADD = 0x92, OP_F32_SUB = 0x93, OP_F32_MUL = 0x94, OP_F32_DIV = 0x95,
++	OP_F64_ADD = 0xA0, OP_F64_MUL = 0xA2,
++	OP_I32_WRAP_I64 = 0xA7, OP_I64_EXTEND_I32_S = 0xAC, OP_I64_EXTEND_I32_U = 0xAD,
++	OP_F32_CONVERT_I32_S = 0xB2, OP_F32_DEMOTE_F64 = 0xB6, OP_F64_PROMOTE_F32 = 0xBB,
++	OP_I32_REINTERPRET_F32 = 0xBC, OP_F32_REINTERPRET_I32 = 0xBE,
++	OP_I32_EXTEND8_S = 0xC0, OP_I32_EXTEND16_S = 0xC1,
++	OP_PREFIX_FC = 0xFC,
++};
++enum : u8 { T_I32 = 0x7F, T_I64 = 0x7E, T_F32 = 0x7D, T_F64 = 0x7C, T_VOID = 0x40 };
++
++struct ByteWriter
++{
++	std::vector<u8> b;
++	void u8_(u8 v) { b.push_back(v); }
++	void uleb(u32 v) {
++		do {
++			u8 byte = v & 0x7f;
++			v >>= 7;
++			if (v)
++				byte |= 0x80;
++			b.push_back(byte);
++		} while (v);
++	}
++	void sleb(s64 v) {
++		bool more = true;
++		while (more) {
++			u8 byte = v & 0x7f;
++			v >>= 7;
++			if ((v == 0 && !(byte & 0x40)) || (v == -1 && (byte & 0x40)))
++				more = false;
++			else
++				byte |= 0x80;
++			b.push_back(byte);
++		}
++	}
++	void str(const char *s) {
++		size_t n = strlen(s);
++		uleb((u32)n);
++		b.insert(b.end(), s, s + n);
++	}
++	void bytes(const std::vector<u8>& v) { b.insert(b.end(), v.begin(), v.end()); }
++	void section(u8 id, const ByteWriter& body) {
++		u8_(id);
++		uleb((u32)body.b.size());
++		bytes(body.b);
++	}
++};
++
++// A function signature: params then results
++struct Sig
++{
++	std::vector<u8> params;
++	std::vector<u8> results;
++	std::string key() const { return std::string(params.begin(), params.end()) + "|" + std::string(results.begin(), results.end()); }
++};
++
++// Local layout of a block function
++constexpr u32 L_A = 0;		// i32 temporaries: address
++constexpr u32 L_V = 1;		// value
++constexpr u32 L_T = 2;
++constexpr u32 L_T2 = 3;
++constexpr u32 L_S = 4;		// spill
++constexpr u32 N_TEMP_I32 = 5;
++constexpr u32 N_CACHE = 40;	// cached SH4 registers
++constexpr u32 L_CACHE0 = N_TEMP_I32;
++constexpr u32 N_I32 = N_TEMP_I32 + N_CACHE;
++constexpr u32 L_I64 = N_I32;	// 2 i64
++constexpr u32 L_I64B = N_I32 + 1;
++constexpr u32 L_F32 = N_I32 + 2;	// 4 f32
++
++// The function types of a module, shared by its functions; type 0 is the block function
++struct ModuleTypes
++{
++	std::vector<Sig> types;
++	std::unordered_map<std::string, u32> index;
++
++	ModuleTypes() {
++		add({}, {});
++	}
++
++	u32 add(std::vector<u8> params, std::vector<u8> results)
++	{
++		Sig s { params, results };
++		auto it = index.find(s.key());
++		if (it != index.end())
++			return it->second;
++		u32 idx = (u32)types.size();
++		types.push_back(s);
++		index[s.key()] = idx;
++		return idx;
++	}
++};
++
++// The code of one block function
++class BlockEmitter
++{
++public:
++	ByteWriter code;
++	ModuleTypes *types;
++
++	explicit BlockEmitter(ModuleTypes *types) : types(types) {}
++
++	u32 type(std::vector<u8> params, std::vector<u8> results) {
++		return types->add(params, results);
++	}
++
++	void op(u8 o) { code.u8_(o); }
++	void i32Const(u32 v) { op(OP_I32_CONST); code.sleb((s32)v); }
++	void i64Const(u64 v) { op(OP_I64_CONST); code.sleb((s64)v); }
++	void f32Const(f32 v) { op(OP_F32_CONST); u32 bits; memcpy(&bits, &v, 4); for (int i = 0; i < 4; i++) code.u8_((bits >> (i * 8)) & 0xff); }
++	void memarg(u32 align, u32 offset) { code.uleb(align); code.uleb(offset); }
++	// loads/stores at an absolute address: the base operand is 0 and the address is the offset
++	void loadI32Abs(const void *p) { i32Const(0); op(OP_I32_LOAD); memarg(2, (u32)(uintptr_t)p); }
++	void loadI64Abs(const void *p) { i32Const(0); op(OP_I64_LOAD); memarg(3, (u32)(uintptr_t)p); }
++	void loadF32Abs(const void *p) { i32Const(0); op(OP_F32_LOAD); memarg(2, (u32)(uintptr_t)p); }
++	void storeI32Abs(const void *p) { op(OP_I32_STORE); memarg(2, (u32)(uintptr_t)p); }
++	void storeI64Abs(const void *p) { op(OP_I64_STORE); memarg(3, (u32)(uintptr_t)p); }
++	void storeF32Abs(const void *p) { op(OP_F32_STORE); memarg(2, (u32)(uintptr_t)p); }
++	void localGet(u32 i) { op(OP_LOCAL_GET); code.uleb(i); }
++	void localSet(u32 i) { op(OP_LOCAL_SET); code.uleb(i); }
++	void localTee(u32 i) { op(OP_LOCAL_TEE); code.uleb(i); }
++	void ifVoid() { op(OP_IF); op(T_VOID); }
++	void ifResult(u8 t) { op(OP_IF); op(t); }
++	void callIndirect(u32 typeIdx) { op(OP_CALL_INDIRECT); code.uleb(typeIdx); code.u8_(0); }
++	// calls a C function by its pointer (table index), arguments already pushed
++	void callFn(const void *fn, u32 typeIdx) { i32Const((u32)(uintptr_t)fn); callIndirect(typeIdx); }
++
++	// the function body: locals then code
++	void body(ByteWriter& out) const
++	{
++		ByteWriter b;
++		b.uleb(3);			// local groups
++		b.uleb(N_I32); b.u8_(T_I32);
++		b.uleb(2); b.u8_(T_I64);
++		b.uleb(4); b.u8_(T_F32);
++		b.bytes(code.b);
++		b.u8_(OP_END);
++		out.uleb((u32)b.b.size());
++		out.bytes(b.b);
++	}
++};
++
++// A module of block functions f0..fN-1 importing the main module's memory and function table
++std::vector<u8> buildModule(const ModuleTypes& types, const std::vector<BlockEmitter>& functions)
++{
++	ByteWriter m;
++	const u8 header[] = { 0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00 };
++	m.b.assign(header, header + sizeof(header));
++
++	ByteWriter typeSec;
++	typeSec.uleb((u32)types.types.size());
++	for (const Sig& s : types.types)
++	{
++		typeSec.u8_(0x60);
++		typeSec.uleb((u32)s.params.size());
++		for (u8 t : s.params) typeSec.u8_(t);
++		typeSec.uleb((u32)s.results.size());
++		for (u8 t : s.results) typeSec.u8_(t);
++	}
++	m.section(1, typeSec);
++
++	ByteWriter importSec;
++	importSec.uleb(2);
++	importSec.str("e"); importSec.str("m");
++	importSec.u8_(0x02);		// memory
++#ifdef __EMSCRIPTEN_SHARED_MEMORY__
++	importSec.u8_(0x03); importSec.uleb(0); importSec.uleb(65536);	// shared, min 0, max 4 GiB
++#else
++	importSec.u8_(0x00); importSec.uleb(0);	// min 0
++#endif
++	importSec.str("e"); importSec.str("t");
++	importSec.u8_(0x01); importSec.u8_(0x70);	// table of funcref
++	importSec.u8_(0x00); importSec.uleb(0);
++	m.section(2, importSec);
++
++	ByteWriter funcSec;
++	funcSec.uleb((u32)functions.size());
++	for (size_t i = 0; i < functions.size(); i++)
++		funcSec.uleb(0);
++	m.section(3, funcSec);
++
++	ByteWriter exportSec;
++	exportSec.uleb((u32)functions.size());
++	for (size_t i = 0; i < functions.size(); i++)
++	{
++		std::string name = "f" + std::to_string(i);
++		exportSec.str(name.c_str());
++		exportSec.u8_(0x00);
++		exportSec.uleb((u32)i);
++	}
++	m.section(7, exportSec);
++
++	ByteWriter codeSec;
++	codeSec.uleb((u32)functions.size());
++	for (const BlockEmitter& f : functions)
++		f.body(codeSec);
++	m.section(10, codeSec);
++	return m.b;
++}
++
++// The SH4 registers of the block being compiled that live in locals
++class RegCache
++{
++public:
++	void reset(BlockEmitter *e, bool enabled) {
++		em = e;
++		this->enabled = enabled;
++		entries.clear();
++	}
++
++	// pushes the 32-bit register at addr
++	void get(const void *addr)
++	{
++		u32 a = (u32)(uintptr_t)addr;
++		Entry *entry = find(a);
++		if (entry != nullptr)
++		{
++			em->localGet(entry->local);
++			return;
++		}
++		em->loadI32Abs(addr);
++		if (enabled && entries.size() < N_CACHE)
++		{
++			u32 local = L_CACHE0 + (u32)entries.size();
++			entries.push_back({ a, local, false });
++			em->localTee(local);
++		}
++	}
++
++	// sets the 32-bit register at addr to the i32 on the stack
++	void set(const void *addr)
++	{
++		u32 a = (u32)(uintptr_t)addr;
++		Entry *entry = find(a);
++		if (entry == nullptr && enabled && entries.size() < N_CACHE)
++		{
++			entries.push_back({ a, L_CACHE0 + (u32)entries.size(), false });
++			entry = &entries.back();
++		}
++		if (entry != nullptr)
++		{
++			em->localSet(entry->local);
++			entry->dirty = true;
++			return;
++		}
++		em->localSet(L_S);
++		em->i32Const(0);
++		em->localGet(L_S);
++		em->storeI32Abs(addr);
++	}
++
++	// writes the dirty registers back; markClean only when this code runs on every path
++	void writeBack(bool markClean, u32 from = 0, u32 to = 0xffffffff)
++	{
++		for (Entry& entry : entries)
++		{
++			if (!entry.dirty || entry.addr < from || entry.addr >= to)
++				continue;
++			em->i32Const(0);
++			em->localGet(entry.local);
++			em->op(OP_I32_STORE); em->memarg(2, entry.addr);
++			if (markClean)
++				entry.dirty = false;
++		}
++	}
++
++	// forgets the registers in [from, to) (their memory was written): they are reloaded on next use
++	void invalidate(u32 from = 0, u32 to = 0xffffffff)
++	{
++		// locals are never reused within a block: just unmap the entries (dirty ones must be clean)
++		for (Entry& entry : entries)
++			if (entry.addr >= from && entry.addr < to)
++			{
++				verify(!entry.dirty);
++				entry.addr = 0;
++			}
++	}
++
++	void flushRange(const void *p, u32 bytes) {
++		writeBack(true, (u32)(uintptr_t)p, (u32)(uintptr_t)p + bytes);
++	}
++	void invalidateRange(const void *p, u32 bytes) {
++		invalidate((u32)(uintptr_t)p, (u32)(uintptr_t)p + bytes);
++	}
++
++private:
++	struct Entry {
++		u32 addr;
++		u32 local;
++		bool dirty;
++	};
++	Entry *find(u32 a) {
++		if (!enabled || a == 0)
++			return nullptr;
++		for (Entry& entry : entries)
++			if (entry.addr == a)
++				return &entry;
++		return nullptr;
++	}
++
++	BlockEmitter *em = nullptr;
++	bool enabled = false;
++	std::vector<Entry> entries;
++};
++
++struct CanonArg
++{
++	CanonicalParamType type;
++	const shil_param *prm;
++};
++
++// Liveness cells: a direct call from another block of the same module checks that its target is still
++// the block it was compiled against (cells and ids are never reused for a live block)
++constexpr u32 N_CELLS = 1 << 17;
++u32 liveCells[N_CELLS];
++std::vector<u32> freeCells;
++u32 nextCell = 1;
++u32 nextBlockId = 1;
++
++class WasmBlock : public RuntimeBlockInfo
++{
++public:
++	int tableIndex = -1;
++	u32 cell = 0;
++	u32 id = 0;
++
++	void makeLive()
++	{
++		if (freeCells.empty() && nextCell >= N_CELLS)
++			return;
++		cell = freeCells.empty() ? nextCell++ : freeCells.back();
++		if (!freeCells.empty() && cell == freeCells.back())
++			freeCells.pop_back();
++		id = nextBlockId++;
++		if (id == 0)
++			id = nextBlockId++;
++		liveCells[cell] = id;
++	}
++
++	void Discarded() override {
++		if (cell != 0)
++			liveCells[cell] = 0;
++	}
++
++	~WasmBlock() override {
++		if (tableIndex > 0)
++			recwasm_release(tableIndex);
++		if (cell != 0)
++		{
++			liveCells[cell] = 0;
++			freeCells.push_back(cell);
++		}
++	}
++};
++
++// A block whose SH4 code changed since it was compiled: drop it, the main loop compiles it again
++void DYNACALL blockCheckFail(u32 addr)
++{
++	RuntimeBlockInfoPtr block = bm_GetBlock(addr);
++	if (block)
++		bm_DiscardBlock(block.get());
++}
++
++class WasmDynarec : public Sh4Dynarec
++{
++public:
++	WasmDynarec() {
++		sh4Dynarec = this;
++	}
++
++	void init(Sh4Context& ctx, Sh4CodeBuffer& buffer) override
++	{
++		sh4ctx = &ctx;
++		codeBuffer = &buffer;
++		devFlags = recwasm_flags();
++		tailCalls = recwasm_has_tail_calls() && !(devFlags & 0x80);
++		for (int i = 0; i < shop_max; i++)
++			noNative[i] = recwasm_no_native(i);
++		NOTICE_LOG(DYNAREC, "rec-wasm: block chaining %s, dev flags %x", tailCalls ? "on" : "off", devFlags);
++	}
++
++	RuntimeBlockInfo *allocateBlock() override {
++		return new WasmBlock();
++	}
++
++	void compile(RuntimeBlockInfo *block, bool smc_checks, bool optimise) override
++	{
++		// the block and, ahead of time, the blocks it statically leads to: one module, direct calls
++		std::vector<RuntimeBlockInfo *> region { block };
++		std::vector<bool> checks { smc_checks };
++		if (tailCalls && !mmu_enabled() && !block->temp_block && !(devFlags & 0x1000))
++			discoverRegion(region, checks);
++
++		regionIndex.clear();
++		for (size_t i = 0; i < region.size(); i++)
++		{
++			static_cast<WasmBlock *>(region[i])->makeLive();
++			regionIndex[region[i]->vaddr] = (u32)i;
++		}
++		regionBlocks = &region;
++
++		ModuleTypes types;
++		std::vector<BlockEmitter> functions;
++		functions.reserve(region.size());
++		for (size_t i = 0; i < region.size(); i++)
++		{
++			functions.emplace_back(&types);
++			compileBlock(region[i], checks[i], functions.back());
++		}
++		std::vector<u8> bytes = buildModule(types, functions);
++		std::vector<int> indexes(region.size());
++		recwasm_install_region(bytes.data(), (u32)bytes.size(), (u32)region.size(), indexes.data());
++		blocksCompiled += (u32)region.size();
++		wasmBytes += (u32)bytes.size();
++		regionBlocks = nullptr;
++
++		for (size_t i = 0; i < region.size(); i++)
++		{
++			RuntimeBlockInfo *b = region[i];
++			verify(indexes[i] > 0);
++			static_cast<WasmBlock *>(b)->tableIndex = indexes[i];
++			b->code = (DynarecCodeEntryPtr)(uintptr_t)indexes[i];
++			// one table slot: block code "addresses" never overlap
++			b->host_code_size = 1;
++			b->host_opcodes = (u32)b->oplist.size();
++			// the code buffer has no bytes, but its free space caps how much is compiled before a reset
++			codeBuffer->advance(std::min<u32>((u32)(bytes.size() / region.size()), codeBuffer->getFreeSpace()));
++			// the driver adds the first block
++			if (i > 0)
++				bm_AddBlock(b);
++		}
++	}
++
++	// Ahead-of-time successors: static branch targets and fall-throughs not compiled yet, decoded with
++	// the same FPU mode (only from blocks that keep it), within a budget
++	void discoverRegion(std::vector<RuntimeBlockInfo *>& region, std::vector<bool>& checks)
++	{
++		constexpr size_t MAX_BLOCKS = 32;
++		constexpr size_t MAX_OPS = 1500;
++		size_t ops = region[0]->oplist.size();
++		for (size_t i = 0; i < region.size() && region.size() < MAX_BLOCKS && ops < MAX_OPS; i++)
++		{
++			RuntimeBlockInfo *b = region[i];
++			if (!keepsFpuMode(b))
++				continue;
++			u32 targets[2];
++			int n = 0;
++			switch (b->BlockType)
++			{
++			case BET_StaticJump:
++				targets[n++] = b->BranchBlock;
++				break;
++			case BET_StaticCall:
++			case BET_Cond_0:
++			case BET_Cond_1:
++				targets[n++] = b->BranchBlock;
++				targets[n++] = b->NextBlock;
++				break;
++			case BET_DynamicCall:
++				targets[n++] = b->NextBlock;
++				break;
++			default:
++				break;
++			}
++			for (int t = 0; t < n && region.size() < MAX_BLOCKS; t++)
++			{
++				const u32 pc = targets[t];
++				if (pc == NullAddress || (pc & 1) || !IsOnRam(pc))
++					continue;
++				bool known = false;
++				for (RuntimeBlockInfo *r : region)
++					known = known || r->vaddr == pc;
++				if (known || bm_GetCodeByVAddr(pc) != ngen_FailedToFindBlock)
++					continue;
++				RuntimeBlockInfo *nb = allocateBlock();
++				if (!nb->SetupSpeculative(pc, b->fpu_cfg))
++				{
++					delete nb;
++					continue;
++				}
++				region.push_back(nb);
++				checks.push_back(!nb->read_only);
++				ops += nb->oplist.size();
++			}
++		}
++	}
++
++	// whether the code after the block runs in the FPU mode the block was decoded with
++	static bool keepsFpuMode(RuntimeBlockInfo *b)
++	{
++		if (b->BlockType == BET_StaticIntr || b->BlockType == BET_DynamicIntr)
++			return false;
++		for (const shil_opcode& op : b->oplist)
++		{
++			if (op.op == shop_sync_fpscr || op.op == shop_frswap)
++				return false;
++			if ((op.rd.is_reg() && (op.rd._reg == reg_fpscr || op.rd._reg == reg_old_fpscr))
++					|| (op.rd2.is_reg() && (op.rd2._reg == reg_fpscr || op.rd2._reg == reg_old_fpscr)))
++				return false;
++		}
++		return true;
++	}
++
++	void compileBlock(RuntimeBlockInfo *block, bool smc_checks, BlockEmitter& e)
++	{
++		em = &e;
++		Sh4Context& ctx = *sh4ctx;
++		// registers are only cached when nothing can throw out of the middle of the block
++		regs.reset(&e, !mmu_enabled() && !(devFlags & 0x400));
++
++		// Like the native dynarecs, only blocks that are not write-protected check their code: writes to
++		// protected pages (every RAM writer checks the page locks) discard the blocks on them.
++		// Dev bit 8 checks every block.
++		if ((devFlags & 0x100) || smc_checks || mmu_enabled())
++			checkBlock(block);
++		if (devFlags & 0x200)
++		{
++			e.i32Const(0);
++			e.loadI32Abs(&blockRuns);
++			e.i32Const(1);
++			e.op(OP_I32_ADD);
++			e.storeI32Abs(&blockRuns);
++		}
++
++		// A block that branches to itself loops in place while the timeslice lasts
++		selfLoop = !mmu_enabled() && !(devFlags & 0x800)
++				&& (((block->BlockType == BET_Cond_0 || block->BlockType == BET_Cond_1)
++						&& (block->BranchBlock == block->vaddr || block->NextBlock == block->vaddr))
++					|| (block->BlockType == BET_StaticJump && block->BranchBlock == block->vaddr));
++		if (selfLoop)
++		{
++			e.op(OP_LOOP);
++			e.op(T_VOID);
++		}
++
++		// cycle_counter -= guest_cycles
++		e.i32Const(0);
++		e.loadI32Abs(&ctx.cycle_counter);
++		e.i32Const(block->guest_cycles);
++		e.op(OP_I32_SUB);
++		e.storeI32Abs(&ctx.cycle_counter);
++
++		for (shil_opcode& op : block->oplist)
++		{
++			switch (op.op)
++			{
++			case shop_mov32:
++				getI(op.rs1);
++				setI(op.rd);
++				break;
++
++			case shop_mov64:
++				// operands in memory: write the cached source and destination registers back first
++				regs.flushRange(op.rs1.reg_ptr(ctx), 8);
++				regs.flushRange(op.rd.reg_ptr(ctx), 8);
++				e.i32Const(0);
++				e.loadI64Abs(op.rs1.reg_ptr(ctx));
++				e.storeI64Abs(op.rd.reg_ptr(ctx));
++				regs.invalidateRange(op.rd.reg_ptr(ctx), 8);
++				break;
++
++			case shop_jcond:
++			case shop_jdyn:
++				if (op.rs1.is_imm() && op.rs2.is_imm())
++					e.i32Const(op.rs1._imm + op.rs2._imm);
++				else
++				{
++					getI(op.rs1);
++					if (op.rs2.is_imm())
++					{
++						e.i32Const(op.rs2._imm);
++						e.op(OP_I32_ADD);
++					}
++				}
++				setI(op.rd);
++				break;
++
++			case shop_ifb:
++				// the interpreter handler sees and changes Sh4Context
++				regs.writeBack(true);
++				if (op.rs1._imm)
++				{
++					e.i32Const(0);
++					e.i32Const(op.rs2._imm);
++					e.storeI32Abs(&ctx.pc);
++				}
++				if (mmu_enabled())
++				{
++					// pc for exceptions
++					e.i32Const(0);
++					e.i32Const(block->vaddr + op.guest_offs - (op.delay_slot ? 1 : 0) + 2);
++					e.storeI32Abs(&ctx.pc);
++				}
++				e.i32Const((u32)(uintptr_t)&ctx);
++				e.i32Const(op.rs3._imm);
++				e.callFn((const void *)OpDesc[op.rs3._imm]->oph, e.type({ T_I32, T_I32 }, {}));
++				regs.invalidate();
++				break;
++
++			case shop_readm:
++				genRead(block, op);
++				break;
++
++			case shop_writem:
++				genWrite(block, op);
++				break;
++
++			default:
++				if (genNative(op))
++					break;
++				canonArgs.clear();
++				canonRets.clear();
++				canonFn = nullptr;
++				shil_chf[op.op](&op);
++				break;
++			}
++		}
++
++		regs.writeBack(true);
++		genBlockEnd(block);
++		em = nullptr;
++	}
++
++	void mainloop(void *) override
++	{
++		Sh4Context& ctx = *sh4ctx;
++		while (ctx.CpuRunning)
++		{
++			try {
++				do {
++					do {
++						bm_GetCodeByVAddr(ctx.pc)();
++					} while (ctx.cycle_counter > 0);
++					ctx.cycle_counter += SH4_TIMESLICE;
++					UpdateSystem_INTC();
++				} while (ctx.CpuRunning);
++			} catch (const SH4ThrownException& ex) {
++				Do_Exception(ex.epc, ex.expEvn);
++			}
++		}
++	}
++
++	void handleException(host_context_t& context) override {
++		die("no host exceptions on WebAssembly");
++	}
++
++	bool rewrite(host_context_t& context, void *faultAddress) override {
++		return false;
++	}
++
++	void canonStart(const shil_opcode *op) override {
++		canonArgs.clear();
++		canonRets.clear();
++		canonFn = nullptr;
++	}
++
++	void canonParam(const shil_opcode *op, const shil_param *param, CanonicalParamType paramType) override
++	{
++		switch (paramType)
++		{
++		case CPT_u32:
++		case CPT_f32:
++		case CPT_ptr:
++		case CPT_sh4ctx:
++			canonArgs.push_back({ paramType, param });
++			break;
++		default:
++			canonRets.push_back({ paramType, param });
++			break;
++		}
++	}
++
++	void canonCall(const shil_opcode *op, void *function) override {
++		canonFn = function;
++	}
++
++	void canonFinish(const shil_opcode *op) override
++	{
++		BlockEmitter& e = *em;
++		Sh4Context& ctx = *sh4ctx;
++		verify(canonFn != nullptr);
++		// the C arguments are the parameters in reverse order (as in the x64 dynarec)
++		std::vector<u8> params;
++		for (size_t i = canonArgs.size(); i-- > 0;)
++			params.push_back(canonArgs[i].type == CPT_f32 ? T_F32 : T_I32);
++		std::vector<u8> results;
++		bool u64rv = false, f32rv = false, u32rv = false;
++		for (const CanonArg& r : canonRets)
++		{
++			if (r.type == CPT_u64rvL || r.type == CPT_u64rvH)
++				u64rv = true;
++			else if (r.type == CPT_f32rv)
++				f32rv = true;
++			else if (r.type == CPT_u32rv)
++				u32rv = true;
++		}
++		if (u64rv)
++			results.push_back(T_I64);
++		else if (f32rv)
++			results.push_back(T_F32);
++		else if (u32rv)
++			results.push_back(T_I32);
++
++		// a canonical implementation may read or write Sh4Context (pointer arguments, globals)
++		regs.writeBack(true);
++		for (size_t i = canonArgs.size(); i-- > 0;)
++		{
++			const shil_param& prm = *canonArgs[i].prm;
++			switch (canonArgs[i].type)
++			{
++			case CPT_u32:
++				getI(prm);
++				break;
++			case CPT_f32:
++				getF(prm);
++				break;
++			case CPT_ptr:
++				e.i32Const((u32)(uintptr_t)prm.reg_ptr(ctx));
++				break;
++			case CPT_sh4ctx:
++				e.i32Const((u32)(uintptr_t)&ctx);
++				break;
++			default:
++				break;
++			}
++		}
++		e.callFn(canonFn, e.type(params, results));
++		regs.invalidate();
++
++		if (u64rv)
++		{
++			e.localSet(L_I64);
++			for (const CanonArg& r : canonRets)
++			{
++				e.localGet(L_I64);
++				if (r.type == CPT_u64rvH)
++				{
++					e.i64Const(32);
++					e.op(OP_I64_SHR_U);
++				}
++				e.op(OP_I32_WRAP_I64);
++				setI(*r.prm);
++			}
++		}
++		else if (f32rv)
++			setF(*canonRets[0].prm);
++		else if (u32rv)
++			setI(*canonRets[0].prm);
++	}
++
++private:
++	// pushes a 32-bit parameter as i32 (immediate or register)
++	void getI(const shil_param& prm)
++	{
++		if (prm.is_imm())
++			em->i32Const(prm._imm);
++		else
++		{
++			verify(prm.is_r32());
++			regs.get(prm.reg_ptr(*sh4ctx));
++		}
++	}
++
++	// pushes a 32-bit parameter as f32
++	void getF(const shil_param& prm)
++	{
++		getI(prm);
++		em->op(OP_F32_REINTERPRET_I32);
++	}
++
++	// sets a 32-bit register to the i32 on the stack
++	void setI(const shil_param& rd)
++	{
++		verify(rd.is_r32());
++		regs.set(rd.reg_ptr(*sh4ctx));
++	}
++
++	// sets a 32-bit register to the f32 on the stack
++	void setF(const shil_param& rd)
++	{
++		em->op(OP_I32_REINTERPRET_F32);
++		setI(rd);
++	}
++
++	void binI(const shil_opcode& op, u8 wop)
++	{
++		getI(op.rs1);
++		getI(op.rs2);
++		em->op(wop);
++		setI(op.rd);
++	}
++
++	void binF(const shil_opcode& op, u8 wop)
++	{
++		getF(op.rs1);
++		getF(op.rs2);
++		em->op(wop);
++		setF(op.rd);
++	}
++
++	// rd = low 32 bits, rd2 = high 32 bits (or its low bit) of the i64 on the stack
++	void setI64Split(const shil_opcode& op, bool highBitOnly)
++	{
++		BlockEmitter& e = *em;
++		e.localSet(L_I64);
++		e.localGet(L_I64);
++		e.op(OP_I32_WRAP_I64);
++		setI(op.rd);
++		e.localGet(L_I64);
++		e.i64Const(32);
++		e.op(OP_I64_SHR_U);
++		e.op(OP_I32_WRAP_I64);
++		if (highBitOnly)
++		{
++			e.i32Const(1);
++			e.op(OP_I32_AND);
++		}
++		setI(op.rd2);
++	}
++
++	void getU64(const shil_param& prm)
++	{
++		getI(prm);
++		em->op(OP_I64_EXTEND_I32_U);
++	}
++
++	// f64 dot product of 4 floats in memory at a and b (stride in floats for b), as innerProduct
++	void dot4(const u8 *a, const u8 *b, int strideB)
++	{
++		BlockEmitter& e = *em;
++		for (int i = 0; i < 4; i++)
++		{
++			e.loadF32Abs(a + i * 4);
++			e.op(OP_F64_PROMOTE_F32);
++			e.loadF32Abs(b + i * 4 * strideB);
++			e.op(OP_F64_PROMOTE_F32);
++			e.op(OP_F64_MUL);
++			if (i > 0)
++				e.op(OP_F64_ADD);
++		}
++		e.op(OP_F32_DEMOTE_F64);
++	}
++
++	bool genNative(const shil_opcode& op)
++	{
++		BlockEmitter& e = *em;
++		Sh4Context& ctx = *sh4ctx;
++		if ((devFlags & 1) || noNative[op.op])
++			return false;
++		switch (op.op)
++		{
++		case shop_and: binI(op, OP_I32_AND); return true;
++		case shop_or: binI(op, OP_I32_OR); return true;
++		case shop_xor: binI(op, OP_I32_XOR); return true;
++		case shop_add: binI(op, OP_I32_ADD); return true;
++		case shop_sub: binI(op, OP_I32_SUB); return true;
++		case shop_shl: binI(op, OP_I32_SHL); return true;
++		case shop_shr: binI(op, OP_I32_SHR_U); return true;
++		case shop_sar: binI(op, OP_I32_SHR_S); return true;
++		case shop_ror: binI(op, OP_I32_ROTR); return true;
++		case shop_mul_i32: binI(op, OP_I32_MUL); return true;
++		case shop_seteq: binI(op, OP_I32_EQ); return true;
++		case shop_setge: binI(op, OP_I32_GE_S); return true;
++		case shop_setgt: binI(op, OP_I32_GT_S); return true;
++		case shop_setae: binI(op, OP_I32_GE_U); return true;
++		case shop_setab: binI(op, OP_I32_GT_U); return true;
++
++		case shop_test:
++			getI(op.rs1);
++			getI(op.rs2);
++			e.op(OP_I32_AND);
++			e.op(OP_I32_EQZ);
++			setI(op.rd);
++			return true;
++
++		case shop_not:
++			getI(op.rs1);
++			e.i32Const(0xffffffff);
++			e.op(OP_I32_XOR);
++			setI(op.rd);
++			return true;
++
++		case shop_neg:
++			e.i32Const(0);
++			getI(op.rs1);
++			e.op(OP_I32_SUB);
++			setI(op.rd);
++			return true;
++
++		case shop_ext_s8:
++		case shop_ext_s16:
++			getI(op.rs1);
++			e.op(op.op == shop_ext_s8 ? OP_I32_EXTEND8_S : OP_I32_EXTEND16_S);
++			setI(op.rd);
++			return true;
++
++		case shop_mul_u16:
++		case shop_mul_s16:
++			getI(op.rs1);
++			if (op.op == shop_mul_u16) { e.i32Const(0xffff); e.op(OP_I32_AND); }
++			else e.op(OP_I32_EXTEND16_S);
++			getI(op.rs2);
++			if (op.op == shop_mul_u16) { e.i32Const(0xffff); e.op(OP_I32_AND); }
++			else e.op(OP_I32_EXTEND16_S);
++			e.op(OP_I32_MUL);
++			setI(op.rd);
++			return true;
++
++		case shop_mul_u64:
++		case shop_mul_s64:
++			getI(op.rs1);
++			e.op(op.op == shop_mul_u64 ? OP_I64_EXTEND_I32_U : OP_I64_EXTEND_I32_S);
++			getI(op.rs2);
++			e.op(op.op == shop_mul_u64 ? OP_I64_EXTEND_I32_U : OP_I64_EXTEND_I32_S);
++			e.op(OP_I64_MUL);
++			setI64Split(op, false);
++			return true;
++
++		case shop_adc:
++		case shop_sbc:
++			// (u64)r1 +/- r2 +/- C
++			getU64(op.rs1);
++			getU64(op.rs2);
++			e.op(op.op == shop_adc ? OP_I64_ADD : OP_I64_SUB);
++			getU64(op.rs3);
++			e.op(op.op == shop_adc ? OP_I64_ADD : OP_I64_SUB);
++			setI64Split(op, op.op == shop_sbc);
++			return true;
++
++		case shop_negc:
++			// -(u64)r1 - C
++			e.i64Const(0);
++			getU64(op.rs1);
++			e.op(OP_I64_SUB);
++			getU64(op.rs2);
++			e.op(OP_I64_SUB);
++			setI64Split(op, true);
++			return true;
++
++		case shop_rocl:
++			// rd = (r1 << 1) | r2, rd2 = r1 >> 31
++			getI(op.rs1);
++			e.localSet(L_T);
++			getI(op.rs2);
++			e.localSet(L_T2);
++			e.localGet(L_T); e.i32Const(1); e.op(OP_I32_SHL);
++			e.localGet(L_T2); e.op(OP_I32_OR);
++			setI(op.rd);
++			e.localGet(L_T); e.i32Const(31); e.op(OP_I32_SHR_U);
++			setI(op.rd2);
++			return true;
++
++		case shop_rocr:
++			// rd = (r1 >> 1) | (r2 << 31), rd2 = r1 & 1
++			getI(op.rs1);
++			e.localSet(L_T);
++			getI(op.rs2);
++			e.localSet(L_T2);
++			e.localGet(L_T); e.i32Const(1); e.op(OP_I32_SHR_U);
++			e.localGet(L_T2); e.i32Const(31); e.op(OP_I32_SHL);
++			e.op(OP_I32_OR);
++			setI(op.rd);
++			e.localGet(L_T); e.i32Const(1); e.op(OP_I32_AND);
++			setI(op.rd2);
++			return true;
++
++		case shop_swaplb:
++			// (r1 & 0xFFFF0000) | ((r1 & 0xFF) << 8) | ((r1 >> 8) & 0xFF)
++			getI(op.rs1);
++			e.localSet(L_T);
++			e.localGet(L_T); e.i32Const(0xffff0000); e.op(OP_I32_AND);
++			e.localGet(L_T); e.i32Const(0xff); e.op(OP_I32_AND); e.i32Const(8); e.op(OP_I32_SHL);
++			e.op(OP_I32_OR);
++			e.localGet(L_T); e.i32Const(8); e.op(OP_I32_SHR_U); e.i32Const(0xff); e.op(OP_I32_AND);
++			e.op(OP_I32_OR);
++			setI(op.rd);
++			return true;
++
++		case shop_xtrct:
++			// (r1 >> 16) | (r2 << 16)
++			getI(op.rs1); e.i32Const(16); e.op(OP_I32_SHR_U);
++			getI(op.rs2); e.i32Const(16); e.op(OP_I32_SHL);
++			e.op(OP_I32_OR);
++			setI(op.rd);
++			return true;
++
++		case shop_shld:
++		case shop_shad:
++		{
++			// r2 >= 0: r1 << (r2 & 31); else (r2 & 31) == 0 ? (0 or r1 >> 31) : r1 >> (32 - (r2 & 31))
++			const bool arith = op.op == shop_shad;
++			getI(op.rs1); e.localSet(L_T);
++			getI(op.rs2); e.localSet(L_T2);
++			// left shift
++			e.localGet(L_T); e.localGet(L_T2); e.op(OP_I32_SHL);
++			// right shift
++			e.localGet(L_T);
++			e.i32Const(32); e.localGet(L_T2); e.i32Const(31); e.op(OP_I32_AND); e.op(OP_I32_SUB);
++			e.op(arith ? OP_I32_SHR_S : OP_I32_SHR_U);
++			if (arith)
++			{
++				e.localGet(L_T); e.i32Const(31); e.op(OP_I32_SHR_S);
++			}
++			else
++				e.i32Const(0);
++			e.localGet(L_T2); e.i32Const(31); e.op(OP_I32_AND);
++			e.op(OP_SELECT);
++			// by the sign of r2
++			e.localGet(L_T2); e.i32Const(0); e.op(OP_I32_LT_S);
++			e.op(OP_I32_EQZ);
++			e.op(OP_SELECT);
++			setI(op.rd);
++			return true;
++		}
++
++		case shop_div1:
++		{
++			// one step of SH4 DIV1 (the canonical div1): a = rs1, b = rs2, T = rs3, Q and M in sr.status
++			// qxm = Q ^ M; Q = a >> 31; a = (a << 1) | T; a' = qxm ? a + b : a - b;
++			// Q ^= M ^ (qxm ? a' < a : a' > a); rd = a', rd2 = T = !(Q ^ M)
++			const void *status = &ctx.sr.status;
++			const u32 L_M = L_V;		// M (bit 0)
++			const u32 L_QXM = L_A;
++			getI(op.rs1);
++			e.localSet(L_T);			// a
++			regs.get(status);
++			e.localTee(L_T2);			// status
++			e.i32Const(9); e.op(OP_I32_SHR_U); e.i32Const(1); e.op(OP_I32_AND);
++			e.localSet(L_M);
++			e.localGet(L_T2); e.i32Const(8); e.op(OP_I32_SHR_U); e.i32Const(1); e.op(OP_I32_AND);
++			e.localGet(L_M); e.op(OP_I32_XOR);
++			e.localSet(L_QXM);
++			// status' Q (bit 8) starts as a >> 31
++			e.localGet(L_T2); e.i32Const(~(1u << 8)); e.op(OP_I32_AND);
++			e.localGet(L_T); e.i32Const(31); e.op(OP_I32_SHR_U); e.i32Const(8); e.op(OP_I32_SHL);
++			e.op(OP_I32_OR);
++			e.localSet(L_T2);
++			// a = (a << 1) | T
++			e.localGet(L_T); e.i32Const(1); e.op(OP_I32_SHL);
++			getI(op.rs3); e.op(OP_I32_OR);
++			e.localSet(L_T);
++			// a' (on the stack, kept in L_S)
++			e.localGet(L_T); getI(op.rs2); e.op(OP_I32_ADD);
++			e.localGet(L_T); getI(op.rs2); e.op(OP_I32_SUB);
++			e.localGet(L_QXM);
++			e.op(OP_SELECT);
++			e.localSet(L_S);
++			// carry = qxm ? a' < a : a' > a
++			e.localGet(L_S); e.localGet(L_T); e.op(OP_I32_LT_U);
++			e.localGet(L_S); e.localGet(L_T); e.op(OP_I32_GT_U);
++			e.localGet(L_QXM);
++			e.op(OP_SELECT);
++			// Q ^= M ^ carry
++			e.localGet(L_M); e.op(OP_I32_XOR);
++			e.i32Const(8); e.op(OP_I32_SHL);
++			e.localGet(L_T2); e.op(OP_I32_XOR);
++			e.localTee(L_T2);
++			regs.set(status);
++			// T = !(Q ^ M)
++			e.localGet(L_T2); e.i32Const(8); e.op(OP_I32_SHR_U); e.i32Const(1); e.op(OP_I32_AND);
++			e.localGet(L_M); e.op(OP_I32_XOR);
++			e.op(OP_I32_EQZ);
++			e.localGet(L_S);
++			setI(op.rd);
++			setI(op.rd2);
++			return true;
++		}
++
++		case shop_cvt_i2f_n:
++		case shop_cvt_i2f_z:
++			getI(op.rs1);
++			e.op(OP_F32_CONVERT_I32_S);
++			setF(op.rd);
++			return true;
++
++		case shop_cvt_f2i_t:
++			// truncate, saturating; NaN gives 0x80000000
++			getF(op.rs1);
++			e.localSet(L_F32);
++			e.i32Const(0x80000000);
++			e.localGet(L_F32);
++			e.op(OP_PREFIX_FC); e.code.uleb(0);	// i32.trunc_sat_f32_s
++			e.localGet(L_F32); e.localGet(L_F32); e.op(OP_F32_NE);	// NaN
++			e.op(OP_SELECT);
++			setI(op.rd);
++			return true;
++
++		case shop_fadd: binF(op, OP_F32_ADD); return true;
++		case shop_fsub: binF(op, OP_F32_SUB); return true;
++		case shop_fmul: binF(op, OP_F32_MUL); return true;
++		case shop_fdiv: binF(op, OP_F32_DIV); return true;
++
++		case shop_fabs:
++		case shop_fneg:
++		case shop_fsqrt:
++			getF(op.rs1);
++			e.op(op.op == shop_fabs ? OP_F32_ABS : op.op == shop_fneg ? OP_F32_NEG : OP_F32_SQRT);
++			setF(op.rd);
++			return true;
++
++		case shop_fsrra:
++			e.f32Const(1.f);
++			getF(op.rs1);
++			e.op(OP_F32_SQRT);
++			e.op(OP_F32_DIV);
++			setF(op.rd);
++			return true;
++
++		case shop_fmac:
++			// rs1 + rs2 * rs3 (not fused, as on hosts without FMA)
++			getF(op.rs1);
++			getF(op.rs2);
++			getF(op.rs3);
++			e.op(OP_F32_MUL);
++			e.op(OP_F32_ADD);
++			setF(op.rd);
++			return true;
++
++		case shop_fseteq:
++		case shop_fsetgt:
++			getF(op.rs1);
++			getF(op.rs2);
++			e.op(op.op == shop_fseteq ? OP_F32_EQ : OP_F32_GT);
++			setI(op.rd);
++			return true;
++
++		case shop_fipr:
++		{
++			// rd = fn . fm, fn = rs1, fm = rs2 (vectors in memory)
++			const u8 *fn = (const u8 *)op.rs1.reg_ptr(ctx);
++			const u8 *fm = (const u8 *)op.rs2.reg_ptr(ctx);
++			regs.flushRange(fn, 16);
++			regs.flushRange(fm, 16);
++			dot4(fn, fm, 1);
++			setF(op.rd);
++			return true;
++		}
++
++		case shop_ftrv:
++		{
++			// fd[i] = fn . (fm + i, stride 4) with fd = rd, fn = rs1, fm = rs2; all computed before storing
++			const u8 *fn = (const u8 *)op.rs1.reg_ptr(ctx);
++			const u8 *fm = (const u8 *)op.rs2.reg_ptr(ctx);
++			const u8 *fd = (const u8 *)op.rd.reg_ptr(ctx);
++			regs.flushRange(fn, 16);
++			regs.flushRange(fm, 64);
++			regs.flushRange(fd, 16);
++			for (int i = 0; i < 4; i++)
++			{
++				dot4(fn, fm + i * 4, 4);
++				e.localSet(L_F32 + i);
++			}
++			for (int i = 0; i < 4; i++)
++			{
++				e.i32Const(0);
++				e.localGet(L_F32 + i);
++				e.storeF32Abs(fd + i * 4);
++			}
++			regs.invalidateRange(fd, 16);
++			return true;
++		}
++
++		case shop_fsca:
++		{
++			// fd[0..1] = sin_table[rs1 & 0xffff]
++			const u8 *fd = (const u8 *)op.rd.reg_ptr(ctx);
++			regs.flushRange(fd, 8);
++			e.i32Const(0);
++			getI(op.rs1);
++			e.i32Const(0xffff);
++			e.op(OP_I32_AND);
++			e.i32Const(8);
++			e.op(OP_I32_MUL);
++			e.op(OP_I64_LOAD); e.memarg(0, (u32)(uintptr_t)&sin_table[0]);
++			e.op(OP_I64_STORE); e.memarg(0, (u32)(uintptr_t)fd);
++			regs.invalidateRange(fd, 8);
++			return true;
++		}
++
++		case shop_frswap:
++		{
++			// for i < 8: t = fs1[i]; fd1[i] = fs2[i]; fd2[i] = t  (fd1 = rd2, fd2 = rd, fs1 = rs1, fs2 = rs2)
++			const u8 *fd1 = (const u8 *)op.rd2.reg_ptr(ctx);
++			const u8 *fd2 = (const u8 *)op.rd.reg_ptr(ctx);
++			const u8 *fs1 = (const u8 *)op.rs1.reg_ptr(ctx);
++			const u8 *fs2 = (const u8 *)op.rs2.reg_ptr(ctx);
++			regs.flushRange(fd1, 64);
++			regs.flushRange(fd2, 64);
++			regs.flushRange(fs1, 64);
++			regs.flushRange(fs2, 64);
++			for (int i = 0; i < 8; i++)
++			{
++				e.loadI64Abs(fs1 + i * 8);
++				e.localSet(L_I64);
++				e.i32Const(0);
++				e.loadI64Abs(fs2 + i * 8);
++				e.storeI64Abs(fd1 + i * 8);
++				e.i32Const(0);
++				e.localGet(L_I64);
++				e.storeI64Abs(fd2 + i * 8);
++			}
++			regs.invalidateRange(fd1, 64);
++			regs.invalidateRange(fd2, 64);
++			return true;
++		}
++
++		case shop_pref:
++			// store queue write when the address is in 0xE0000000-0xE3FFFFFF
++			getI(op.rs1);
++			e.localTee(L_A);
++			e.i32Const(26);
++			e.op(OP_I32_SHR_U);
++			e.i32Const(0x38);
++			e.op(OP_I32_EQ);
++			e.ifVoid();
++			// the store queue write sees Sh4Context; this only runs on this path, so the cache stays dirty
++			regs.writeBack(false);
++			countRun(&sqWrites);
++			e.localGet(L_A);
++			e.i32Const((u32)(uintptr_t)&ctx);
++			e.loadI32Abs(&ctx.doSqWrite);
++			e.callIndirect(e.type({ T_I32, T_I32 }, {}));
++			e.op(OP_END);
++			return true;
++
++		default:
++			return false;
++		}
++	}
++
++	void countRun(u32 *counter)
++	{
++		if (!(devFlags & 0x200))
++			return;
++		em->i32Const(0);
++		em->loadI32Abs(counter);
++		em->i32Const(1);
++		em->op(OP_I32_ADD);
++		em->storeI32Abs(counter);
++	}
++
++	// Main RAM (area 3, outside P4) is read and written inline when the MMU is off
++	bool ramFastPath() const {
++		return !mmu_enabled();
++	}
++
++	// pushes 1 if the address in L_A is in main RAM
++	void genIsRam()
++	{
++		BlockEmitter& e = *em;
++		e.localGet(L_A);
++		e.i32Const(0x1C000000);
++		e.op(OP_I32_AND);
++		e.i32Const(0x0C000000);
++		e.op(OP_I32_EQ);
++		e.localGet(L_A);
++		e.i32Const(0xE0000000);
++		e.op(OP_I32_LT_U);
++		e.op(OP_I32_AND);
++	}
++
++	// pushes the RAM byte offset of the address in L_A (the RAM base is the memarg offset)
++	void genRamOffset()
++	{
++		em->localGet(L_A);
++		em->i32Const(RAM_MASK);
++		em->op(OP_I32_AND);
++	}
++
++	void genAddress(const shil_opcode& op)
++	{
++		getI(op.rs1);
++		if (!op.rs3.is_null())
++		{
++			getI(op.rs3);
++			em->op(OP_I32_ADD);
++		}
++	}
++
++	void storePcForMmu(RuntimeBlockInfo *block, const shil_opcode& op)
++	{
++		if (!mmu_enabled())
++			return;
++		// mmu_raise_exception reports pc - 2 as the faulting instruction
++		em->i32Const(0);
++		em->i32Const(block->vaddr + op.guest_offs - (op.delay_slot ? 1 : 0) + 2);
++		em->storeI32Abs(&sh4ctx->pc);
++	}
++
++	void genRead(RuntimeBlockInfo *block, const shil_opcode& op)
++	{
++		BlockEmitter& e = *em;
++		const u32 ramBase = (u32)(uintptr_t)&mem_b[0];
++		const bool inlineRam = ramFastPath() && !(devFlags & 2);
++		if (op.size == 8)
++		{
++			void *rd = op.rd.reg_ptr(*sh4ctx);
++			regs.flushRange(rd, 8);
++			e.i32Const(0);			// store base
++			genAddress(op);
++			e.localSet(L_A);
++			storePcForMmu(block, op);
++			if (inlineRam)
++			{
++				genIsRam();
++				e.ifResult(T_I64);
++				genRamOffset();
++				e.op(OP_I64_LOAD); e.memarg(3, ramBase);
++				e.op(OP_ELSE);
++			}
++			e.localGet(L_A);
++			e.loadI32Abs(&ReadMem64);
++			e.callIndirect(e.type({ T_I32 }, { T_I64 }));
++			if (inlineRam)
++				e.op(OP_END);
++			e.storeI64Abs(rd);
++			regs.invalidateRange(rd, 8);
++			return;
++		}
++		const void *handler = op.size == 1 ? (const void *)&ReadMem8 : op.size == 2 ? (const void *)&ReadMem16 : (const void *)&ReadMem32;
++		genAddress(op);
++		e.localSet(L_A);
++		storePcForMmu(block, op);
++		if (inlineRam)
++		{
++			genIsRam();
++			e.ifResult(T_I32);
++			genRamOffset();
++			if (op.size == 1) { e.op(OP_I32_LOAD8_S); e.memarg(0, ramBase); }
++			else if (op.size == 2) { e.op(OP_I32_LOAD16_S); e.memarg(1, ramBase); }
++			else { e.op(OP_I32_LOAD); e.memarg(2, ramBase); }
++			e.op(OP_ELSE);
++		}
++		countRun(&slowReads);
++		e.localGet(L_A);
++		e.loadI32Abs(handler);
++		e.callIndirect(e.type({ T_I32 }, { T_I32 }));
++		if (op.size == 1)
++			e.op(OP_I32_EXTEND8_S);
++		else if (op.size == 2)
++			e.op(OP_I32_EXTEND16_S);
++		if (inlineRam)
++			e.op(OP_END);
++		setI(op.rd);
++	}
++
++	// pushes 1 if the host page of the RAM offset in L_T is write-locked (compiled code, see wasm_vmem)
++	void genRamPageLocked()
++	{
++		BlockEmitter& e = *em;
++		const u32 ramBase = (u32)(uintptr_t)&mem_b[0];
++		// page = (ramBase + offset) / PAGE_SIZE; word = lockedPages[page >> 5]; bit = page & 31
++		static_assert(PAGE_SIZE == 4096, "4 KiB pages");
++		e.localGet(L_T);
++		e.i32Const(ramBase);
++		e.op(OP_I32_ADD);
++		e.i32Const(12);
++		e.op(OP_I32_SHR_U);
++		e.localTee(L_T2);
++		e.i32Const(5);
++		e.op(OP_I32_SHR_U);
++		e.i32Const(2);
++		e.op(OP_I32_SHL);
++		e.op(OP_I32_LOAD); e.memarg(2, (u32)(uintptr_t)&virtmem::lockedPages[0]);
++		e.localGet(L_T2);
++		e.op(OP_I32_SHR_U);
++		e.i32Const(1);
++		e.op(OP_I32_AND);
++	}
++
++	void genWrite(RuntimeBlockInfo *block, const shil_opcode& op)
++	{
++		BlockEmitter& e = *em;
++		const u32 ramBase = (u32)(uintptr_t)&mem_b[0];
++		const u32 sizeBit = op.size == 1 ? 8 : op.size == 2 ? 16 : op.size == 4 ? 32 : 64;
++		const bool inlineRam = ramFastPath() && !(devFlags & 4) && !(devFlags & sizeBit);
++		const void *handler = op.size == 1 ? (const void *)&WriteMem8 : op.size == 2 ? (const void *)&WriteMem16
++				: op.size == 4 ? (const void *)&WriteMem32 : (const void *)&WriteMem64;
++		genAddress(op);
++		e.localSet(L_A);
++		if (op.size == 8)
++		{
++			regs.flushRange(op.rs2.reg_ptr(*sh4ctx), 8);
++			e.loadI64Abs(op.rs2.reg_ptr(*sh4ctx));
++			e.localSet(L_I64);
++		}
++		else
++		{
++			getI(op.rs2);
++			e.localSet(L_V);
++		}
++		storePcForMmu(block, op);
++		if (inlineRam)
++		{
++			// RAM and not a locked page
++			genIsRam();
++			e.ifResult(T_I32);
++			genRamOffset();
++			e.localSet(L_T);
++			genRamPageLocked();
++			e.op(OP_I32_EQZ);
++			e.op(OP_ELSE);
++			e.i32Const(0);
++			e.op(OP_END);
++			e.ifVoid();
++			e.localGet(L_T);
++			if (op.size == 8) { e.localGet(L_I64); e.op(OP_I64_STORE); e.memarg(3, ramBase); }
++			else
++			{
++				e.localGet(L_V);
++				if (op.size == 1) { e.op(OP_I32_STORE8); e.memarg(0, ramBase); }
++				else if (op.size == 2) { e.op(OP_I32_STORE16); e.memarg(1, ramBase); }
++				else { e.op(OP_I32_STORE); e.memarg(2, ramBase); }
++			}
++			e.op(OP_ELSE);
++		}
++		countRun(&slowWrites);
++		e.localGet(L_A);
++		if (op.size == 8)
++		{
++			e.localGet(L_I64);
++			e.loadI32Abs(handler);
++			e.callIndirect(e.type({ T_I32, T_I64 }, {}));
++		}
++		else
++		{
++			e.localGet(L_V);
++			if (op.size == 1) { e.i32Const(0xff); e.op(OP_I32_AND); }
++			else if (op.size == 2) { e.i32Const(0xffff); e.op(OP_I32_AND); }
++			e.loadI32Abs(handler);
++			e.callIndirect(e.type({ T_I32, T_I32 }, {}));
++		}
++		if (inlineRam)
++			e.op(OP_END);
++	}
++
++	// The block's SH4 code must be what it was compiled from: otherwise discard it and return
++	void checkBlock(RuntimeBlockInfo *block)
++	{
++		BlockEmitter& e = *em;
++		Sh4Context& ctx = *sh4ctx;
++		if (mmu_enabled())
++		{
++			// virtual and physical addresses must be the same as at compile time
++			e.loadI32Abs(&ctx.pc);
++			e.i32Const(block->vaddr);
++			e.op(OP_I32_NE);
++			e.ifVoid();
++			e.i32Const(block->addr);
++			e.callFn((const void *)&blockCheckFail, e.type({ T_I32 }, {}));
++			e.op(OP_RETURN);
++			e.op(OP_END);
++		}
++		s32 size = block->sh4_code_size;
++		u32 addr = block->addr;
++		const u8 *ptr = (const u8 *)GetMemPtr(addr, size > 8 ? 8 : size);
++		if (ptr == nullptr || size <= 0)
++			return;
++		// OR of (current ^ compiled) over the code, as i64 words then a final partial word
++		bool first = true;
++		s32 offset = 0;
++		while (size - offset >= 8)
++		{
++			u64 v;
++			memcpy(&v, ptr + offset, 8);
++			e.loadI64Abs(ptr + offset);
++			e.i64Const(v);
++			e.op(OP_I64_XOR);
++			if (!first)
++				e.op(OP_I64_OR);
++			first = false;
++			offset += 8;
++		}
++		if (size - offset > 0)
++		{
++			// the 8 bytes ending at the code's end (or the first ones), masked to the code
++			s32 start = std::max<s32>(0, size - 8);
++			u32 len = std::min<s32>(8, size);
++			u64 v = 0;
++			memcpy(&v, ptr + start, len);
++			u64 mask = len == 8 ? ~0ull : ((1ull << (len * 8)) - 1);
++			e.loadI64Abs(ptr + start);
++			if (mask != ~0ull)
++			{
++				e.i64Const(mask);
++				e.op(OP_I64_AND);
++			}
++			e.i64Const(v & mask);
++			e.op(OP_I64_XOR);
++			if (!first)
++				e.op(OP_I64_OR);
++			first = false;
++		}
++		e.i64Const(0);
++		e.op(OP_I64_NE);
++		e.ifVoid();
++		e.i32Const(block->addr);
++		e.callFn((const void *)&blockCheckFail, e.type({ T_I32 }, {}));
++		e.op(OP_RETURN);
++		e.op(OP_END);
++	}
++
++	void genBlockEnd(RuntimeBlockInfo *block)
++	{
++		BlockEmitter& e = *em;
++		Sh4Context& ctx = *sh4ctx;
++		switch (block->BlockType)
++		{
++		case BET_StaticJump:
++		case BET_StaticCall:
++			e.i32Const(0);
++			e.i32Const(block->BranchBlock);
++			e.storeI32Abs(&ctx.pc);
++			break;
++
++		case BET_Cond_0:
++		case BET_Cond_1:
++			e.i32Const(0);
++			e.i32Const(block->BranchBlock);
++			e.i32Const(block->NextBlock);
++			e.loadI32Abs(block->has_jcond ? (const void *)&ctx.jdyn : (const void *)&ctx.sr.T);
++			e.i32Const(block->BlockType & 1);
++			e.op(OP_I32_EQ);
++			e.op(OP_SELECT);
++			e.storeI32Abs(&ctx.pc);
++			break;
++
++		case BET_DynamicJump:
++		case BET_DynamicCall:
++		case BET_DynamicRet:
++			e.i32Const(0);
++			e.loadI32Abs(&ctx.jdyn);
++			e.storeI32Abs(&ctx.pc);
++			break;
++
++		case BET_DynamicIntr:
++		case BET_StaticIntr:
++			e.i32Const(0);
++			if (block->BlockType == BET_DynamicIntr)
++				e.loadI32Abs(&ctx.jdyn);
++			else
++				e.i32Const(block->NextBlock);
++			e.storeI32Abs(&ctx.pc);
++			e.callFn((const void *)&UpdateINTC, e.type({}, { T_I32 }));
++			e.op(OP_DROP);
++			break;
++
++		default:
++			die("Invalid block end type");
++		}
++		if (selfLoop)
++		{
++			// pc == vaddr && cycle_counter > 0: next iteration (the registers were written back)
++			e.loadI32Abs(&ctx.pc);
++			e.i32Const(block->vaddr);
++			e.op(OP_I32_EQ);
++			e.loadI32Abs(&ctx.cycle_counter);
++			e.i32Const(0);
++			e.op(OP_I32_GT_S);
++			e.op(OP_I32_AND);
++			e.op(OP_BR_IF);
++			e.code.uleb(0);
++		}
++		genChain(block);
++		if (selfLoop)
++			e.op(OP_END);
++	}
++
++	// While the timeslice lasts, jump straight to the next block (its FPCB entry: the compiled block, or
++	// the function that compiles it and returns to the main loop) instead of returning to the main loop
++	void genChain(RuntimeBlockInfo *block)
++	{
++		if (!tailCalls || mmu_enabled())
++			return;
++		BlockEmitter& e = *em;
++		Sh4Context& ctx = *sh4ctx;
++		e.loadI32Abs(&ctx.cycle_counter);
++		e.i32Const(0);
++		e.op(OP_I32_GT_S);
++		e.ifVoid();
++		const u32 fpcb = (u32)(uintptr_t)&p_sh4rcb->fpcb[0];
++		// targets compiled in this module: a direct tail call while they are live
++		if (block->BlockType == BET_StaticJump || block->BlockType == BET_StaticCall)
++			genDirectCall(block->BranchBlock, false);
++		else if (block->BlockType == BET_Cond_0 || block->BlockType == BET_Cond_1)
++		{
++			genDirectCall(block->BranchBlock, true);
++			genDirectCall(block->NextBlock, true);
++		}
++		{
++			// stats: StaticJump, StaticCall, StaticIntr, DynamicJump, DynamicCall, DynamicRet, DynamicIntr, Cond
++			const BlockEndType types[] = { BET_StaticJump, BET_StaticCall, BET_StaticIntr, BET_DynamicJump,
++					BET_DynamicCall, BET_DynamicRet, BET_DynamicIntr };
++			int t = 7;
++			for (int i = 0; i < 7; i++)
++				if (block->BlockType == types[i])
++					t = i;
++			countRun(&indirectByType[t]);
++		}
++		if (block->BlockType == BET_StaticJump || block->BlockType == BET_StaticCall)
++		{
++			// the target is known: so is its FPCB entry
++			e.i32Const(0);
++			e.op(OP_I32_LOAD); e.memarg(2, fpcb + ((block->BranchBlock >> 1) & FPCB_MASK) * 4);
++		}
++		else
++		{
++			// fpcb[(pc >> 1) & FPCB_MASK]
++			e.loadI32Abs(&ctx.pc);
++			e.i32Const(1);
++			e.op(OP_I32_SHR_U);
++			e.i32Const(FPCB_MASK);
++			e.op(OP_I32_AND);
++			e.i32Const(2);
++			e.op(OP_I32_SHL);
++			e.op(OP_I32_LOAD); e.memarg(2, fpcb);
++		}
++		e.op(OP_RETURN_CALL_INDIRECT); e.code.uleb(0); e.code.u8_(0);
++		e.op(OP_END);
++	}
++
++	// if pc (when checkPc) is target and target is a live block of this module: return_call it
++	void genDirectCall(u32 target, bool checkPc)
++	{
++		auto it = regionIndex.find(target);
++		if (it == regionIndex.end())
++			return;
++		WasmBlock *t = static_cast<WasmBlock *>((*regionBlocks)[it->second]);
++		if (t->cell == 0)
++			return;
++		BlockEmitter& e = *em;
++		e.loadI32Abs(&liveCells[t->cell]);
++		e.i32Const(t->id);
++		e.op(OP_I32_EQ);
++		if (checkPc)
++		{
++			e.loadI32Abs(&sh4ctx->pc);
++			e.i32Const(target);
++			e.op(OP_I32_EQ);
++			e.op(OP_I32_AND);
++		}
++		e.ifVoid();
++		e.op(OP_RETURN_CALL);
++		e.code.uleb(it->second);
++		e.op(OP_END);
++	}
++
++	std::unordered_map<u32, u32> regionIndex;
++	std::vector<RuntimeBlockInfo *> *regionBlocks = nullptr;
++	Sh4Context *sh4ctx = nullptr;
++	Sh4CodeBuffer *codeBuffer = nullptr;
++	BlockEmitter *em = nullptr;
++	RegCache regs;
++	bool selfLoop = false;
++	std::vector<CanonArg> canonArgs;
++	std::vector<CanonArg> canonRets;
++	void *canonFn = nullptr;
++};
++
++} // namespace
++
++// Called by the driver: a static library member is only linked when something references it
++void recwasm_register()
++{
++	static WasmDynarec instance;
++}
++
++// dev stats: block runs since the last call, blocks compiled and their total WebAssembly bytes
++extern "C" EMSCRIPTEN_KEEPALIVE u32 recwasm_stats(u32 which)
++{
++	switch (which)
++	{
++	case 0: { u32 v = blockRuns; blockRuns = 0; return v; }
++	case 3: { u32 v = slowReads; slowReads = 0; return v; }
++	case 4: { u32 v = slowWrites; slowWrites = 0; return v; }
++	case 5: { u32 v = sqWrites; sqWrites = 0; return v; }
++	case 1: return blocksCompiled;
++	case 2: return wasmBytes;
++	default:
++		if (which >= 16 && which < 24) { u32 v = indirectByType[which - 16]; indirectByType[which - 16] = 0; return v; }
++		return 0;
++	}
++}
++#endif

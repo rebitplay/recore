@@ -67,6 +67,7 @@ and what owns it on Recore. Sources: `rebit-client/src/console/hooks/use-emulato
 | Intellivision (`freeintv_recore_1`) | No SAVE_RAM (Intellivision cartridges have no battery saves); states only. The BIOS must be in /system before `recore_init`. |
 | Famicom Disk System (`fceumm_recore_1`) | SAVE_RAM is the whole disk image (every side, without the fwNES header): FDS games save by writing their disk. Written before boot like SRAM, it restores the saved disk; its size is fixed per game. |
 | PSP (`ppsspp_recore_3`) | No SAVE_RAM: the game's saves are files on the memory stick, `/saves/PSP/SAVEDATA/<game id><slot>/`, written through PPSSPP's savedata dialog. The host keeps the folder (list and replace under `/saves`, as PUAE's). States are 40 MB raw (about 10 MB RZIP); saving and loading pause the emu thread at a frame boundary. |
+| Dreamcast (`flycast_recore_1`) | SAVE_RAM is VMU A1, 128 KiB (Recore patch `flycast-rebit.patch`): a formatted VMU from load until the frontend restores the game's save, which the A1 device takes when it is created and writes back on every block write and state load (the save follows the state). Other VMUs are files in `/system/dc` for the session. States are 37.7 MB raw (~5 MB RZIP). |
 | Amiga/DOS save zips, PUAE flush, NDS firmware | Waves 3 and 6. |
 
 ## Other

@@ -45,11 +45,12 @@ rcheevos.
 | NDS | melonds | 18 (off today) | RetroArch; WASM dual builds for wireless (cooperative), Download Play (replicated) and rollback; cloud stream | Touch, layouts, mic, WFC, BIOS/firmware, `multi`, `wireless-melonds` | **WebGL2** (SW possible) | – | 3 |
 | N64 | mupen64plus | 2 (off today) | RetroArch | Analog, rumble, libco | **GL required** | libco | 5 |
 | PSP | ppsspp | 41 | Recore (`ppsspp_recore_3`, beta): ISO, CSO, CHD read by path (need_fullpath) | IR interpreter (Recore patch; the port forced the plain one, half the speed); PPSSPP system files in `/system/PPSSPP/` (fonts, atlases, `compat.ini`, f.rebit.cc/bios/psp/); memory stick in `/saves` (`PSP/SAVEDATA`, a save folder like PUAE's); 40 MB raw states (~10 MB RZIP); PPSSPP's vendored FFmpeg for movies (H.264); not deterministic across a state load (emu and GPU threads), so no lockstep or rollback | **WebGL2 required** | **required** (`mt`, 8 pool Workers) | 7 |
+| Dreamcast | flycast | 40 (RA off) | Recore (`flycast_recore_1`): CHD, GDI, CDI read by path (need_fullpath) | **rec-wasm**, an SH4 dynarec emitting WebAssembly (Recore patch; Flycast's interpreter runs the SH4 at 1/8 of its clock): regions of blocks per module, tail-call chaining (feature-detected), registers in locals, inline main RAM, page locks as a bitmap checked by every RAM/VRAM writer (no mprotect); ARM7 and AICA DSP on their interpreters; BIOS `/system/dc/dc_boot.bin` + `dc_flash.bin` (f.rebit.cc/bios/dreamcast/; without them the HLE BIOS boots games); SAVE_RAM is VMU A1 (128 KiB, Recore patch); single-threaded with vblank pacing (both pinned); states 37.7 MB raw (~5 MB RZIP), deterministic across a state load (replays the same frames); Quake demo (SH4 fully busy) ~7 ms/frame on the desktop | **WebGL2 required** | – | 7 |
 | 3DS | azahar | 62 | RetroArch | Not audited (source not checked out) | GL | yes | 7 (retire or freeze) |
 
 Threads and shared memory today:
 
-- dosbox_pure and ppsspp are built with threads. The published single-player melonDS,
+- dosbox_pure and ppsspp are built with threads (flycast is not: it runs in the phone apps' WebViews). The published single-player melonDS,
   pcsx_rearmed and mupen64plus builds are single-threaded.
 - NDS local wireless (`cooperative-v1`) and Download Play (`download-replicated-v1`)
   need no SharedArrayBuffer.

@@ -1,0 +1,190 @@
+diff --git a/core/hw/maple/maple_devs.cpp b/core/hw/maple/maple_devs.cpp
+index ecb89c7..8ead370 100755
+--- a/core/hw/maple/maple_devs.cpp
++++ b/core/hw/maple/maple_devs.cpp
+@@ -347,6 +347,11 @@ u8 vmu_default[] = {
+ 		0x77,0x19,0x06,0xef,
+ };
+ 
++// Recore: VMU A1 (controller A, first slot) is the game's save RAM. This buffer is the save: it exists
++// from load on (a formatted VMU until the frontend restores the game's save into it), the A1 device
++// takes its contents whenever it is created and writes every change back.
++static u8 vmuA1Save[128_KB];
++
+ struct maple_sega_vmu: maple_base
+ {
+ 	FILE *file = nullptr;
+@@ -373,6 +378,9 @@ struct maple_sega_vmu: maple_base
+ 		deser >> flash_data;
+ 		deser >> lcd_data;
+ 		deser >> lcd_data_decoded;
++		// the save follows the state
++		if (isA1())
++			memcpy(vmuA1Save, flash_data, sizeof(flash_data));
+ 		for (u8 b : lcd_data)
+ 			if (b != 0)
+ 			{
+@@ -424,10 +432,23 @@ struct maple_sega_vmu: maple_base
+ 
+ 		verify(rv == Z_OK);
+ 		verify(dec_sz == sizeof(flash_data));
++		if (isA1())
++			memcpy(vmuA1Save, flash_data, sizeof(flash_data));
+ 
+ 		fullSave();
+ 	}
+ 
++	bool isA1() const {
++		return settings.platform.isConsole() && bus_id == 0 && bus_port == 0;
++	}
++
++	// the A1 save buffer into the device
++	void loadA1Save()
++	{
++		memcpy(flash_data, vmuA1Save, sizeof(flash_data));
++		fullSaveNeeded = true;
++	}
++
+ 	void OnSetup() override
+ 	{
+ 		memset(flash_data, 0, sizeof(flash_data));
+@@ -468,6 +489,14 @@ struct maple_sega_vmu: maple_base
+ 		for (u32 i = 0; i < sizeof(flash_data); i++)
+ 			sum |= flash_data[i];
+ 
++		if (isA1())
++		{
++			// the save buffer, not the file
++			loadA1Save();
++			sum = 0;
++			for (u32 i = 0; i < sizeof(flash_data); i++)
++				sum |= flash_data[i];
++		}
+ 		if (sum == 0)
+ 			// This means the existing VMU file is completely empty and needs to be recreated
+ 			initializeVmu();
+@@ -696,6 +725,8 @@ struct maple_sega_vmu: maple_base
+ 							return MDRE_FileError; //invalid params
+ 						}
+ 						rptr(&flash_data[write_adr],write_len);
++						if (isA1())
++							memcpy(&vmuA1Save[write_adr], &flash_data[write_adr], write_len);
+ 
+ 						if (file != nullptr)
+ 						{
+@@ -810,6 +841,31 @@ struct maple_sega_vmu: maple_base
+ 	}
+ };
+ 
++// Recore: the save RAM (VMU A1), reset to a formatted VMU when a game is loaded
++u8 *maple_vmu_a1_data(size_t *size)
++{
++	if (size != nullptr)
++		*size = sizeof(vmuA1Save);
++	return vmuA1Save;
++}
++
++void maple_vmu_a1_reset()
++{
++	uLongf size = sizeof(vmuA1Save);
++	int rv = uncompress(vmuA1Save, &size, vmu_default, sizeof(vmu_default));
++	verify(rv == Z_OK && size == sizeof(vmuA1Save));
++}
++
++// the save RAM into the A1 device, if there is one (after the frontend restored the save)
++void maple_vmu_a1_sync()
++{
++	extern std::shared_ptr<maple_device> MapleDevices[MAPLE_PORTS][6];
++	auto vmu = std::dynamic_pointer_cast<maple_sega_vmu>(MapleDevices[0][0]);
++	if (vmu != nullptr && vmu->isA1())
++		vmu->loadA1Save();
++}
++
++
+ struct maple_microphone: maple_base
+ {
+ 	u32 gain;
+diff --git a/shell/libretro/libretro.cpp b/shell/libretro/libretro.cpp
+index c5f781a..7cccf81 100644
+--- a/shell/libretro/libretro.cpp
++++ b/shell/libretro/libretro.cpp
+@@ -112,6 +112,11 @@ constexpr char slash = '/';
+ #include "libretro_core_options.h"
+ #include "vmu_xhair.h"
+ 
++// Recore: VMU A1 is the save RAM (maple_devs.cpp)
++u8 *maple_vmu_a1_data(size_t *size);
++void maple_vmu_a1_reset();
++void maple_vmu_a1_sync();
++
+ extern void retro_audio_init(void);
+ extern void retro_audio_deinit(void);
+ extern void retro_audio_flush_buffer(void);
+@@ -562,6 +567,9 @@ static bool set_variable_visibility(void)
+ 	var.key = CORE_OPTION_NAME "_threaded_rendering";
+ 	if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value && !strcmp(var.value, "disabled"))
+ 		threadedRenderingEnabled = false;
++#ifdef __EMSCRIPTEN__
++	threadedRenderingEnabled = false;
++#endif
+ 
+ 	if (first_run || (threadedRenderingEnabled != threadedRenderingWasEnabled))
+ 	{
+@@ -1295,7 +1303,14 @@ void retro_run()
+ 
+ 	// On the first call, we start the emulator
+ 	if (first_run)
++	{
++#ifdef __EMSCRIPTEN__
++		// the frontend has restored the save RAM (VMU A1) by now
++		if (settings.platform.isConsole())
++			maple_vmu_a1_sync();
++#endif
+ 		emu.start();
++	}
+ 
+ 	poll_cb();
+ 	os_UpdateInputState();
+@@ -2222,6 +2237,10 @@ bool retro_load_game(const struct retro_game_info *game)
+ 	}
+ #endif
+ 
++#ifdef __EMSCRIPTEN__
++	// a formatted VMU A1 until the frontend restores the game's save into it
++	maple_vmu_a1_reset();
++#endif
+ 	bool boot_to_bios = false;
+ 	if (game != nullptr && game->path != nullptr && game->path[0] != '\0')
+ 	{
+@@ -2454,10 +2473,16 @@ void retro_unload_game()
+ 
+ 
+ // Memory/Serialization
++
+ void *retro_get_memory_data(unsigned type)
+ {
+    if (type == RETRO_MEMORY_SYSTEM_RAM)
+       return &mem_b[0];
++#ifdef __EMSCRIPTEN__
++   // Recore: VMU A1 is the game's save (Dreamcast only: arcade boards have no VMU)
++   if (type == RETRO_MEMORY_SAVE_RAM && settings.platform.isConsole())
++      return maple_vmu_a1_data(nullptr);
++#endif
+    return nullptr;
+ }
+ 
+@@ -2465,6 +2490,14 @@ size_t retro_get_memory_size(unsigned type)
+ {
+    if (type == RETRO_MEMORY_SYSTEM_RAM)
+       return RAM_SIZE;
++#ifdef __EMSCRIPTEN__
++   if (type == RETRO_MEMORY_SAVE_RAM && settings.platform.isConsole())
++   {
++      size_t size = 0;
++      maple_vmu_a1_data(&size);
++      return size;
++   }
++#endif
+    return 0;
+ }
+ 

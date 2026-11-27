@@ -1,0 +1,81 @@
+{
+    "emulatorCore": "flycast",
+    "build": 1,
+    "system": "dreamcast",
+    "source": {
+        "repository": "https://github.com/rebitplay/flycast.git",
+        "commit": "12a7f18b81c0c7dc2e52c29b6615c7fe0d496ee5",
+        "checkout": "../build-cores/cores/libretro-flycast",
+        "submodules": true,
+        "note": "flyinghead/flycast at this commit (the rebitplay/flycast fork's master), built with its CMake libretro target. libretro/flycast is not used: it has diverged into a C rewrite. Submodules (recursively: tinygettext has its own) must be checked out; Vulkan, Lua, breakpad and the host libraries are off. The libretro version is v2.7-12a7f18b (upstream's last release, v2.7, then this commit)."
+    },
+    "patches": [
+        {
+            "file": "patches/flycast-emscripten.patch",
+            "sha256": "26a331508ab99cac18a7bff4b193452240e107e222e97b2d09d3eef33a2bb107",
+            "why": "The WebAssembly port. A generic host CPU (no JIT for the ARM7 and the AICA DSP, which keep their interpreters). A static Emscripten libretro target on GLES3 (WebGL2: no GL_PRIMITIVE_RESTART_FIXED_INDEX capability). Emscripten's <limits.h> redefines PAGE_SIZE as the 64 KiB WebAssembly page in some files only, so build.h pins Flycast's 4 KiB. WebAssembly memory can't be remapped or write-protected: core/emscripten/wasm_vmem.cpp keeps no virtual memory and keeps page locks in a bitmap, and every writer into RAM and VRAM checks it (CPU stores, DMA, store queues, the YUV converter, render to texture, maple responses, the HLE BIOS's GD-ROM reads), doing what the SIGSEGV handler does elsewhere (texture invalidation, discarding compiled code). There's no FPU control register (round to nearest), no signals, and asio without threads. A portable float-to-int truncate for the dynarec. Threaded rendering and vblank pacing are not options: single-threaded, one vblank per frame. CMake takes GIT_VERSION and GIT_HASH from the recipe (a source export has no .git)."
+        },
+        {
+            "file": "patches/flycast-rec-wasm.patch",
+            "sha256": "19511a3b366118dc62a4eb3756fc765e8405c6961e773e82bf0696be4237672b",
+            "why": "rec-wasm, an SH4 dynarec that emits WebAssembly (the native ones emit x86/ARM code, and the interpreter runs the SH4 at an eighth of its clock). Blocks are compiled with their static successors (a region) into one module whose functions go into the main module's table, so the block manager and the FPCB table call them like native code. Within a region blocks tail-call each other directly (guarded by liveness cells), across regions through the FPCB table (WebAssembly tail calls; without them blocks return to the main loop). Registers live in locals within a block; main RAM is read and written inline; most shil ops are native, the rest call their canonical C implementation. Blocks on pages that aren't write-protected check their code on entry. The block manager gains a discard hook and a speculative decode (no SH4 exception) for regions."
+        },
+        {
+            "file": "patches/flycast-rebit.patch",
+            "sha256": "2fa903f7c0e201d46cd0912c6a92b6975132fcf1c630add6893199f8d7aa65a9",
+            "why": "VMU A1 is the game's save RAM (RETRO_MEMORY_SAVE_RAM, 128 KiB): a buffer that exists from load (a formatted VMU until the frontend restores the save), which the A1 device takes when it is created and writes back on every block write and state load. The shared vmu_save_A1.bin file in the system folder is not used for A1."
+        }
+    ],
+    "cmake": {
+        "arguments": [
+            "-DLIBRETRO=ON",
+            "-DUSE_GLES=ON",
+            "-DUSE_VULKAN=OFF",
+            "-DUSE_LUA=OFF",
+            "-DUSE_BREAKPAD=OFF",
+            "-DUSE_OPENMP=OFF",
+            "-DUSE_HOST_LIBZIP=OFF",
+            "-DUSE_HOST_LIBCHDR=OFF",
+            "-DUSE_DISCORD=OFF",
+            "-DGIT_VERSION=v2.7-12a7f18b",
+            "-DGIT_HASH=12a7f18b"
+        ],
+        "target": "flycast_libretro",
+        "archives": [
+            "libflycast_libretro_emscripten.a",
+            "libflycast-resources.a",
+            "core/deps/libchdr/libchdr-static.a",
+            "core/deps/libchdr/deps/lzma-24.05/liblzma.a",
+            "core/deps/libchdr/deps/zstd-1.5.6/build/cmake/lib/libzstd.a",
+            "core/deps/libelf/libelf.a",
+            "core/deps/libzip/lib/libzip.a",
+            "core/deps/miniupnpc/libminiupnpc.a",
+            "core/deps/nowide/libnowide.a",
+            "core/deps/tinygettext/libtinygettext.a",
+            "core/deps/xxHash/cmake_unofficial/libxxhash.a"
+        ]
+    },
+    "cflags": [
+        "-O3",
+        "-msimd128",
+        "-fwasm-exceptions"
+    ],
+    "linkOptimization": [
+        "-O3",
+        "-msimd128",
+        "-fwasm-exceptions"
+    ],
+    "defines": [],
+    "hwRender": true,
+    "link": [
+        "-sFULL_ES3=1",
+        "-sINITIAL_MEMORY=268435456",
+        "-sMAXIMUM_MEMORY=4294967296",
+        "-sSTACK_SIZE=4194304",
+        "-sALLOW_TABLE_GROWTH=1"
+    ],
+    "raConsoleId": 40,
+    "achievements": false,
+    "profile": "st",
+    "extensions": []
+}
