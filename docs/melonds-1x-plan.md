@@ -137,3 +137,9 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   renderer, emulation only, under 1% spread), `tests/local/melondsjit-soak.mjs` (hours of play).
   Next: the 3D path (GXFIFO DMA fast path, direct command execution, SIMD matrices, trivial-accept
   clipping), about 18% of a slow phone's frame.
+- 2026-11-27: **`melondsjit_recore_7`** (fork `bcde5934`): a fast path for geometry DMA from main RAM into
+  the GXFIFO (same burst timings, read and FIFO write, without per-word region lookups and dispatch):
+  MKDS emulation -4.7%, bit-identical; 4x throttle MKDS 48.0 → 49.2 fps. Measured flat and dropped:
+  SIMD matrix/vertex maths (bit-exact with i64x2.extmul) and trivial-accept clipping. The client
+  compresses save states in a Worker (rebit-client state-compress.ts): an autosave costs a mid phone
+  0-9 game frames, not 20-32.
