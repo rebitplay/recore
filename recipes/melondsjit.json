@@ -1,12 +1,12 @@
 {
     "emulatorCore": "melondsjit",
-    "build": 8,
+    "build": 9,
     "system": "nintendo-ds",
     "source": {
         "repository": "https://github.com/rebitplay/melonDS.git",
-        "commit": "8f9c4b24d3b605b860f2e9d190580296c1b46af4",
+        "commit": "ce05f2bac0302cf4e6e7607e276e9a530d76c285",
         "checkout": "../melonds-recore-1x",
-        "note": "melonDS 1.x (upstream 497aa6cd) on branch feat/recore-1x with the Recore frontend in rebit/recore, the JIT's WebAssembly back end (src/ARMJIT_WASM) the OpenGL renderer on WebGL2 and Nintendo WFC through the Rebit proxy (always on, rebit/recore/wfc), Action Replay cheats, the hybrid screen layouts and the 0.9.3 audio level; the renderer's uniform blocks carry integer flags, no bool types; a deleted JIT block releases its module, savestate 14.1 keeps a DS's 4 MB of main RAM (14.0 still loads), a GL state cache skips redundant WebGL calls, the ARM9/ARM7 sync relaxes automatically while a device cannot keep full speed (melonds_sync_cycles=auto) geometry DMA into the GXFIFO takes a fast path, multiplies, MRS/MSR, CLZ and CP15 cache operations compile natively, timers and the scheduler only run when something is due, register branches skip the pipeline refill, idle loops polling RAM sleep to the next event and a block is interpreted its first 4 runs before it compiles. The DS default core (melonds 0.9.3 stays available); battery saves are shared, states are not. See docs/melonds-1x-plan.md."
+        "note": "melonDS 1.x (upstream 497aa6cd) on branch feat/recore-1x with the Recore frontend in rebit/recore, the JIT's WebAssembly back end (src/ARMJIT_WASM) the OpenGL renderer on WebGL2 and Nintendo WFC through the Rebit proxy (always on, rebit/recore/wfc), Action Replay cheats, the hybrid screen layouts and the 0.9.3 audio level; the renderer's uniform blocks carry integer flags, no bool types; a deleted JIT block releases its module, savestate 14.1 keeps a DS's 4 MB of main RAM (14.0 still loads), a GL state cache skips redundant WebGL calls, the ARM9/ARM7 sync relaxes automatically while a device cannot keep full speed (melonds_sync_cycles=auto) geometry DMA into the GXFIFO takes a fast path, multiplies, MRS/MSR, CLZ and CP15 cache operations compile natively, timers and the scheduler only run when something is due, register branches skip the pipeline refill (and run inline), exception returns, LDR pc, user-bank block transfers and conditional jumps compile natively, idle loops polling RAM sleep to the next event and a block is interpreted its first 4 runs before it compiles. The DS default core (melonds 0.9.3 stays available); battery saves are shared, states are not. See docs/melonds-1x-plan.md."
     },
     "patches": [],
     "make": {

@@ -158,3 +158,13 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   rendering are the rest). 15-minute soaks flat (no compile growth, heap 12-19 MB). Measured flat: per-block dispatch (~7 ns), PU
   region updates (boot only). Next: flags in locals across instructions, the geometry engine (~17%
   of MKDS in the browser), an inline fast path for BX/POP pc.
+- 2026-11-27: **`melondsjit_recore_9`** (fork `ce05f2ba`, build 8 never shipped): what interrupts cost.
+  Platinum interpreted ~6,000 instructions a frame, nearly all in its IRQ path. Register branches
+  (BX, POP {pc}, LDM pc) run inline without a call when the mode stays (bit-identical); ALU writes to
+  the PC (SUBS pc, lr, #4; MOVS pc, lr) and LDR pc compile; the SDK's thread context save and load
+  (LDM/STM with the S bit) go through one helper with the interpreter's mode switches; conditional
+  register jumps compile with the registers flushed before the condition, a conditional LDM pc with
+  the interpreter's runtime cycles (the front end's DataCycles can come from a run that skipped
+  it: a general JIT inexactness for conditional loads, left as melonDS has it). Main RAM and
+  screens identical to build 8 at every checkpoint. Platinum -10%, MKDS -2% on top of build 8.
+  Left: MSR mode switches (UpdateMode either way), MRS/MSR SPSR, the MCR wait for interrupt.
