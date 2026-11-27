@@ -38,30 +38,11 @@ export function exportRecipeSource(recipe, root, checkout, sourceDir) {
     execFileSync('bash', ['-c', `git -C "$0" archive --format=tar "$1" | tar -x -C "$2"`, checkout, recipe.source.commit, sourceDir], {
         stdio: 'inherit',
     });
-    // Submodules at the commits the recipe's commit pins (git archive leaves them out). Each must be
-    // checked out in the checkout (`git submodule update --init`) so its objects are there.
+    // Submodules at the commits the recipe's commit pins (git archive leaves them out), and theirs in
+    // turn (Flycast's tinygettext has its own). Each must be checked out in the checkout
+    // (`git submodule update --init`, recursively where needed) so its objects are there.
     if (recipe.source.submodules) {
-        const tree = git(['-C', checkout, 'ls-tree', '-r', recipe.source.commit]);
-        for (const line of tree.split('\n')) {
-            const match = /^160000 commit ([0-9a-f]{40})\t(.+)$/.exec(line);
-            if (!match) continue;
-            const [, commit, subPath] = match;
-            // An uninitialized submodule is an empty folder that git resolves to the parent repository:
-            // skip it (the recipe's build does not use it).
-            const subCheckout = path.join(checkout, subPath);
-            let top = '';
-            try {
-                top = git(['-C', subCheckout, 'rev-parse', '--show-toplevel']);
-            } catch {
-                top = '';
-            }
-            if (path.resolve(top) !== path.resolve(subCheckout)) continue;
-            const target = path.join(sourceDir, subPath);
-            mkdirSync(target, { recursive: true });
-            execFileSync('bash', ['-c', `git -C "$0" archive --format=tar "$1" | tar -x -C "$2"`, path.join(checkout, subPath), commit, target], {
-                stdio: 'inherit',
-            });
-        }
+        exportSubmodules(checkout, recipe.source.commit, sourceDir);
     }
     const patches = [];
     for (const patch of recipe.patches ?? []) {
@@ -74,6 +55,31 @@ export function exportRecipeSource(recipe, root, checkout, sourceDir) {
         patches.push({ file: path.basename(file), sha256: actual });
     }
     return patches;
+}
+
+function exportSubmodules(repo, commit, targetDir) {
+    const tree = git(['-C', repo, 'ls-tree', '-r', commit]);
+    for (const line of tree.split('\n')) {
+        const match = /^160000 commit ([0-9a-f]{40})\t(.+)$/.exec(line);
+        if (!match) continue;
+        const [, subCommit, subPath] = match;
+        // An uninitialized submodule is an empty folder that git resolves to the parent repository:
+        // skip it (the recipe's build does not use it).
+        const subCheckout = path.join(repo, subPath);
+        let top = '';
+        try {
+            top = git(['-C', subCheckout, 'rev-parse', '--show-toplevel']);
+        } catch {
+            top = '';
+        }
+        if (path.resolve(top) !== path.resolve(subCheckout)) continue;
+        const target = path.join(targetDir, subPath);
+        mkdirSync(target, { recursive: true });
+        execFileSync('bash', ['-c', `git -C "$0" archive --format=tar "$1" | tar -x -C "$2"`, subCheckout, subCommit, target], {
+            stdio: 'inherit',
+        });
+        exportSubmodules(subCheckout, subCommit, target);
+    }
 }
 
 /** Splits a make-printed flag line like a shell would (double quotes, backslash escapes). */

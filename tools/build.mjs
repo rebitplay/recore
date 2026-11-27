@@ -64,6 +64,7 @@ if (threaded && !(recipe.threads?.poolSize > 0)) {
 const threadFlags = threaded ? ['-pthread'] : [];
 const patches = [];
 let coreArchive = null;
+let coreArchives = [];
 let sourceDir = null;
 let coreFlags = [];
 rmSync(buildDir, { force: true, recursive: true });
@@ -106,7 +107,7 @@ if (local) {
     }
 
     // 3. the emulator core as a static archive
-    const makeDir = path.join(sourceDir, recipe.make.directory ?? '.');
+    const makeDir = path.join(sourceDir, recipe.make?.directory ?? '.');
     // Makefiles that stamp `git describe` into the build (pcsx_rearmed writes it into every state
     // header) read it from the checkout, which is at the recipe's commit, as the production build
     // does; without this, git would describe whatever repository the build directory sits in.
@@ -116,20 +117,40 @@ if (local) {
         capture: true,
     }).trim();
     const makeEnv = { ...process.env, CFLAGS: cflags, CXXFLAGS: cflags, SOURCE_DATE_EPOCH: sourceDateEpoch };
-    if (recipe.make.gitFromCheckout) {
+    if (recipe.make?.gitFromCheckout) {
         makeEnv.GIT_DIR = run('git', ['-C', checkout, 'rev-parse', '--absolute-git-dir'], { capture: true }).trim();
     }
-    run('emmake', ['make', `-j${jobs}`, '-f', recipe.make.makefile, ...recipe.make.arguments, 'AR=emar', 'RANLIB=emranlib'], {
-        cwd: makeDir,
-        env: makeEnv,
-    });
-    const builtArchive = path.join(makeDir, recipe.make.archive);
-    if (!existsSync(builtArchive)) {
-        fail(`the emulator core build did not produce ${recipe.make.archive}`);
+    if (recipe.cmake) {
+        // CMake-only emulator cores (Flycast): configured with the Emscripten toolchain, built for one
+        // target, then linked from every static archive the recipe lists (the target's own archive and
+        // the bundled libraries it links privately, which CMake does not merge into it)
+        // (a dev build keeps its CMake tree between runs, so it rebuilds incrementally)
+        const cmakeDir = devCheckout ? path.join(root, 'build', `${name}-cmake`) : path.join(buildDir, 'cmake');
+        run('emcmake', ['cmake', '-S', sourceDir, '-B', cmakeDir, '-DCMAKE_BUILD_TYPE=Release', `-DCMAKE_C_FLAGS=${cflags}`, `-DCMAKE_CXX_FLAGS=${cflags}`, ...recipe.cmake.arguments], {
+            env: makeEnv,
+        });
+        run('cmake', ['--build', cmakeDir, '--target', recipe.cmake.target, `-j${jobs}`], { env: makeEnv });
+        coreArchives = recipe.cmake.archives.map((archive) => {
+            const built = path.join(cmakeDir, archive);
+            if (!existsSync(built)) {
+                fail(`the emulator core build did not produce ${archive}`);
+            }
+            return built;
+        });
+    } else {
+        run('emmake', ['make', `-j${jobs}`, '-f', recipe.make.makefile, ...recipe.make.arguments, 'AR=emar', 'RANLIB=emranlib'], {
+            cwd: makeDir,
+            env: makeEnv,
+        });
+        const builtArchive = path.join(makeDir, recipe.make.archive);
+        if (!existsSync(builtArchive)) {
+            fail(`the emulator core build did not produce ${recipe.make.archive}`);
+        }
+        // libretro makefiles name the emscripten archive .bc; em++ would read that as bitcode
+        coreArchive = path.join(buildDir, `${recipe.emulatorCore}_core.a`);
+        copyFileSync(builtArchive, coreArchive);
+        coreArchives = [coreArchive];
     }
-    // libretro makefiles name the emscripten archive .bc; em++ would read that as bitcode
-    coreArchive = path.join(buildDir, `${recipe.emulatorCore}_core.a`);
-    copyFileSync(builtArchive, coreArchive);
 
     // native sources that drive the emulator core directly (the link-mgba extension) include its
     // headers, so they are compiled with the core's own defines: its structs must match its objects
@@ -279,7 +300,7 @@ const linkFlags = [
     ...(recipe.link ?? []),
 ];
 const jsOut = path.join(outDir, `${name}.js`);
-run('em++', [...linkFlags, ...objects, ...(coreArchive ? [coreArchive] : []), '-lm', '-o', jsOut]);
+run('em++', [...linkFlags, ...objects, ...coreArchives, '-lm', '-o', jsOut]);
 const wasmOut = path.join(outDir, `${name}.wasm`);
 if (threaded) {
     // The host imports the artifact's script from a Blob, where import.meta.url cannot locate the
