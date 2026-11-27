@@ -120,3 +120,20 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   /play), Laravel `8e7ed0f2` (DS core list: "melonDS JIT (beta)", listed for everyone, not announced). Battery saves are shared
   (sram rows have no core name), states stay per core. Not yet released: R2 upload of the
   artifact, client push/OTA and Laravel deploy each wait for the user's go.
+- 2026-11-27: **`melondsjit_recore_6`, the DS default** (fork `af435524`, review after player reports
+  that the JIT core was slow, worse after long play). Fixes: a deleted JIT block releases its module
+  and table slot (they were kept until 24,576 installs, then the whole cache recompiled at once),
+  retired restore candidates capped at 4,096; savestate 14.1 keeps a DS's 4 MB of main RAM (19.5 →
+  6.9 MB, 14.0 states still load, older cores reject 14.1) and the frontend serializes once per save
+  (it ran three times): the save freeze halves; a GL state cache in `rebit_gl.h` cuts WebGL calls a
+  frame by 35% (MKDS about 3,500 → 2,300), pixel-identical on MKDS and KH; cycles and the TCM layout
+  in JIT locals; **automatic sync** (`melonds_sync_cycles=auto`): melonDS syncs the ARM9 and ARM7
+  every 64 system cycles (about 17,000 slices a frame in MKDS); while frames take over 13.5 ms for
+  2 s it relaxes to 128/256/512, back after 10 s under 7 ms; fast devices stay exact (same state
+  hash). MKDS at 512 finishes its race with the same times; Platinum and KH show the same screens.
+  4x CPU throttling (a mid phone): MKDS 44.9 → 48.5 fps. Measured and dropped: block chaining with
+  WebAssembly tail calls (3% slower in V8: cross-instance tail calls), the module count (14,000 tiny
+  modules are about 53 MB, not the problem). Tools: `tests/local/melondsjit-bench.mjs` (null
+  renderer, emulation only, under 1% spread), `tests/local/melondsjit-soak.mjs` (hours of play).
+  Next: the 3D path (GXFIFO DMA fast path, direct command execution, SIMD matrices, trivial-accept
+  clipping), about 18% of a slow phone's frame.

@@ -1,12 +1,12 @@
 {
     "emulatorCore": "melondsjit",
-    "build": 5,
+    "build": 6,
     "system": "nintendo-ds",
     "source": {
         "repository": "https://github.com/rebitplay/melonDS.git",
-        "commit": "67a1810dca9123a94d0ca5902394a72a7b3066dc",
+        "commit": "af435524941dea351469931548cdb13249c1b551",
         "checkout": "../melonds-recore-1x",
-        "note": "melonDS 1.x (upstream 497aa6cd) on branch feat/recore-1x with the Recore frontend in rebit/recore, the JIT's WebAssembly back end (src/ARMJIT_WASM) the OpenGL renderer on WebGL2 and Nintendo WFC through the Rebit proxy (always on, rebit/recore/wfc), Action Replay cheats, the hybrid screen layouts and the 0.9.3 audio level; the renderer's uniform blocks carry integer flags, no bool types. Offered as the opt-in DS core melondsjit next to melonds (0.9.3); battery saves are shared, states are not. See docs/melonds-1x-plan.md."
+        "note": "melonDS 1.x (upstream 497aa6cd) on branch feat/recore-1x with the Recore frontend in rebit/recore, the JIT's WebAssembly back end (src/ARMJIT_WASM) the OpenGL renderer on WebGL2 and Nintendo WFC through the Rebit proxy (always on, rebit/recore/wfc), Action Replay cheats, the hybrid screen layouts and the 0.9.3 audio level; the renderer's uniform blocks carry integer flags, no bool types; a deleted JIT block releases its module, savestate 14.1 keeps a DS's 4 MB of main RAM (14.0 still loads), a GL state cache skips redundant WebGL calls, and the ARM9/ARM7 sync relaxes automatically while a device cannot keep full speed (melonds_sync_cycles=auto). The DS default core (melonds 0.9.3 stays available); battery saves are shared, states are not. See docs/melonds-1x-plan.md."
     },
     "patches": [],
     "make": {
