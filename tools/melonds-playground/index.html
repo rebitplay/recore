@@ -329,7 +329,12 @@ async function start() {
         statCore += ms; statWorst = Math.max(statWorst, ms); statFrames++; frames++;
         pumpAudio();
     }
+    // what the display really showed: rAF gaps over 25 ms are dropped screen frames
+    let rafLast = 0, rafCount = 0, rafLong = 0, rafWorst = 0;
+    const startedAt = performance.now();
     function tick(now) {
+        if (rafLast) { const gap = now - rafLast; rafCount++; if (gap > 25) rafLong++; rafWorst = Math.max(rafWorst, gap); }
+        rafLast = now;
         if (unlimited) {
             const until = now + 14;
             while (performance.now() < until) runOne();
@@ -346,12 +351,14 @@ async function start() {
             $('stats').textContent =
                 `${renderer()}, ${$('jit').value === 'enabled' ? 'JIT' : 'interpreter'}${fullRes ? `, canvas ${canvas.width}x${canvas.height}` : ''}  ${(statFrames * 1000 / (now - statT)).toFixed(1)} fps\n` +
                 `core ${(statCore / Math.max(1, statFrames)).toFixed(2)} ms/frame (worst ${statWorst.toFixed(1)}), ${(statCore / Math.max(1, statFrames) / (1000 / FPS) * 100).toFixed(0)}% of a DS frame\n` +
-                (jit ? `JIT ${jit}` : '');
+                (jit ? `JIT ${jit}` : '') +
+                `\nscreen ${(rafCount * 1000 / (now - statT)).toFixed(1)} Hz, ${rafLong} gaps >25 ms (worst ${rafWorst.toFixed(0)} ms)` +
+                `\nwasm ${(M.HEAPU8.buffer.byteLength / 1048576).toFixed(0)} MB, js ${performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(0) + ' MB' : '?'}, up ${((now - startedAt) / 60000).toFixed(1)} min`;
             if (!window.sentLog || now - window.sentLog > 5000) {
                 window.sentLog = now;
                 report(`stats: ${$('stats').textContent.replace(/\n/g, ' | ')} || log: ${logs.slice(-6).join(' / ')}`);
             }
-            statT = now; statFrames = 0; statCore = 0; statWorst = 0;
+            statT = now; statFrames = 0; statCore = 0; statWorst = 0; rafCount = 0; rafLong = 0; rafWorst = 0;
         }
         requestAnimationFrame(tick);
     }
