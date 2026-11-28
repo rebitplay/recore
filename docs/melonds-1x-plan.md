@@ -168,3 +168,32 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   it: a general JIT inexactness for conditional loads, left as melonDS has it). Main RAM and
   screens identical to build 8 at every checkpoint. Platinum -10%, MKDS -2% on top of build 8.
   Left: MSR mode switches (UpdateMode either way), MRS/MSR SPSR, the MCR wait for interrupt.
+- 2026-11-28: **`melondsjit_recore_10`** (fork `ecb1696a`): the Android app on the GPU. Chromium
+  offers `OES_draw_buffers_indexed` only with its passthrough command decoder; Android's WebView runs
+  the validating one, so every build so far rendered in software there (the app at about twice
+  Chrome's frame cost on the same phone; confirmed on a Galaxy S24 in Telegram's WebView). Without
+  the extension the renderer now uses **split targets**: what it masked apart inside one attachment
+  with `glColorMaski` lives in attachments of their own, picked per pass with `glDrawBuffers` (3D:
+  the fog flag in an R8 texture at attachment 2; 2D sprites: the OBJ window flag in a third layer;
+  buffer 0's mask is the context's `glColorMask`). With the extension the calls are as before;
+  `melonds_gl_targets=split` forces the new path for tests. The validating decoder also refuses a
+  draw that samples a texture attached anywhere on the draw framebuffer, whatever the masks, which
+  the split respects. The 3D final pass (edge marking, fog) sampled the depth and attribute textures
+  of the framebuffer it drew into: WebGL refused it as a feedback loop in Chrome too, so **fog never
+  drew on WebGL**; it draws into a colour-only framebuffer now (both paths). Under split targets the
+  core asks for a GL error after frame 1 (before it is shown), 60, 600 and every 3600 and hands
+  over to the software renderer until the next load if there is one. JIT blocks push the CPU's
+  address as a constant and declare their memory's current size (V8 without a trap handler, as on
+  Android, emitted two checks per access for a minimum of 0).
+  Proof: frames identical to build 9 on the GPU with the extension, with it hidden and with the
+  option, every frame on the GPU and no GL error with every call checked (MKDS race, Platinum and
+  Kingdom Hearts boots); fog, edge marking, the clear bitmap, the OBJ window and sprite mosaic
+  forced by a test build give identical frames on both paths; main RAM and screens identical to
+  build 9 at every checkpoint, its states load. In an Android 16 emulator's WebView 133 (no
+  extension, SwiftShader) build 9 draws 0 frames on the GPU, build 10 all of them, error-free, with
+  desktop's frames. Emulation only, V8 with `--wasm-enforce-bounds-checks`: MKDS 5.25 → 4.70 ms,
+  Platinum 3.54 → 3.11 ms, Kingdom Hearts 1.13 → 1.05 ms a frame (desktop V8 unchanged); split
+  targets cost nothing measurable against indexed masks in Chromium (MKDS 5.04 and 5.10 ms a frame).
+  Left: a display capture whose source B is another bank of the capture texture is a feedback loop
+  for the validating decoder (the GL error check then falls back to software); no phone GPU driver
+  has run split targets yet (the emulator's WebView is SwiftShader).
