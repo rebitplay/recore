@@ -226,10 +226,11 @@ In artifacts built with rcheevos (`RECORE_CAP_ACHIEVEMENTS`). The host carries t
 | 7 | `NEED_FULLPATH` |
 | 8 | `NO_GAME` |
 | 9 | `RUMBLE` |
-| 32+ | Extensions: `multi`, `mic`, `link-mgba`, `wireless-melonds`, `vice-trailer` (names in `recore_info_json`) |
+| 32+ | Extensions: `multi`, `mic`, `link-mgba`, `wireless-melonds`, `vice-trailer`, `peko-link` (names in `recore_info_json`) |
 | 32 | `EXT_MULTI`: several consoles in one instance (mgba, through `link-mgba` below) |
 | 33 | `EXT_MIC`: the `mic` extension below (melonds) |
 | 34 | `EXT_LINK_MGBA`: the `link-mgba` extension below (mgba) |
+| 36 | `EXT_PEKO_LINK`: the `peko-link` extension below (mgba) |
 
 ## Microphone extension `mic`
 
@@ -402,6 +403,26 @@ version 3; pictures are RGB565 (build 13's 32-bit colour rounds blends and fades
 at most one step of a 5-bit channel; build 13's source compiled for RGB565 gives identical
 pictures); teardown no longer reads the coordinator after detaching it (build 13 dereferenced a
 NULL pointer there, harmless only because WebAssembly can read address 0).
+
+## PekoLink extension `peko-link`
+
+`mgba_recore_7` and later (recipe define `RECORE_EXT_PEKO_LINK`; capability bit 36). One GBA per
+device, linked by a latency-tolerant multiplayer cable attached to the libretro single-player instance
+only while a PekoLink room runs (`patches/mgba-peko-link-core.patch` exposes that instance). The
+protocol, the per-frame calls and the message layouts are in [peko-link.md](peko-link.md).
+
+| Export | Notes |
+| --- | --- |
+| `const char *recore_ext_peko_version(void)` | `"peko-link-1"`; NULL in other artifacts |
+| `int recore_ext_peko_open(role, seat, players, delay, reply_lag, flags)` | Host (role 0) is seat 0; 2-4 players; D ≤ 60 < K < 256; `RECORE_PEKO_FLAG_GEN3`. `RECORE_E_STATE` before content is loaded |
+| `int recore_ext_peko_close(void)` | Restores the console's own serial port |
+| `int recore_ext_peko_begin_frame(void)` | 1: run the frame; 0: wait (messages missing), ask again |
+| `int recore_ext_peko_end_frame(void)` | Closes the frame and prepares its message |
+| `uint32_t recore_ext_peko_outgoing(void *out, uint32_t capacity)` | The message, once (size, 0 if none or short) |
+| `int recore_ext_peko_incoming(const void *data, uint32_t size)` | A message from another device, in order; malformed ones are `RECORE_E_ARGUMENT` |
+| `uint32_t recore_ext_peko_frame(void)`, `recore_ext_peko_stat(which)` | Frames run; transfers, fills, aborts, late replays, waits, gen 3 repairs |
+
+States are not supported during a session (the cable's state lives in two devices).
 
 ## Frontend symbols
 

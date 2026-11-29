@@ -75,7 +75,7 @@ test('link-mgba is listed, and its lifecycle and arguments are checked', { skip:
     const core = await loadArtifact(artifact);
     const { call } = core;
     const info = core.info();
-    assert.deepEqual(info.extensions, ['multi', 'link-mgba']);
+    assert.deepEqual(info.extensions, ['multi', 'link-mgba', 'peko-link']);
     assert.deepEqual(info.link, { version: 'link-mgba-2', snapshotAbi: 3, minPlayers: 2, maxPlayers: 4 });
     const capabilities = BigInt(info.capabilities);
     assert.equal((capabilities >> 32n) & 1n, 1n, 'multi');

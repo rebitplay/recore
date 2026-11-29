@@ -1,0 +1,16 @@
+--- a/src/platform/libretro/libretro.c
++++ b/src/platform/libretro/libretro.c
+@@ -115,6 +115,13 @@
+ #endif
+ 
+ static struct mCore* core;
++
++/* Rebit (Recore peko-link): the single-player core instance, so the PekoLink extension can attach
++ * its serial driver to this console. Nothing else reads it. */
++struct mCore* recoreMgbaLibretroCore(void);
++struct mCore* recoreMgbaLibretroCore(void) {
++	return core;
++}
+ static mColor* outputBuffer = NULL;
+ struct mAudioBuffer audioResampleBuffer;
+ struct mAudioResampler audioResampler;

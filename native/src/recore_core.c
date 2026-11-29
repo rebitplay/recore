@@ -103,6 +103,7 @@ RECORE_API uint64_t recore_capabilities(void) {
     }
     capabilities |= recore_ext_link_capabilities();
     capabilities |= recore_ext_vice_capabilities();
+    capabilities |= recore_ext_peko_capabilities();
     return capabilities;
 }
 

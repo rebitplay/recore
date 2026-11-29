@@ -1,6 +1,6 @@
 {
     "emulatorCore": "mgba",
-    "build": 6,
+    "build": 7,
     "system": "game-boy-advance",
     "source": {
         "repository": "https://github.com/rebitplay/mgba_dual.git",
@@ -18,6 +18,11 @@
             "file": "patches/mgba-link-rtc-utc.patch",
             "sha256": "6f151b110aee603ca01c81c8cdd07d1677a6d3e439c9ba21b0c93d79a8b61e03",
             "why": "Linked consoles read the cartridge RTC as UTC (GBA.rtcUtc, set only by the link-mgba extension), so every device in a room sees the same calendar from the frame-counter clock. Build 13 got this by compiling its own mGBA with REBIT_DETERMINISTIC_RTC; this artifact shares its core objects with single player, which keeps the player's local time (the flag defaults to false)."
+        },
+        {
+            "file": "patches/mgba-peko-link-core.patch",
+            "sha256": "bb15aa47e3f1060d16b7f917f7a1ae6f3cc1b6126dc13736e5872366bd94a909",
+            "why": "Exposes the libretro single-player core instance (recoreMgbaLibretroCore) so Recore's peko-link extension can attach its serial driver to that console during a PekoLink room. No behaviour change: nothing calls it unless a PekoLink room opens the extension."
         }
     ],
     "make": {
@@ -34,7 +39,8 @@
         "-DNDEBUG"
     ],
     "defines": [
-        "RECORE_EXT_LINK_MGBA"
+        "RECORE_EXT_LINK_MGBA",
+        "RECORE_EXT_PEKO_LINK"
     ],
     "raConsoleId": 5,
     "raExtensionConsoles": "gb:4,gbc:6,sgb:4",
@@ -42,12 +48,15 @@
     "profile": "st",
     "extensions": [
         "multi",
-        "link-mgba"
+        "link-mgba",
+        "peko-link"
     ],
     "nativeCoreSources": [
-        "recore_ext_link_mgba.c"
+        "recore_ext_link_mgba.c",
+        "recore_ext_peko_link.c"
     ],
     "notes": [
+        "Build 7 (2026-11-29): the peko-link extension (PekoLink beta): one console per device on a latency-tolerant cable that the extension attaches to the single-player instance only while a PekoLink room runs. Single player, classic link and GBA rollback are unchanged (link-mgba-2, snapshot ABI 3); the WASM changes, so the GBA rollback SHA-256 moves with it.",
         "Build 5 (2026-11-08): GB/GBC rooms in link-mgba (two consoles, mgba_dual's GB link scheduler unchanged; equivalent to mgba_gb_link over 3600 frames and 7-10% faster). The mGBA checkout adds src/gb/sio/lockstep.c to the libretro make. GBA link and single player are unchanged (the gba-link-rollback-13 equivalence tests pass); version stays link-mgba-2, snapshot ABI 3.",
         "Build 4 (2026-11-08): link-mgba-2 for classic lockstep rooms: recore_ext_link_detach (a seat leaves a running session and the others keep playing, as mgba_dual), recore_ext_link_attached, recore_ext_link_read_memory, recore_ext_link_reset and recore_ext_link_seat_hash. Whole-link snapshots of a session with a seat gone keep that seat's place zeroed and record the seats in attachedMask (snapshot ABI 3, same layout when every seat is present). Single player is unchanged.",
         "Build 3 (2026-11-07): the link-mgba extension (with multi) for 2-4 linked GBAs in one instance, built from the same mGBA objects as single player (decision 0004). It ports build 13's whole-link runtime (canonical snapshots, the lazily hashed ring, local-seat-only raster and audio, replay flag, link-mode barrier coalescing, PSG/VBlank/DMA/FIFO auxiliary state, save bytes in snapshots, frame-counter RTC) to Recore's conventions; snapshot ABI 3 keeps ABI 2's layout and save-in-snapshot rule. Single player is unchanged from build 2: the RTC patch is inert unless the extension sets GBA.rtcUtc.",

@@ -120,3 +120,148 @@ test(`mgba_recore_${build} boots a GBA cartridge with picture, sound, input, SRA
     assert.ok(outsidePsg(restored).equals(outsidePsg(atSave)), 'the slot holds the whole state');
     core.call('recore_deinit');
 });
+
+/* PekoLink (peko-link): two instances, one console each, wired only through the extension's messages */
+test(`mgba_recore_${build} peko-link: lifecycle, frame gating between two consoles, single player untouched`, { skip: !existsSync(artifact) }, async () => {
+    const open = async () => {
+        const core = await loadArtifact(artifact);
+        assert.equal(core.call('recore_init'), 0);
+        return core;
+    };
+    const host = await open();
+    const info = host.info();
+    assert.ok(info.extensions.includes('peko-link'));
+    assert.ok((BigInt(info.capabilities) & (1n << 36n)) !== 0n, 'RECORE_CAP_EXT_PEKO_LINK');
+    assert.equal(host.text(host.call('recore_ext_peko_version')), 'peko-link-1');
+    assert.equal(host.call('recore_ext_peko_open', 0, 0, 2, 3, 6, 0), -1, 'needs loaded content');
+
+    const guest = await open();
+    for (const core of [host, guest]) core.loadContent('/content/recore-test.gba', gbaTestRom());
+    // arguments: the host is seat 0, guests are not, K > D, at most 4 players
+    assert.equal(host.call('recore_ext_peko_open', 0, 1, 2, 3, 6, 0), -2);
+    assert.equal(host.call('recore_ext_peko_open', 1, 0, 2, 3, 6, 0), -2);
+    assert.equal(host.call('recore_ext_peko_open', 0, 0, 2, 6, 6, 0), -2);
+    assert.equal(host.call('recore_ext_peko_open', 0, 0, 5, 3, 6, 0), -2);
+    assert.equal(host.call('recore_ext_peko_begin_frame'), -1, 'not open');
+
+    // reference: the same 120 frames in single player, before any cable
+    const reference = await open();
+    reference.loadContent('/content/recore-test.gba', gbaTestRom());
+    for (let i = 0; i < 120; i += 1) reference.runFrame();
+    const referenceHash = reference.stateHash();
+
+    const D = 3;
+    const K = 6;
+    assert.equal(host.call('recore_ext_peko_open', 0, 0, 2, D, K, 1), 0);
+    assert.equal(guest.call('recore_ext_peko_open', 1, 1, 2, D, K, 1), 0);
+    assert.equal(host.call('recore_ext_peko_open', 0, 0, 2, D, K, 1), -2, 'already open');
+    const buffers = [host, guest].map((core) => core.call('recore_alloc', 65536));
+    const step = (core, buffer) => {
+        const ready = core.call('recore_ext_peko_begin_frame');
+        if (ready !== 1) return null;
+        core.runFrame(0);
+        assert.equal(core.call('recore_ext_peko_end_frame'), 0);
+        const size = core.call('recore_ext_peko_outgoing', buffer, 65536);
+        assert.ok(size >= 8, 'a message every frame');
+        return core.module.HEAPU8.slice(buffer, buffer + size);
+    };
+    const deliver = (core, bytes) => {
+        const pointer = core.call('recore_alloc', bytes.length);
+        core.module.HEAPU8.set(bytes, pointer);
+        const result = core.call('recore_ext_peko_incoming', pointer, bytes.length);
+        core.call('recore_free', pointer);
+        return result;
+    };
+
+    // the guest replays host frame F in its frame F + D: without bundles it stops at frame D
+    for (let i = 0; i < D; i += 1) assert.ok(step(guest, buffers[1]));
+    assert.equal(guest.call('recore_ext_peko_begin_frame'), 0, 'waits for host frame 0');
+    assert.equal(guest.call('recore_ext_peko_frame'), D);
+    // the host runs K frames on its own, then waits for the guest's replies to frame 0
+    const bundles = [];
+    for (let i = 0; i < K; i += 1) bundles.push(step(host, buffers[0]));
+    assert.equal(host.call('recore_ext_peko_begin_frame'), 0, 'waits for the replies to frame 0');
+    // a message only once: taking it twice gives nothing
+    assert.equal(host.call('recore_ext_peko_outgoing', buffers[0], 65536), 0);
+    // bundles arrive in order; each guest frame then answers one host frame
+    const replies = [];
+    for (const bundle of bundles) {
+        assert.equal(deliver(guest, bundle), 0);
+        assert.equal(deliver(guest, bundle), 0, 'a duplicate is ignored');
+        const reply = step(guest, buffers[1]);
+        assert.ok(reply);
+        replies.push(reply);
+    }
+    for (const reply of replies) assert.equal(deliver(host, reply), 0);
+    assert.ok(step(host, buffers[0]), 'the replies to frame 0 release frame K');
+    // malformed messages are rejected
+    assert.equal(deliver(host, new Uint8Array([2, 1, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0])), -2, 'short replies');
+    assert.equal(deliver(guest, new Uint8Array([9, 0, 0, 0, 0, 0, 0, 0])), -2, 'unknown type');
+
+    // closing restores the console's own serial port; single player then matches the reference
+    assert.equal(host.call('recore_ext_peko_close'), 0);
+    assert.equal(host.call('recore_ext_peko_close'), 0, 'closing twice is fine');
+    const fresh = await open();
+    fresh.loadContent('/content/recore-test.gba', gbaTestRom());
+    assert.equal(fresh.call('recore_ext_peko_open', 0, 0, 2, D, K, 0), 0);
+    assert.equal(fresh.call('recore_ext_peko_close'), 0);
+    for (let i = 0; i < 120; i += 1) fresh.runFrame();
+    assert.equal(fresh.stateHash(), referenceHash, 'opening and closing the cable changes nothing in single player');
+    for (const core of [host, guest, reference, fresh]) core.call('recore_deinit');
+});
+
+// build-cores' generated MULTI-mode SIO stress cartridge (no game data), when that checkout is next to this one
+const sioRomModule = path.resolve(root, '../build-cores/scripts/lib/gba-sio-test-rom.mjs');
+const sioRoms = existsSync(sioRomModule) ? await import(sioRomModule) : null;
+
+for (const players of [2, 4]) {
+    test(`mgba_recore_${build} peko-link carries SIO traffic between ${players} consoles plugged in mid-game`, { skip: !existsSync(artifact) || !sioRoms }, async () => {
+        const consoles = [];
+        for (let seat = 0; seat < players; seat += 1) {
+            const core = await loadArtifact(artifact);
+            assert.equal(core.call('recore_init'), 0);
+            core.loadContent('/content/sio-stress.gba', sioRoms.buildGbaSioTestRom());
+            // the player's game was already running when the room plugged the cable in
+            for (let i = 0; i < 300; i += 1) core.runFrame(0);
+            consoles.push({ core, seat, buffer: core.call('recore_alloc', 65536), inbox: [] });
+        }
+        const D = 3;
+        const K = 7;
+        for (const { core, seat } of consoles) assert.equal(core.call('recore_ext_peko_open', seat === 0 ? 0 : 1, seat, players, D, K, 0), 0);
+        const deliver = (target, bytes) => {
+            const pointer = target.core.call('recore_alloc', bytes.length);
+            target.core.module.HEAPU8.set(bytes, pointer);
+            assert.equal(target.core.call('recore_ext_peko_incoming', pointer, bytes.length), 0);
+            target.core.call('recore_free', pointer);
+        };
+        // one frame per tick on every console; each message arrives one tick later, in order
+        for (let tick = 0; tick < 1200; tick += 1) {
+            for (const target of consoles) for (const bytes of target.inbox.splice(0)) deliver(target, bytes);
+            const outgoing = [];
+            for (const c of consoles) {
+                const ready = c.core.call('recore_ext_peko_begin_frame');
+                assert.ok(ready >= 0);
+                if (ready === 0) continue;
+                c.core.runFrame(0);
+                assert.equal(c.core.call('recore_ext_peko_end_frame'), 0);
+                const size = c.core.call('recore_ext_peko_outgoing', c.buffer, 65536);
+                outgoing.push([c.seat, c.core.module.HEAPU8.slice(c.buffer, c.buffer + size)]);
+            }
+            for (const [seat, bytes] of outgoing) {
+                if (seat === 0) for (const guest of consoles.slice(1)) guest.inbox.push(bytes);
+                else consoles[0].inbox.push(bytes);
+            }
+        }
+        const stat = (c, which) => c.core.call('recore_ext_peko_stat', which) >>> 0;
+        for (const c of consoles) {
+            // every console kept running (a one-tick network never makes anyone wait long) and the cable carried transfers
+            assert.ok(c.core.call('recore_ext_peko_frame') > 1100, `seat ${c.seat} ran ${c.core.call('recore_ext_peko_frame')} frames`);
+            assert.ok(stat(c, 0) > 1000, `seat ${c.seat} transfers ${stat(c, 0)}`);
+            assert.equal(stat(c, 2), 0, `seat ${c.seat} aborted transfers`);
+        }
+        for (const { core } of consoles) {
+            assert.equal(core.call('recore_ext_peko_close'), 0);
+            core.call('recore_deinit');
+        }
+    });
+}
