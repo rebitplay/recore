@@ -252,7 +252,7 @@ Both return `RECORE_E_UNSUPPORTED` in artifacts without a microphone and `RECORE
 consoles (build 5; see "Game Boy rooms" below). Built into artifacts whose recipe defines
 `RECORE_EXT_LINK_MGBA` and names `recore_ext_link_mgba.c` in `nativeCoreSources` (that source is
 compiled with the emulator core's own make flags, so mGBA's structs match the core's objects);
-today `mgba_recore_7` (build 7 also carries `peko-link`, below). `recore_info_json` lists `"multi"` and `"link-mgba"` in
+today `mgba_recore_8` (build 7 and later also carry `peko-link`, below). `recore_info_json` lists `"multi"` and `"link-mgba"` in
 `extensions` and adds `"link": {"version": "link-mgba-2", "snapshotAbi": 3, "minPlayers": 2,
 "maxPlayers": 4}`; capability bits 32 and 34 are set. Identity: `recore-abi-1+link-mgba-2`,
 snapshot ABI 3. Additive only: no existing export, struct or behaviour of `recore-abi-1` changes,
@@ -415,7 +415,7 @@ protocol, the per-frame calls and the message layouts are in [peko-link.md](peko
 | --- | --- |
 | `const char *recore_ext_peko_version(void)` | `"peko-link-1"`; NULL in other artifacts |
 | `int recore_ext_peko_open(role, seat, players, delay, reply_lag, flags)` | Host (role 0) is seat 0; 2-4 players; D ≤ 60 < K < 256; `RECORE_PEKO_FLAG_GEN3`. `RECORE_E_STATE` before content is loaded |
-| `int recore_ext_peko_close(void)` | Restores the console's own serial port |
+| `int recore_ext_peko_close(void)` | Restores the console's own serial port; a transfer in flight ends with no partner (0xFFFF), build 8. `recore_unload` closes it too |
 | `int recore_ext_peko_begin_frame(void)` | 1: run the frame; 0: wait (messages missing), ask again |
 | `int recore_ext_peko_end_frame(void)` | Closes the frame and prepares its message |
 | `uint32_t recore_ext_peko_outgoing(void *out, uint32_t capacity)` | The message, once (size, 0 if none or short) |

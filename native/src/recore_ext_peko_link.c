@@ -21,12 +21,20 @@
  *   - Gen 3 Pokemon (flag RECORE_PEKO_FLAG_GEN3) checksum every 9-transfer block over the words
  *     each console received; under the skew the consoles received different pairs, so each side
  *     replaces the others' slot-0 checksum with its own sum, only between two full blocks.
- *   - A transfer the game cancels (mode switch, SIOCNT rewrite) is aborted like on hardware; every
- *     host transfer is still answered so the pairing never waits on it.
+ *   - A transfer the game cancels (a mode switch) is aborted like on hardware; every host transfer
+ *     is still answered so the pairing never waits on it. A host transfer cancelled after its frame
+ *     was published already completed on the guests (they replay whole frames); the host side
+ *     still ends it as aborted.
+ *   - Unplugging (close) ends a transfer in flight as with no partner (0xFFFF from every other
+ *     seat) and restores the lines of a console without a cable, so a game polling the busy bit
+ *     sees its link error instead of hanging.
  *
  * Messages (little endian) the host passes between devices unchanged and in order:
  *   bundle (host -> guests): u8 type=1, i8 host SIO mode, u16 count, u32 host frame,
- *                            count x { u32 offset, u16 cycles, u8 flags, u8 0, u16 words[4] }
+ *                            count x { u32 offset, u16 cycles (low), u8 flags, u8 cycles (high),
+ *                                      u16 words[4] }
+ *                            (build 7 sent the high byte as 0: slow 3-4 player transfers came out
+ *                            65,536 cycles short; both builds read each other's bundles)
  *   replies (guest -> host): u8 type=2, u8 seat, i8 guest SIO mode, u8 0, u32 guest frame,
  *                            u16 count, u16 0, count x { u32 host frame, u16 slot, u16 word }
  *
@@ -63,13 +71,17 @@ struct mCore *recoreMgbaLibretroCore(void);
 #define PEKO_MAX_REPLIES (4u * PEKO_MAX_SLOTS) /* answers in one guest frame, carried-over ones included */
 #define PEKO_OUT_MAX (PEKO_BUNDLE_HEADER + PEKO_MAX_SLOTS * PEKO_BUNDLE_ENTRY > PEKO_REPLY_HEADER + PEKO_MAX_REPLIES * PEKO_REPLY_ENTRY ? PEKO_BUNDLE_HEADER + PEKO_MAX_SLOTS * PEKO_BUNDLE_ENTRY : PEKO_REPLY_HEADER + PEKO_MAX_REPLIES * PEKO_REPLY_ENTRY)
 #define PEKO_FLAG_ABORTED 0x01u
+#define PEKO_FRAME_CYCLES 280896u /* one GBA frame */
+#define PEKO_MAX_OFFSET (2u * PEKO_FRAME_CYCLES) /* a frame runs a little over when the core overshoots */
+#define PEKO_MAX_CYCLES 131072u   /* the slowest transfer (9,600 baud, four GBAs) is 125,829 */
+#define PEKO_GEN3_BLOCK 9u
 #define PEKO_MODE_UNKNOWN (-1)
 
 enum PekoRole { PEKO_HOST = 0, PEKO_GUEST = 1 };
 
 struct PekoTransfer {
     uint32_t offset;
-    uint16_t cycles;
+    uint32_t cycles;
     uint8_t flags;
     uint16_t words[4];
     /* host: guests' replies to this transfer */
@@ -85,11 +97,15 @@ struct PekoFrame {
     struct PekoTransfer transfers[PEKO_MAX_SLOTS];
 };
 
+/* the checksum phase of one host frame, as this console saw it */
 struct PekoGen3 {
-    uint32_t frame;
+    uint32_t frame;      /* host frame of the current block */
+    uint32_t next;       /* the slot expected next: a gap (an aborted or skipped transfer) breaks the block */
+    bool contiguous;
     uint16_t sum;
+    uint32_t prevFrame;
+    bool prevBlock;      /* the previous host frame was exactly one full 9-transfer block */
     uint16_t prevSum;
-    uint32_t lastSlot;
     uint32_t fixed;
     bool started;
 };
@@ -127,6 +143,7 @@ static struct {
     uint16_t applyNext;   /* its slot */
     int64_t guestStart[PEKO_RING]; /* emulated cycle each guest frame started at */
     bool slaveBusy;
+    uint32_t slaveFrame;  /* host frame of the transfer in flight */
     uint16_t data[4];
     uint8_t *replies;     /* this guest frame's answers (PEKO_REPLY_ENTRY each) */
     uint32_t replyCount;
@@ -172,32 +189,81 @@ static void pekoApplyReady(void) {
     sio->rcnt = GBASIORegisterRCNTSetSd(sio->rcnt, ready);
 }
 
+static bool frameIsBlock(const struct PekoFrame *f, uint32_t frame) {
+    if (f->frame != frame || f->count != PEKO_GEN3_BLOCK) {
+        return false;
+    }
+    for (uint32_t slot = 0; slot < f->count; ++slot) {
+        if (f->transfers[slot].flags & PEKO_FLAG_ABORTED) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/*
+ * Whether slot 0 of host frame `frame` carries the checksum: a guest holds the host's whole bundle
+ * before it replays slot 0, so it repairs only when this frame and the one before are full
+ * 9-transfer blocks (a handshake or a single-word exchange right after a block is never rewritten).
+ * The host cannot know its own frame yet, and must not ask the peers: their words are K frames
+ * behind, still from the handshake when the host's game starts checking blocks. It relies on its own
+ * previous frame being a full, gap-free block (pekoGen3's prevBlock), as pokeemerald's DoRecv does.
+ */
+static bool gen3BlockPhase(uint32_t frame) {
+    if (P.role == PEKO_GUEST) {
+        return frame >= 1 && frameIsBlock(ringFrame(frame), frame) && frameIsBlock(ringFrame(frame - 1), frame - 1);
+    }
+    return true;
+}
+
+static void gen3Roll(struct PekoGen3 *g, uint32_t frame) {
+    if (g->started && g->frame != frame) {
+        g->prevFrame = g->frame;
+        g->prevBlock = g->contiguous && g->next == PEKO_GEN3_BLOCK;
+        g->prevSum = g->sum;
+    }
+    if (!g->started || g->frame != frame) {
+        g->frame = frame;
+        g->next = 0;
+        g->contiguous = true;
+        g->sum = 0;
+        g->started = true;
+    }
+}
+
+/* A transfer this console aborted: the block it belongs to is not a full one. */
+static void pekoGen3Abort(uint32_t frame) {
+    if (!(P.flags & RECORE_PEKO_FLAG_GEN3)) {
+        return;
+    }
+    gen3Roll(&P.gen3, frame);
+    P.gen3.contiguous = false;
+}
+
 /* gen 3 Pokemon block checksum (pokeemerald link.c DoRecv): see the file comment */
 static void pekoGen3(uint32_t frame, uint32_t slot, uint16_t data[4]) {
     if (!(P.flags & RECORE_PEKO_FLAG_GEN3)) {
         return;
     }
     struct PekoGen3 *g = &P.gen3;
+    gen3Roll(g, frame);
+    if (slot != g->next) {
+        g->contiguous = false;
+    }
+    g->next = slot + 1;
     if (slot == 0) {
-        bool block = g->started && g->frame + 1 == frame && g->lastSlot == 8;
-        g->prevSum = g->sum;
-        g->sum = 0;
-        g->frame = frame;
-        g->lastSlot = 0;
-        g->started = true;
-        if (!block) {
-            return;
-        }
-        for (uint32_t i = 0; i < P.players; ++i) {
-            if (i != P.seat && data[i] != g->prevSum) {
-                data[i] = g->prevSum;
-                ++g->fixed;
+        bool block = g->prevFrame + 1 == frame && g->prevBlock && gen3BlockPhase(frame);
+        if (block) {
+            for (uint32_t i = 0; i < P.players; ++i) {
+                if (i != P.seat && data[i] != g->prevSum) {
+                    data[i] = g->prevSum;
+                    ++g->fixed;
+                }
             }
         }
         return;
     }
-    g->lastSlot = slot;
-    if (slot <= 8) {
+    if (slot < PEKO_GEN3_BLOCK) {
         for (uint32_t i = 0; i < P.players; ++i) {
             g->sum = (uint16_t) (g->sum + data[i]);
         }
@@ -222,9 +288,23 @@ static void drvSetMode(struct GBASIODriver *driver, enum GBASIOMode mode) {
         return;
     }
     P.mode = mode;
+    struct GBASIO *sio = &P.gba->sio;
     if (P.role == PEKO_GUEST && P.slaveBusy) {
-        /* like hardware: switching modes aborts the transfer in flight (its reply is already out) */
+        /* like hardware: switching modes aborts the transfer in flight (its reply is already out);
+           its completion must not fire if the game comes back to multiplayer before it was due */
         P.slaveBusy = false;
+        mTimingDeschedule(&P.gba->timing, &sio->completeEvent);
+        sio->siocnt = GBASIOMultiplayerClearBusy(sio->siocnt);
+        pekoGen3Abort(P.slaveFrame);
+        ++P.aborts;
+    }
+    if (P.role == PEKO_HOST && P.busy) {
+        /* the host's own transfer: abort it now (still published, so guests answer it) */
+        P.busy = false;
+        mTimingDeschedule(&P.gba->timing, &P.hostEvent);
+        ringFrame(P.curFrame)->transfers[P.curSlot].flags |= PEKO_FLAG_ABORTED;
+        sio->siocnt = GBASIOMultiplayerClearBusy(sio->siocnt);
+        pekoGen3Abort(P.curFrame);
         ++P.aborts;
     }
     pekoApplyReady();
@@ -244,7 +324,7 @@ static bool drvStart(struct GBASIODriver *driver) {
     struct PekoTransfer *t = &f->transfers[slot];
     memset(t, 0, sizeof(*t));
     t->offset = (uint32_t) (pekoEmu() - P.frameStart);
-    t->cycles = (uint16_t) GBASIOTransferCycles(sio->mode, sio->siocnt, (int) P.players - 1);
+    t->cycles = (uint32_t) GBASIOTransferCycles(sio->mode, sio->siocnt, (int) P.players - 1);
     t->words[0] = P.gba->memory.io[GBA_REG(SIOMLT_SEND)];
     /* pair with each guest's reply to the same slot K frames earlier (present: the frame was gated) */
     const struct PekoFrame *from = P.frame >= P.replyLag ? ringFrame(P.frame - P.replyLag) : NULL;
@@ -274,6 +354,7 @@ static void hostComplete(struct mTiming *timing, void *context, uint32_t cyclesL
     struct PekoTransfer *t = &ringFrame(P.curFrame)->transfers[P.curSlot];
     if (P.gba->sio.mode != GBA_SIO_MULTI) {
         t->flags |= PEKO_FLAG_ABORTED; /* still published, so guests answer it */
+        pekoGen3Abort(P.curFrame);
         ++P.aborts;
         return;
     }
@@ -319,6 +400,7 @@ static void guestServe(const struct PekoFrame *f, uint16_t slot) {
         P.data[P.seat] = word;
         pekoGen3(f->frame, slot, P.data);
         P.slaveBusy = true;
+        P.slaveFrame = f->frame;
         sio->siocnt |= 0x80;
         mTimingDeschedule(&P.gba->timing, &sio->completeEvent);
         mTimingSchedule(&P.gba->timing, &sio->completeEvent, t->cycles);
@@ -339,6 +421,7 @@ static void guestApply(void) {
     if (P.slaveBusy && !mTimingIsScheduled(&P.gba->timing, &P.gba->sio.completeEvent)) {
         /* the game cancelled the transfer: it will never complete */
         P.slaveBusy = false;
+        pekoGen3Abort(P.slaveFrame);
         ++P.aborts;
     }
     while (!P.slaveBusy && (int64_t) P.applyFrame + P.delay <= (int64_t) P.frame) {
@@ -459,9 +542,27 @@ RECORE_API int recore_ext_peko_close(void) {
         return RECORE_OK;
     }
     if (P.gba) {
+        struct GBASIO *sio = &P.gba->sio;
         mTimingDeschedule(&P.gba->timing, &P.hostEvent);
         mTimingDeschedule(&P.gba->timing, &P.applyEvent);
+        bool inFlight = P.busy || P.slaveBusy || (sio->mode == GBA_SIO_MULTI && GBASIOMultiplayerIsBusy(sio->siocnt));
+        if (P.slaveBusy) {
+            mTimingDeschedule(&P.gba->timing, &sio->completeEvent);
+        }
+        uint16_t own = P.gba->memory.io[GBA_REG(SIOMLT_SEND)];
         GBASIOSetDriver(&P.gba->sio, P.previousDriver);
+        if (sio->mode == GBA_SIO_MULTI) {
+            /* the lines of a console without a cable (mGBA's own GBASIOWriteSIOCNT without a driver) */
+            sio->rcnt = GBASIORegisterRCNTSetSi(sio->rcnt, false);
+            sio->siocnt = GBASIOMultiplayerSetSlave(sio->siocnt, true);
+            sio->siocnt = GBASIOMultiplayerSetId(sio->siocnt, 0);
+            sio->siocnt = GBASIOMultiplayerFillReady(sio->siocnt);
+            if (inFlight) {
+                /* unplugged mid-transfer: it ends with nobody on the other end */
+                uint16_t data[4] = { own, 0xFFFF, 0xFFFF, 0xFFFF };
+                GBASIOMultiplayerFinishTransfer(sio, data, 0);
+            }
+        }
     }
     free(P.ring);
     free(P.out);
@@ -565,7 +666,7 @@ RECORE_API int recore_ext_peko_end_frame(void) {
             e[4] = (uint8_t) t->cycles;
             e[5] = (uint8_t) (t->cycles >> 8);
             e[6] = t->flags;
-            e[7] = 0;
+            e[7] = (uint8_t) (t->cycles >> 16);
             for (int w = 0; w < 4; ++w) {
                 e[8 + 2 * w] = (uint8_t) t->words[w];
                 e[9 + 2 * w] = (uint8_t) (t->words[w] >> 8);
@@ -638,6 +739,14 @@ RECORE_API int recore_ext_peko_incoming(const void *data, uint32_t size) {
         if (frame >= P.applyFrame + PEKO_RING || frame < P.applyFrame) {
             return RECORE_E_STATE; /* outside the replay window: the host is too far ahead (or a stale frame) */
         }
+        for (uint16_t slot = 0; slot < count; ++slot) {
+            /* a malformed bundle must not stall the replay (an offset or length no frame can have) */
+            const uint8_t *e = m + PEKO_BUNDLE_HEADER + slot * PEKO_BUNDLE_ENTRY;
+            uint32_t cycles = (uint32_t) rd16(e + 4) | ((uint32_t) e[7] << 16);
+            if (rd32(e) > PEKO_MAX_OFFSET || cycles == 0 || cycles > PEKO_MAX_CYCLES || (e[6] & ~PEKO_FLAG_ABORTED)) {
+                return RECORE_E_ARGUMENT;
+            }
+        }
         f->frame = frame;
         f->count = count;
         f->hostMode = (int8_t) m[1];
@@ -645,7 +754,7 @@ RECORE_API int recore_ext_peko_incoming(const void *data, uint32_t size) {
             const uint8_t *e = m + PEKO_BUNDLE_HEADER + slot * PEKO_BUNDLE_ENTRY;
             struct PekoTransfer *t = &f->transfers[slot];
             t->offset = rd32(e);
-            t->cycles = rd16(e + 4);
+            t->cycles = (uint32_t) rd16(e + 4) | ((uint32_t) e[7] << 16);
             t->flags = e[6];
             for (int w = 0; w < 4; ++w) {
                 t->words[w] = rd16(e + 8 + 2 * w);
@@ -657,7 +766,7 @@ RECORE_API int recore_ext_peko_incoming(const void *data, uint32_t size) {
     if (m[0] == 2 && P.role == PEKO_HOST && size >= PEKO_REPLY_HEADER) {
         uint32_t seat = m[1];
         uint16_t count = rd16(m + 8);
-        if (seat == 0 || seat >= P.players || size != PEKO_REPLY_HEADER + (uint32_t) count * PEKO_REPLY_ENTRY) {
+        if (seat == 0 || seat >= P.players || count > PEKO_MAX_REPLIES || size != PEKO_REPLY_HEADER + (uint32_t) count * PEKO_REPLY_ENTRY) {
             return RECORE_E_ARGUMENT;
         }
         int64_t done = (int64_t) rd32(m + 4);

@@ -265,3 +265,75 @@ for (const players of [2, 4]) {
         }
     });
 }
+
+test(`mgba_recore_${build} peko-link: unplugging mid-transfer ends it, malformed bundles are rejected, unload closes the cable`, { skip: !existsSync(artifact) || !sioRoms }, async () => {
+    const boot = async () => {
+        const core = await loadArtifact(artifact);
+        assert.equal(core.call('recore_init'), 0);
+        core.loadContent('/content/sio-stress.gba', sioRoms.buildGbaSioTestRom());
+        for (let i = 0; i < 100; i += 1) core.runFrame(0);
+        return core;
+    };
+    const host = await boot();
+    const guest = await boot();
+    const pair = [host, guest];
+    pair.forEach((core, seat) => {
+        assert.equal(core.call('recore_ext_peko_open', seat, seat, 2, 3, 7, 0), 0);
+        core.buffer = core.call('recore_alloc', 8192);
+    });
+    const deliver = (target, bytes) => {
+        target.module.HEAPU8.set(bytes, target.buffer);
+        return target.call('recore_ext_peko_incoming', target.buffer, bytes.length);
+    };
+    // SIOCNT in the I/O block of a state (see the reviewer's repro): bit 7 is busy
+    const siocnt = (core) => {
+        const state = core.saveState();
+        return new DataView(state.buffer, state.byteOffset).getUint16(0x528, true);
+    };
+    let unplugged = false;
+    for (let i = 0; i < 300 && !unplugged; i += 1) {
+        for (const [core, other] of [[host, guest], [guest, host]]) {
+            if (!core.call('recore_ext_peko_begin_frame')) continue;
+            core.runFrame(0);
+            assert.equal(core.call('recore_ext_peko_end_frame'), 0);
+            const size = core.call('recore_ext_peko_outgoing', core.buffer, 8192);
+            assert.equal(deliver(other, core.module.HEAPU8.slice(core.buffer, core.buffer + size)), 0);
+        }
+        if (!(siocnt(host) & 0x80) || !host.call('recore_ext_peko_stat', 0)) continue;
+        // the host's transfer is in flight: unplug it
+        assert.equal(host.call('recore_ext_peko_close'), 0);
+        assert.equal(siocnt(host) & 0x80, 0, 'the transfer in flight ended with the cable');
+        for (let j = 0; j < 120; j += 1) host.runFrame(0);
+        assert.equal(siocnt(host) & 0x80, 0, 'the game keeps running without a cable, never stuck busy');
+        unplugged = true;
+    }
+    assert.ok(unplugged, 'caught a host transfer in flight');
+
+    // a bundle no host can send is refused before it is stored (the guest is past frame 0 by now)
+    const frame = guest.call('recore_ext_peko_frame');
+    const bundle = (offset, cycles, flags = 0) => {
+        const bytes = new Uint8Array(8 + 16);
+        const view = new DataView(bytes.buffer);
+        bytes[0] = 1;
+        bytes[1] = 2; // MULTI
+        view.setUint16(2, 1, true);
+        view.setUint32(4, frame + 1, true);
+        view.setUint32(8, offset, true);
+        view.setUint16(12, cycles & 0xffff, true);
+        bytes[14] = flags;
+        bytes[15] = cycles >>> 16;
+        return bytes;
+    };
+    assert.equal(deliver(guest, bundle(0xfffffff0, 3140)), -2, 'offset past any frame');
+    assert.equal(deliver(guest, bundle(1000, 0)), -2, 'zero-length transfer');
+    assert.equal(deliver(guest, bundle(1000, 200000)), -2, 'longer than the slowest transfer');
+    assert.equal(deliver(guest, bundle(1000, 3140, 0x80)), -2, 'unknown flag');
+    assert.equal(deliver(guest, bundle(1000, 125829)), 0, 'the slowest 4-player transfer (9,600 baud) keeps its length');
+
+    // unloading the game unplugs the cable: it can be opened again on the next game
+    guest.loadContent('/content/sio-stress.gba', sioRoms.buildGbaSioTestRom());
+    assert.equal(guest.call('recore_ext_peko_begin_frame'), -1, 'the reload closed the cable');
+    assert.equal(guest.call('recore_ext_peko_open', 1, 1, 2, 3, 7, 0), 0);
+    assert.equal(guest.call('recore_ext_peko_close'), 0);
+    for (const core of pair) core.call('recore_deinit');
+});

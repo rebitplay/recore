@@ -29,9 +29,19 @@ The extension is in `native/src/recore_ext_peko_link.c`; the ABI is in `native/i
   9-transfer block over the words each console received, and every console compares the others'
   checksums with its own. Under the skew the consoles received different pairs, so each side
   replaces the others' slot-0 checksum with its own sum, only between two full blocks (the handshake
-  passes untouched). It needs no ROM addresses.
-- **Aborts**: a transfer the game cancels (a serial mode switch, a SIOCNT rewrite) is aborted as on
-  hardware; the host still publishes it and guests still answer it, so pairing never waits on it.
+  passes untouched). It needs no ROM addresses. A block is exactly 9 transfers in one host frame with
+  no gap or abort. A guest repairs only when it holds two such consecutive frames in the host's
+  bundles, so a handshake or single-word exchange right after a block keeps its words. The host
+  repairs after its own full block: the guests' words it pairs are K frames older, still from the
+  handshake when its game starts checking blocks (build 8).
+- **Aborts**: a transfer the game cancels (a serial mode switch) is aborted as on hardware; the host
+  still publishes it and guests still answer it, so pairing never waits on it. The switch cancels the
+  completion too, so returning to multiplayer before it was due never finishes a stale exchange. A
+  host transfer cancelled after its frame was published already completed on the guests (they
+  replay whole frames).
+- **Unplugging** (`recore_ext_peko_close`) mid-transfer ends that transfer with nobody on the other
+  end (0xFFFF from every other seat) and restores the lines of a console without a cable (slave, ID
+  0), so a game polling the busy bit sees its link error instead of hanging (build 8).
 
 D and K come from the room's measured latency: with L = ⌈(one-way latency + jitter) / frame⌉,
 D = L + 2 and K = D + L + 2.
@@ -49,7 +59,7 @@ Message layouts (little endian):
 
 | Message | Layout |
 |---|---|
-| Bundle (host → guests) | u8 1, i8 host serial mode, u16 count, u32 host frame, count × {u32 offset, u16 cycles, u8 flags, u8 0, u16 words[4]} |
+| Bundle (host → guests) | u8 1, i8 host serial mode, u16 count, u32 host frame, count × {u32 offset, u16 cycles (bits 0-15), u8 flags, u8 cycles (bits 16-23), u16 words[4]} |
 | Replies (guest → host) | u8 2, u8 seat, i8 guest serial mode, u8 0, u32 guest frame, u16 count, u16 0, count × {u32 host frame, u16 slot, u16 word} |
 
 ## Evidence (2026-11-29)
@@ -69,9 +79,23 @@ with the ideal cable's:
 | Quetzal 9.1 | 2- and 4-player sessions, Colosseum 6v6 battle, Trade Center, saving during a session |
 
 Also: 0.5 s and 2 s network freezes and guest clocks 0.5 % fast, 0.5 % slow and 2 % slow (pauses only,
-no desync), and the real `mgba_recore_7` artifact in Node (`peko-link` between Recore instances):
+no desync), and the real `mgba_recore_7` (and build 8) artifact in Node (`peko-link` between Recore instances):
 Emerald trade at 100, 200 ± 20 and 300 ± 40 ms with correct saves, Quetzal 2- and 4-player sessions.
 Radical Red disables its link rooms, so it has nothing for a cable to carry.
 
 Not covered yet: Battle Tower link, contests, Berry Blender; Quetzal multi battles were only partly
 scripted; other Quetzal releases than 9.1 English.
+
+## Build 8 (2026-11-30)
+
+Review fixes, same protocol `peko-link-1` (build 7 and build 8 read each other's messages):
+
+- Slow 3-4 player transfers keep their full length: build 7 sent `cycles` in 16 bits, so a
+  9,600-baud transfer of three or four GBAs (94,884 and 125,829 cycles) finished 65,536 cycles
+  early. Build 8 sends bits 16-23 in the byte build 7 left 0.
+- A guest rejects a bundle with an offset beyond two frames, a length of 0 or over 131,072 cycles, or
+  an unknown flag, before storing it; the host rejects a reply count over its limit.
+- `recore_unload` (a new game, a reload) closes the cable before the core frees its board.
+- Unplugging, aborts and the checksum repair as above. Emerald, FireRed, LeafGreen and Quetzal saves
+  from the proof scripts are byte-identical to build 7's.
+

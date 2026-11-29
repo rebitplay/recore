@@ -305,6 +305,8 @@ RECORE_API void recore_unload(void) {
 #endif
     /* as RetroArch: the hardware context goes (context_destroy) before retro_unload_game */
     recore_hw_before_unload();
+    /* a PekoLink cable holds this game's board: unplug it first */
+    recore_ext_peko_close();
     retro_unload_game();
     R.loaded = false;
     R.no_game = false;
