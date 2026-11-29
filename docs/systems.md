@@ -60,6 +60,17 @@ Threads and shared memory today:
   happens to be isolated. Recore's NDS rollback must run without shared memory.
 - `parallel-v1` also needs SharedArrayBuffer; the app no longer starts it.
 
+## SNES multitap in rooms
+
+Rooms of three or four SNES players put the multitap (device 257) on port 2: libretro ports 1-3
+become players 2-4. snes9x's state keeps the multitap's first two pad assignments per port
+(`SControlSnapshot` internal bytes 56-59), so a state saved with plain controllers sends players 2
+and 3 to pad 0 once loaded with the multitap. Setting the device again fixes the map but rewinds
+port 2's read position, which changes the state's bytes (peers would disagree). The client instead
+writes pads 1 and 2 into the state's `CTL` block before loading it (`snes-multitap.ts`): the same
+bytes on every peer, no change for a state saved with the multitap. `tests/wasm/snes9x.test.mjs`
+covers the quirk, the rewrite, and four-player determinism.
+
 ## Audit gaps
 
 - **Not checked out:** mgba, sameboy, gpsp, azahar. Waves 1 (mgba) and 4 (sameboy) start with an
@@ -70,7 +81,7 @@ Threads and shared memory today:
 
 | Mode | Systems |
 | --- | --- |
-| Retro lockstep | NES, SNES, Genesis/SMS/GG, C64 |
+| Retro lockstep | NES, SNES, Genesis/SMS/GG, C64 (SNES: 3–4 players over Edge Link through the multitap) |
 | Retro rollback | NES, SNES, Genesis/SMS/GG |
 | Link cable | GB, GBC, GBA |
 | GBA link rollback | GBA (backend also allows GB/GBC; client does not) |

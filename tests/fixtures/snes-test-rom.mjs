@@ -13,6 +13,8 @@
  *   4: the ROM byte at $00FF00 (a Game Genie cheat target)
  *   5: the A button of controller 2
  *   6: the A button on port 2's second data line, which only a multitap fills (player 3)
+ *   7: the A button of the multitap's third pad (player 4), read by hand with port 2's select
+ *      line low, as 4-player games read it
  */
 export const SNES_TEST_COLOR = 0x7e88; // BGR555: red 8, green 20, blue 31
 /** The work RAM byte the cartridge copies to SRAM byte 2 (a Pro Action Replay target). */
@@ -63,6 +65,7 @@ function createAssembler(origin) {
         asl: () => emit(0x0a),
         rol: () => emit(0x2a),
         lsr: () => emit(0x4a),
+        andImm: (value) => emit(0x29, value),
         bne: (name) => branch(0xd0, name),
         bcs: (name) => branch(0xb0, name),
         bra: (name) => branch(0x80, name),
@@ -233,6 +236,19 @@ function program(spc, imageAddress) {
     a.ldaImm(0);
     a.rol();
     a.staLong(SRAM + 6);
+    // the multitap's third and fourth pads answer on port 2 while its select line ($4201 bit 7)
+    // is low: latch, skip B Y Select Start and the D-pad, then the ninth bit of data line 1 is A
+    a.ldaImm(0x7f);
+    a.sta(0x4201);
+    a.ldaImm(0x01);
+    a.sta(0x4016);
+    a.stz(0x4016);
+    for (let bit = 0; bit < 8; bit += 1) a.lda(0x4017);
+    a.lda(0x4017);
+    a.andImm(0x01);
+    a.staLong(SRAM + 7);
+    a.ldaImm(0xff);
+    a.sta(0x4201);
     a.rti();
 
     a.label('irq');

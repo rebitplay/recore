@@ -190,22 +190,103 @@ test('snes9x_recore_1 states: deterministic replays and rollback slots', { skip:
 test('snes9x_recore_1 reads players 2 to 5 through a multitap on port 2, as RetroArch does for 3+ player rooms', { skip: !existsSync(artifact) }, async () => {
     const core = await loadArtifact(artifact);
     core.loadContent('/content/recore-test.sfc', snesTestRom());
-    const sram = () => [...core.memory(RETRO_MEMORY_SAVE_RAM).subarray(5, 7)];
+    // SRAM 5: controller 2 (player 2), 6: port 2's second data line (player 3), 7: the multitap's third pad (player 4)
+    const sram = () => [...core.memory(RETRO_MEMORY_SAVE_RAM).subarray(5, 8)];
     const press = (port) => {
         for (let p = 0; p < 4; p += 1) core.setButtons(p, p === port ? 1 << JOYPAD_A : 0);
         core.runFrame();
         return sram();
     };
     for (let i = 0; i < 5; i += 1) core.runFrame();
-    // plain joypads: port 2 is controller 2, nothing on the second data line
-    assert.deepEqual(press(1), [1, 0]);
-    assert.deepEqual(press(2), [0, 0]);
+    // plain joypads: port 2 is controller 2, nothing on the second data line (a plain pad answers
+    // the hand read whatever the select line says, so byte 7 shows controller 2 as well)
+    assert.deepEqual(press(1), [1, 0, 1]);
+    assert.deepEqual(press(2), [0, 0, 0]);
+    assert.deepEqual(press(3), [0, 0, 0]);
     // RetroArch sets port 2 to the multitap (device 257) for 3 and 4 player stream rooms:
     // libretro ports 1-4 become the multitap's pads, player 3 arrives on the second data line
     assert.equal(core.call('recore_controller_set', 1, RETRO_DEVICE_JOYPAD_MULTITAP), 0);
-    assert.deepEqual(press(1), [1, 0]);
-    assert.deepEqual(press(2), [0, 1]);
-    assert.deepEqual(press(0), [0, 0]);
+    assert.deepEqual(press(1), [1, 0, 0]);
+    assert.deepEqual(press(2), [0, 1, 0]);
+    assert.deepEqual(press(3), [0, 0, 1]);
+    assert.deepEqual(press(0), [0, 0, 0]);
     assert.equal(core.memory(RETRO_MEMORY_SAVE_RAM)[1], 1, 'player 1 unchanged');
     core.call('recore_deinit');
+});
+
+/**
+ * snes9x's state keeps the multitap's first two pad assignments on each port (SControlSnapshot,
+ * internal bytes 56-59). A state saved with plain joypads holds pad 0 there, so loading it with the
+ * multitap on port 2 sends players 2 and 3 to pad 0. Setting the device again would fix the map but
+ * also rewinds port 2's read position, so two peers would no longer hold the same state. Rooms
+ * instead write the multitap's assignments (pads 1 and 2) into the state before loading it.
+ */
+function withPort2Multitap(state) {
+    const bytes = Buffer.from(state);
+    const block = bytes.indexOf('CTL:');
+    assert.ok(block >= 0, 'the state has a controls block');
+    assert.equal(bytes.subarray(block, block + 11).toString('latin1'), 'CTL:000091:');
+    bytes[block + 11 + 84] = 1;
+    bytes[block + 11 + 85] = 2;
+    return new Uint8Array(bytes);
+}
+
+test('snes9x_recore_1 needs the multitap pads written into a plain state, then 3-4 player rooms play deterministically', { skip: !existsSync(artifact) }, async () => {
+    const sram = (core) => [...core.memory(RETRO_MEMORY_SAVE_RAM).subarray(5, 8)];
+    const press = (core, port) => {
+        for (let p = 0; p < 4; p += 1) core.setButtons(p, p === port ? 1 << JOYPAD_A : 0);
+        core.runFrame();
+        return sram(core);
+    };
+    const roomCore = async () => {
+        const core = await loadArtifact(artifact);
+        core.loadContent('/content/recore-test.sfc', snesTestRom());
+        assert.equal(core.call('recore_controller_set', 1, RETRO_DEVICE_JOYPAD_MULTITAP), 0);
+        return core;
+    };
+    // a single-player state, saved with plain joypads
+    const single = await loadArtifact(artifact);
+    single.loadContent('/content/recore-test.sfc', snesTestRom());
+    for (let i = 0; i < 30; i += 1) single.runFrame();
+    const plainState = single.saveState();
+    single.call('recore_deinit');
+
+    // the quirk: loaded as it is, players 2 and 3 read pad 0
+    const raw = await roomCore();
+    raw.loadState(plainState);
+    assert.deepEqual(press(raw, 1), [0, 0, 0], 'player 2 lost after a plain state');
+    assert.deepEqual(press(raw, 2), [0, 0, 0], 'player 3 lost after a plain state');
+    raw.call('recore_deinit');
+
+    // with the multitap's pads written in, all four players reach the game
+    const room = await roomCore();
+    room.loadState(withPort2Multitap(plainState));
+    assert.deepEqual(press(room, 1), [1, 0, 0], 'player 2');
+    assert.deepEqual(press(room, 2), [0, 1, 0], 'player 3');
+    assert.deepEqual(press(room, 3), [0, 0, 1], 'player 4');
+
+    // a state saved in the room already holds them: the rewrite changes nothing
+    const roomState = room.saveState();
+    assert.ok(Buffer.from(withPort2Multitap(roomState)).equals(Buffer.from(roomState)));
+    for (let i = 0; i < 10; i += 1) press(room, 0);
+    room.loadState(roomState);
+    assert.deepEqual(press(room, 3), [0, 0, 1], 'player 4 after a room state');
+
+    // two room peers from the same state stay identical frame for frame
+    const peer = await roomCore();
+    peer.loadState(roomState);
+    room.loadState(roomState);
+    for (let frame = 0; frame < 240; frame += 1) {
+        for (let p = 0; p < 4; p += 1) {
+            const buttons = ((frame * (p + 3)) >> 2) & 0x0fff;
+            room.setButtons(p, buttons);
+            peer.setButtons(p, buttons);
+        }
+        room.runFrame();
+        peer.runFrame();
+    }
+    assert.equal(room.stateHash(), peer.stateHash(), 'deterministic with four players');
+    assert.ok(Buffer.from(room.saveState()).equals(Buffer.from(peer.saveState())));
+    room.call('recore_deinit');
+    peer.call('recore_deinit');
 });
