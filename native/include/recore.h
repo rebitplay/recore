@@ -327,6 +327,14 @@ RECORE_API uint32_t recore_ext_link_seat_hash(uint32_t seat, uint32_t seed);
 RECORE_API int recore_ext_link_audio_seat(uint32_t seat);
 RECORE_API uint32_t recore_ext_link_audio_seat_get(void);
 
+/* ---- The World `world-rom` (mGBA single player only) ----
+ * Makes the cartridge writable for the host: the core's own copy of the ROM is made now (mGBA otherwise
+ * makes it at the first write, after which the memory map still points at the original) and the ROM
+ * entries of the memory map point at it, so a byte the host writes there is the byte the game reads.
+ * Costs the core's ROM copy (up to 32 MiB); only The World asks for it. RECORE_E_STATE without a game,
+ * RECORE_E_UNSUPPORTED in other artifacts. */
+RECORE_API int recore_ext_world_rom_writable(void);
+
 /* ---- PekoLink cable `peko-link` (RECORE_CAP_EXT_PEKO_LINK; mGBA single player only) ----
  * One GBA per device, a latency-tolerant multiplayer cable between them (native/src/
  * recore_ext_peko_link.c describes the protocol). Per frame: recore_ext_peko_begin_frame (0: wait

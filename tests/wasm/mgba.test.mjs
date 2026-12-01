@@ -8,7 +8,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { gbaTestRom } from '../fixtures/gba-test-rom.mjs';
+import { GBA_TEST_COLOR, gbaTestRom } from '../fixtures/gba-test-rom.mjs';
 import { loadArtifact } from './harness.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -118,6 +118,47 @@ test(`mgba_recore_${build} boots a GBA cartridge with picture, sound, input, SRA
     // everything but the PSG channels' lazily updated timing fields (0x130-0x18b) is identical
     const outsidePsg = (bytes) => Buffer.concat([Buffer.from(bytes.subarray(0, 0x130)), Buffer.from(bytes.subarray(0x18c))]);
     assert.ok(outsidePsg(restored).equals(outsidePsg(atSave)), 'the slot holds the whole state');
+    core.call('recore_deinit');
+});
+
+/* The World (world-rom): the host writes the cartridge through the memory map and the game runs what it wrote */
+test(`mgba_recore_${build} world-rom: a write to the cartridge through the map is what the game reads`, { skip: !existsSync(artifact) }, async (t) => {
+    const core = await loadArtifact(artifact);
+    if (typeof core.module._recore_ext_world_rom_writable !== 'function') return t.skip('this build predates world-rom');
+    assert.equal(core.call('recore_init'), 0);
+    assert.equal(core.call('recore_ext_world_rom_writable'), -1, 'no game: RECORE_E_STATE');
+    core.loadContent('/content/recore-test.gba', gbaTestRom());
+    assert.ok(core.info().extensions.includes('world-rom'));
+
+    const cartridge = () => {
+        for (let index = 0; index < core.call('recore_memory_map_count'); index += 1) {
+            const entry = core.call('recore_memory_map_entry', index);
+            const view = new DataView(core.module.HEAPU8.buffer);
+            if (view.getUint32(entry, true) === 0x08000000) return { pointer: view.getUint32(entry + 8, true), length: view.getUint32(entry + 4, true) };
+        }
+        return null;
+    };
+    assert.equal(core.call('recore_ext_world_rom_writable'), 0);
+    const rom = cartridge();
+    assert.equal(core.call('recore_ext_world_rom_writable'), 0, 'asking again is fine');
+    assert.equal(cartridge().pointer, rom.pointer, 'and the map does not move');
+
+    // the colour the cartridge fills the screen with is a literal of its code: make it red before it runs
+    const heap = core.module.HEAPU8;
+    const view = new DataView(heap.buffer);
+    const colour = (GBA_TEST_COLOR << 16) | GBA_TEST_COLOR;
+    let literal = -1;
+    for (let offset = 0; offset < 0x400; offset += 4) {
+        if (view.getUint32(rom.pointer + offset, true) >>> 0 === colour >>> 0) literal = offset;
+    }
+    assert.ok(literal >= 0, 'the colour literal is in the cartridge');
+    const red = 0x001f;
+    view.setUint32(rom.pointer + literal, ((red << 16) | red) >>> 0, true);
+    for (let i = 0; i < 10; i += 1) core.runFrame();
+    const frame = core.frame();
+    assert.deepEqual(core.pixel(frame, 120, 80).slice(0, 3), core.pixel(frame, 10, 10).slice(0, 3));
+    const [r, g, b] = core.pixel(frame, 120, 80);
+    assert.ok(r > 200 && g < 40 && b < 40, `the game drew what was written: ${r},${g},${b}`);
     core.call('recore_deinit');
 });
 
