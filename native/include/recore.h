@@ -151,6 +151,19 @@ RECORE_API void recore_set_frame(uint64_t frame);
 RECORE_API void *recore_memory_data(uint32_t id);
 RECORE_API uint32_t recore_memory_size(uint32_t id);
 /*
+ * The memory map the core declared (RETRO_ENVIRONMENT_SET_MEMORY_MAPS): which of its buffers back
+ * which addresses of the emulated system. Hosts that inspect or annotate a running game build views
+ * over the module's memory from it. recore_memory_map_entry returns a recore_memory_region that is
+ * valid until the next call, or NULL past the end; the count is 0 when the core declares no map.
+ */
+typedef struct recore_memory_region {
+    uint32_t start;   /* first emulated address */
+    uint32_t length;  /* bytes */
+    uint32_t pointer; /* address in the module's memory of the byte at `start`; 0 when unmapped */
+} recore_memory_region;
+RECORE_API uint32_t recore_memory_map_count(void);
+RECORE_API const recore_memory_region *recore_memory_map_entry(uint32_t index);
+/*
  * Emulator cores that keep their saves as files in /saves (PUAE's redirected floppies and WHDLoad
  * saves) write them through buffered stdio. This flushes every open stream, so the files are
  * complete before the host reads or replaces them. Call it between frames.

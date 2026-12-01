@@ -122,6 +122,42 @@ test(`mgba_recore_${build} boots a GBA cartridge with picture, sound, input, SRA
 });
 
 /* PekoLink (peko-link): two instances, one console each, wired only through the extension's messages */
+test(`mgba_recore_${build} declares the GBA address space`, { skip: !existsSync(artifact) }, async (t) => {
+    const core = await loadArtifact(artifact);
+    if (typeof core.module._recore_memory_map_count !== 'function') return t.skip('this build predates the memory map export');
+    assert.equal(core.call('recore_init'), 0);
+    const rom = gbaTestRom();
+    core.loadContent('/content/recore-test.gba', rom);
+    for (let i = 0; i < 10; i += 1) core.runFrame();
+
+    const regions = [];
+    for (let index = 0; index < core.call('recore_memory_map_count'); index += 1) {
+        const entry = core.call('recore_memory_map_entry', index);
+        const view = new DataView(core.module.HEAPU8.buffer);
+        regions.push({ start: view.getUint32(entry, true), length: view.getUint32(entry + 4, true), pointer: view.getUint32(entry + 8, true) });
+    }
+    assert.equal(core.call('recore_memory_map_entry', regions.length), 0, 'no entry past the end');
+    const region = (start) => regions.find((candidate) => candidate.start === start);
+
+    // work RAM, in both halves, at the addresses the game uses
+    assert.equal(region(0x02000000)?.length, 0x40000);
+    assert.equal(region(0x03000000)?.length, 0x8000);
+    assert.equal(region(0x02000000).pointer, core.call('recore_memory_data', 2), 'EWRAM is the system RAM');
+    // video memory, palettes and sprites
+    assert.equal(region(0x06000000)?.length, 0x18000);
+    assert.equal(region(0x05000000)?.length, 0x400);
+    assert.equal(region(0x07000000)?.length, 0x400);
+    // the cartridge, byte for byte
+    const cartridge = region(0x08000000);
+    assert.ok(cartridge && cartridge.length >= rom.length);
+    assert.deepEqual(core.module.HEAPU8.slice(cartridge.pointer, cartridge.pointer + 256), rom.slice(0, 256));
+
+    // a write through the map is the game's memory: the state that follows holds it
+    const before = core.saveState();
+    core.module.HEAPU8[region(0x02000000).pointer + 0x3fff0] ^= 0xa5;
+    assert.notDeepEqual(core.saveState(), before);
+});
+
 test(`mgba_recore_${build} peko-link: lifecycle, frame gating between two consoles, single player untouched`, { skip: !existsSync(artifact) }, async () => {
     const open = async () => {
         const core = await loadArtifact(artifact);

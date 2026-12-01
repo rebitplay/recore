@@ -1,6 +1,6 @@
 {
     "emulatorCore": "mgba",
-    "build": 8,
+    "build": 9,
     "system": "game-boy-advance",
     "source": {
         "repository": "https://github.com/rebitplay/mgba_dual.git",
@@ -56,6 +56,7 @@
         "recore_ext_peko_link.c"
     ],
     "notes": [
+        "Build 9 (2026-12-01): Recore's memory map exports (recore_memory_map_count/_entry) for The World, which reads and annotates the running game from the host. No emulation, link or snapshot change (link-mgba-2, snapshot ABI 3, peko-link-1); the WASM changes, so the GBA rollback SHA-256 moves with it.",
         "Build 8 (2026-11-30): peko-link fixes from review, same protocol (peko-link-1, bundles stay readable both ways with build 7): unplugging mid-transfer ends it with no partner (0xFFFF) and restores the lines of a console without a cable instead of leaving SIOCNT busy; a mode switch cancels the host transfer and the guest completion so a late return to multiplayer cannot finish a stale exchange; the gen 3 checksum repair only runs between two full, gap-free 9-transfer blocks it can see on the wire (handshakes and single-word exchanges are never rewritten); slow 3-4 player transfers keep their full length (cycles high byte in the reserved bundle byte); malformed bundles and reply counts are rejected before they are stored; recore_unload closes the cable before the core frees its board. Single player, classic link and GBA rollback are unchanged (link-mgba-2, snapshot ABI 3).",
         "Build 7 (2026-11-29): the peko-link extension (PekoLink beta): one console per device on a latency-tolerant cable that the extension attaches to the single-player instance only while a PekoLink room runs. Single player, classic link and GBA rollback are unchanged (link-mgba-2, snapshot ABI 3); the WASM changes, so the GBA rollback SHA-256 moves with it.",
         "Build 5 (2026-11-08): GB/GBC rooms in link-mgba (two consoles, mgba_dual's GB link scheduler unchanged; equivalent to mgba_gb_link over 3600 frames and 7-10% faster). The mGBA checkout adds src/gb/sio/lockstep.c to the libretro make. GBA link and single player are unchanged (the gba-link-rollback-13 equivalence tests pass); version stays link-mgba-2, snapshot ABI 3.",

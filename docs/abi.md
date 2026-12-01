@@ -150,6 +150,7 @@ handled by the host.
 | Export | Notes |
 | --- | --- |
 | `void *recore_memory_data(uint32_t id)` / `uint32_t recore_memory_size(uint32_t id)` | `RETRO_MEMORY_*` (SAVE_RAM, RTC, SYSTEM_RAM, VIDEO_RAM) |
+| `uint32_t recore_memory_map_count(void)` / `const recore_memory_region *recore_memory_map_entry(uint32_t index)` | The emulated system's address space as the core declared it (`RETRO_ENVIRONMENT_SET_MEMORY_MAPS`): each region is `{start, length, pointer}` (three `uint32_t`), `pointer` being where the byte at `start` is in the module's memory. The entry is valid until the next call; `NULL` past the end; count 0 when the core declared none. Hosts read and write the running game by its own addresses with it (The World). Hosts check for the export (added with mgba build 9) |
 | `int recore_saves_flush(void)` | `fflush(NULL)`: buffered stdio writes of emulator cores that keep saves as files in `/saves` (PUAE's redirected floppies and WHDLoad saves) reach the file system before the host reads or replaces them. Between frames; hosts check for the export (added in wave 6) |
 
 ## Options and frontend values

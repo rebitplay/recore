@@ -304,6 +304,22 @@ RECORE_API uint32_t recore_memory_size(uint32_t id) {
     return R.loaded ? (uint32_t)retro_get_memory_size(id) : 0u;
 }
 
+RECORE_API uint32_t recore_memory_map_count(void) {
+    return R.loaded ? (uint32_t)R.memory_map.num_descriptors : 0u;
+}
+
+RECORE_API const recore_memory_region *recore_memory_map_entry(uint32_t index) {
+    static recore_memory_region region;
+    if (!R.loaded || index >= R.memory_map.num_descriptors) {
+        return NULL;
+    }
+    const struct retro_memory_descriptor *descriptor = &R.memory_map.descriptors[index];
+    region.start = (uint32_t)descriptor->start;
+    region.length = (uint32_t)descriptor->len;
+    region.pointer = descriptor->ptr ? (uint32_t)((uintptr_t)descriptor->ptr + descriptor->offset) : 0u;
+    return &region;
+}
+
 RECORE_API int recore_saves_flush(void) {
     return fflush(NULL) == 0 ? RECORE_OK : RECORE_E_CORE;
 }
