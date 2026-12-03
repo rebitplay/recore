@@ -317,6 +317,45 @@ export function gbLinkTestRom(master) {
     return rom;
 }
 
+/**
+ * gbLinkTestRom's exchange as Gen 1/2 Pokémon pace it (the master spaces its transfers ~11,000 timing
+ * units apart; the slave re-arms at once), with the master optionally switching its LCD off for
+ * `lcdOffLoops` loop passes at boot so the two consoles' video frames run out of phase. Up to
+ * mgba_recore_10 the frame loop's 4096-unit slave credit cap then delivered a transfer to the slave
+ * before it had shifted in the previous one, and bytes went missing.
+ */
+export function gbLinkPacedRom(master, lcdOffLoops = 0) {
+    const rom = new Uint8Array(32768);
+    rom.set([0x00, 0xc3, 0x50, 0x01], 0x100);
+    rom.set(
+        Buffer.from('ceed6666cc0d000b03730083000c000d0008111f8889000edccc6ee6ddddd999bbbb67636e0eecccdddc999fbbb9333e', 'hex'),
+        0x104,
+    );
+    rom.set(Buffer.from(master ? 'PACED MASTER' : 'PACED SLAVE', 'ascii'), 0x134);
+    rom[0x147] = 0x03;
+    rom[0x149] = 0x02;
+    let checksum = 0;
+    for (let i = 0x134; i <= 0x14c; i += 1) checksum = (checksum - rom[i] - 1) & 0xff;
+    rom[0x14d] = checksum;
+    // di; ld sp,$fffe; enable cartridge RAM
+    const code = [0xf3, 0x31, 0xfe, 0xff, 0x3e, 0x0a, 0xea, 0x00, 0x00];
+    if (master && lcdOffLoops) {
+        // LCD off; ld bc,n; dec bc / ld a,b / or c / jr nz; LCD on
+        code.push(0x3e, 0x00, 0xe0, 0x40, 0x01, lcdOffLoops & 0xff, lcdOffLoops >> 8, 0x0b, 0x78, 0xb1, 0x20, 0xfb, 0x3e, 0x91, 0xe0, 0x40);
+    }
+    code.push(0x21, 0x00, 0xa0, 0x0e, 0x00); // ld hl,$a000; ld c,0
+    const loop = code.length;
+    code.push(0x79, 0xee, master ? 0x5a : 0xa5, 0xe0, 0x01); // SB = c ^ key
+    if (master) code.push(0x06, 0x40, 0x05, 0x20, 0xfd); // the master's pause before it clocks
+    code.push(0x3e, master ? 0x81 : 0x80, 0xe0, 0x02); // start the transfer
+    code.push(0xf0, 0x02, 0xcb, 0x7f, 0x20, 0xfa); // wait for it
+    code.push(0xf0, 0x01, 0x22, 0x0c); // store the received byte; next
+    code.push(0x20, (loop - (code.length + 2)) & 0xff); // jr nz loop
+    code.push(0x18, 0xfe); // done
+    rom.set(code, 0x150);
+    return rom;
+}
+
 /** XXH32, as recore_ext_link_seat_hash computes over a console's savestate. */
 export function xxh32(bytes, seed = 0) {
     const p1 = 0x9e3779b1, p2 = 0x85ebca77, p3 = 0xc2b2ae3d, p4 = 0x27d4eb2f, p5 = 0x165667b1;

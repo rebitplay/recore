@@ -322,6 +322,12 @@ resolved from the cartridge (CGB carts run as CGB, SGB-flagged carts as DMG, nev
   (every seat's savestate), local-seat audio, picture and battery save on the same inputs over 3600
   frames for generated link cartridges, Pokémon Gold, Link's Awakening and Metal Gear Solid, and
   7-10% less time per frame (`tests/wasm/mgba-gb-link.test.mjs`).
+- Build 11 departs from `mgba_gb_link` on purpose: the slave's pooled credit is capped at one video
+  frame (`GB_LINK_MAX_SLAVE_CREDIT`) instead of 4096 units. With the old cap, when the two consoles'
+  frames ran out of phase, a transfer reached the slave before it had shifted in the previous one
+  and the byte was lost. Gen 2 Pokémon then held a different shared battle RNG list on each console
+  (link battles desynced) and corrupted party data (trades hung). Cartridges that never use the
+  cable still match `mgba_gb_link`; the paced-cartridge tests cover the cable.
 
 ### Whole-link snapshots and the ring
 

@@ -16,7 +16,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { fixtureGame, gbLinkDirectory, gbLinkOld, gbLinkTestRom, recoreLink, RUN_AUDIO, RUN_VIDEO, scriptedKeys, sha } from './mgba-link.mjs';
+import { fixtureGame, gbLinkDirectory, gbLinkOld, gbLinkPacedRom, gbLinkTestRom, recoreLink, RUN_AUDIO, RUN_VIDEO, scriptedKeys, sha } from './mgba-link.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const build = process.env.RECORE_MGBA_BUILD || String(JSON.parse(readFileSync(path.join(root, 'recipes/mgba.json'), 'utf8')).build);
@@ -87,8 +87,27 @@ test('the cable carries every byte both ways (generated master and slave cartrid
     link.close();
 });
 
+// Up to mgba_recore_10 the slave's credit cap (4096 units) dropped bytes whenever the two consoles'
+// frames ran out of phase: Gen 2 Pokemon link battles desynced and trades broke. Build 11 caps it at
+// one video frame.
+for (const lcdOffLoops of [0, 300, 750, 2500]) {
+    test(`the cable keeps every byte at Pokemon's pace, master's frames shifted by ${lcdOffLoops} LCD-off loops`, { skip: !haveArtifact }, async () => {
+        const link = await recoreGb([gbLinkPacedRom(true, lcdOffLoops), gbLinkPacedRom(false)]);
+        play(link, 200);
+        const read = (seat, at) => link.call('recore_ext_link_read_memory', seat, 0xa000 + at, 1);
+        const lost = { master: [], slave: [] };
+        for (let i = 0; i < 256; i += 1) {
+            if (read(0, i) !== (i ^ 0xa5)) lost.master.push(i);
+            if (read(1, i) !== (i ^ 0x5a)) lost.slave.push(i);
+        }
+        assert.deepEqual(lost, { master: [], slave: [] }, 'transfers that went wrong');
+        link.close();
+    });
+}
+
+// The cartridges that use the cable are left out since build 11: mgba_gb_link had the same credit cap,
+// so its slave console no longer matches once bytes flow. Games that never link still must.
 for (const [name, games, srams] of [
-    ['generated link cartridges', [master, slave], []],
     ['Pokemon Gold (GBC, battery save)', gold && [gold.rom, gold.rom], gold && [gold.sram, gold.sram]],
     ["Link's Awakening (DMG)", zelda && [zelda.rom, zelda.rom], []],
     ['Metal Gear Solid (GBC)', metalGear && [metalGear.rom, metalGear.rom], []],

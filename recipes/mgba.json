@@ -1,12 +1,12 @@
 {
     "emulatorCore": "mgba",
-    "build": 10,
+    "build": 11,
     "system": "game-boy-advance",
     "source": {
         "repository": "https://github.com/rebitplay/mgba_dual.git",
         "commit": "2636d8038642ccb10135fbb5fd868b0f6796f0b9",
         "checkout": "../mgba_recore_link_p1",
-        "note": "The reviewed recore-link branch of rebitplay/mgba_dual: c758314 plus the ordered GBA SIO/link and rollback emulation series through gba-link-rollback-13. Build 2 linked only Makefile.libretro; build 3 adds Recore's link-mgba extension (native/src/recore_ext_link_mgba.c, the ported rebit/emscripten/src/mgba_link_rollback.c of build 13) over the same core objects; build 5 adds the GB SIO lockstep (src/gb/sio/lockstep.c) to the libretro make, for GB/GBC rooms; build 6 accepts whole-link snapshots whose channel 1 sweep step went below zero (no emulation change)."
+        "note": "The reviewed recore-link branch of rebitplay/mgba_dual: c758314 plus the ordered GBA SIO/link and rollback emulation series through gba-link-rollback-13. Build 2 linked only Makefile.libretro; build 3 adds Recore's link-mgba extension (native/src/recore_ext_link_mgba.c, the ported rebit/emscripten/src/mgba_link_rollback.c of build 13) over the same core objects; build 5 adds the GB SIO lockstep (src/gb/sio/lockstep.c) to the libretro make, for GB/GBC rooms; build 6 accepts whole-link snapshots whose channel 1 sweep step went below zero (no emulation change); build 11 raises the GB link slave credit cap from 4096 to one video frame, so GB/GBC rooms stop dropping serial bytes (Gen 2 Pokemon battles desynced, trades corrupted)."
     },
     "patches": [
         {

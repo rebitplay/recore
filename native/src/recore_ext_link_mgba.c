@@ -75,6 +75,10 @@
 #define GB_AUDIO_BUFFER_SAMPLES 8192
 /* Upper bound on a plausible single GB ledger accounting step (a few double-speed frames) */
 #define GB_LEDGER_MAX_STEP (1 << 20)
+/* The most credit the GB slave may pool: one video frame of the timing clock (154 lines of 456 dots,
+ * two timing units a dot). Gen 1/2 Pokemon space their bytes ~11,400 units apart and the slave needs
+ * 7,168 to shift one in, so a smaller pool drops bytes (see _gbAddCycles). */
+#define GB_LINK_MAX_SLAVE_CREDIT (154 * 456 * 2)
 #define RENDER_ALL_PLAYERS -1
 #define DEFAULT_RTC_EPOCH_MS 946684800000LL
 #define REBIT_ROLLBACK_MAGIC 0x52424741U /* RBGA */
@@ -449,8 +453,14 @@ static void _gbAddCycles(struct mLockstep* lockstep, int id, int32_t cycles) {
 		// Cap the pooled budget. The slave's transfer-signal point sits at budget exhaustion, so
 		// an unbounded pool can push it several frames out and deadlock against the frame-parity
 		// cap. The cap is derived from deterministic emulated state, so both clients agree on it.
-		if (slave->gbCyclesPosted > 4096) {
-			slave->gbCyclesPosted = 4096;
+		// It must stay above any byte spacing a game relies on: at a frame edge the slave stops
+		// while the master runs on, and credit cut below that spacing delivers the next byte
+		// before the slave has shifted in the previous one. GBSIOLockstep's _finishTransfer then
+		// restarts the shift and the byte is lost. With the old 4096 cap, every Gen 2 Pokemon
+		// link battle and trade lost bytes: a different shared battle RNG list on each console
+		// (desync), and corrupted party data.
+		if (slave->gbCyclesPosted > GB_LINK_MAX_SLAVE_CREDIT) {
+			slave->gbCyclesPosted = GB_LINK_MAX_SLAVE_CREDIT;
 		}
 		slave->gbCyclesShadow = slave->gbCyclesPosted;
 		slave->user.sleeping = false;
