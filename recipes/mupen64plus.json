@@ -1,6 +1,6 @@
 {
     "emulatorCore": "mupen64plus",
-    "build": 1,
+    "build": 2,
     "system": "nintendo-64",
     "source": {
         "repository": "https://github.com/rebitplay/mupen64plus-libretro.git",
@@ -8,7 +8,13 @@
         "checkout": "../build-cores/cores/libretro-mupen64plus",
         "note": "The production build (cache key mupen64plus-6b77e9b): build-cores.sh builds it with `platform=emscripten STATIC_LINKING=1 WITH_DYNAREC=none` and no extra CFLAGS (the Makefile's -O2): GLideN64 on OpenGL ES 2 (GLES=1), HLE and cxd4 RSP, pure interpreter. GIT_VERSION is the checkout's short hash, as in production (\"2.5 6b77e9b9\"). The core defines a few globals in several files (libretro_swap_buffer, DMEM, IMEM, work), which production links with --allow-multiple-definition too. The fork runs the interpreter until each VI and returns, so libco is not used under Emscripten."
     },
-    "patches": [],
+    "patches": [
+        {
+            "file": "patches/mupen64plus-glsm-program-uniforms.patch",
+            "sha256": "72bfc4552ec23fcfcc59edab3e40b55803aa0bed790b5013ee4ec4e7c336625f",
+            "why": "glsm cached uniforms in a fixed [1024][1024] table indexed by the GL program name; Emscripten never reuses GL names (one counter for every object), so after minutes of play a new program's name passed 1024 and its rows were written past the table (heap corruption, then \"memory access out of bounds\", Harbor #1311). Keyed by name in a map instead; drops the 80 MiB static table."
+        }
+    ],
     "make": {
         "makefile": "Makefile",
         "directory": ".",
