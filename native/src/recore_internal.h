@@ -223,6 +223,7 @@ uint64_t recore_ext_link_capabilities(void);
 /* the vice-trailer extension's bit, or 0 (recore_ext_vice.c) */
 uint64_t recore_ext_vice_capabilities(void);
 uint64_t recore_ext_peko_capabilities(void);
+uint64_t recore_ext_arm9_capabilities(void);
 void recore_ext_link_info(recore_json *json);
 
 /* small helpers */

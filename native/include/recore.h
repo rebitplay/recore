@@ -42,6 +42,7 @@
 #define RECORE_CAP_EXT_LINK_MGBA (1ull << 34)
 #define RECORE_CAP_EXT_VICE_TRAILER (1ull << 35)
 #define RECORE_CAP_EXT_PEKO_LINK (1ull << 36)
+#define RECORE_CAP_EXT_ARM9 (1ull << 37)
 
 /* Flags for recore_run_frame */
 #define RECORE_RUN_VIDEO (1u << 0)
@@ -334,6 +335,30 @@ RECORE_API uint32_t recore_ext_link_audio_seat_get(void);
  * Costs the core's ROM copy (up to 32 MiB); only The World asks for it. RECORE_E_STATE without a game,
  * RECORE_E_UNSUPPORTED in other artifacts. */
 RECORE_API int recore_ext_world_rom_writable(void);
+
+/* ---- Game calls `arm9` (RECORE_CAP_EXT_ARM9; melonDS 1.x) ----
+ * The host calls the running game's own ARM9 functions between frames (The World on DS: it adds and
+ * moves characters with the game's own code). No game knowledge: the host picks the function, its
+ * arguments and the stack. The memory map (recore_memory_map_*) gives the DS's main RAM.
+ *
+ * recore_ext_arm9_call runs only while the ARM9 waits for an interrupt (the game has finished its frame
+ * and idles; recore_ext_arm9_idle says so): it saves the ARM9's registers, masks interrupts, sets r0-r3
+ * (the rest on the stack), runs `func` (bit 0 = Thumb) to its return on the interpreter, then restores
+ * every register, so to the game nothing ran and no time passed; only memory keeps what the function
+ * wrote. `stack_top` is free memory the host chose (main RAM or DTCM; the idling thread's own stack is
+ * tiny): the call's stack grows down from it. r0 goes to *result (on failure: where the CPU stopped).
+ * RECORE_ARM9_NOT_IDLE: the game was not idle (ask again after a frame); RECORE_ARM9_HALTED: the
+ * function waited for an interrupt; RECORE_ARM9_TIMEOUT: it did not return within the core's budget. In
+ * those two cases the registers are restored but what the function wrote stays.
+ * recore_ext_arm9_code_written: the host wrote code into main RAM (a patched routine); the core drops
+ * compiled code there so the CPU runs the new instructions. */
+#define RECORE_ARM9_MAX_ARGS 16u
+#define RECORE_ARM9_NOT_IDLE 1
+#define RECORE_ARM9_HALTED 2
+#define RECORE_ARM9_TIMEOUT 3
+RECORE_API int recore_ext_arm9_idle(void);
+RECORE_API int recore_ext_arm9_call(uint32_t func, const uint32_t *args, uint32_t count, uint32_t stack_top, uint32_t *result);
+RECORE_API int recore_ext_arm9_code_written(uint32_t address, uint32_t length);
 
 /* ---- PekoLink cable `peko-link` (RECORE_CAP_EXT_PEKO_LINK; mGBA single player only) ----
  * One GBA per device, a latency-tolerant multiplayer cable between them (native/src/

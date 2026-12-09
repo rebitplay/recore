@@ -14,6 +14,10 @@
  * - in a loop, reads EXTKEYIN (pen down), the touch screen X and Y and the microphone through the
  *   touch screen controller, and keeps the largest microphone deviation from silence.
  *
+ * ndsTestRom({ idle: true }) (Recore's `arm9` extension): the ARM9 waits for each VBlank with the CP15 halt, as
+ * games idle (interrupts masked in the CPU: VBlank only wakes it), and calls a frame hook every frame; NDS_TEST_CALLS gives functions for the host to call (add, store,
+ * divide with the hardware divider, halt, spin) and the hook it may patch.
+ *
  * Results live in main RAM at NDS_TEST_SHARED (RETRO_MEMORY_SYSTEM_RAM offset NDS_TEST_SHARED_OFFSET):
  *   +0x00 u32 frame counter      +0x04 u16 KEYINPUT        +0x08 u8 save byte 0 at power-on
  *   +0x09 u8 save byte 1         +0x0a u8 saves written    +0x10 u16 EXTKEYIN
@@ -106,6 +110,8 @@ function assemble(build) {
             emit((AL << 28) | (0b101 << 25) | (1 << 24));
         },
         ret: () => dp(OP.mov, 0, 0, PC, [LR]),
+        /** An instruction as its word (what the assembler does not have). */
+        raw: (value) => emit(value),
     };
     build(a);
     for (const { index, name } of branches) {
@@ -118,11 +124,12 @@ function assemble(build) {
         words.push(value);
         words[index] = (words[index] | (literal * 4 - (index * 4 + 8))) >>> 0;
     }
+    words.labels = labels;
     return words;
 }
 
-/** ARM9: picture, keys, save memory over AUXSPI. */
-function arm9Program() {
+/** ARM9: picture, keys, save memory over AUXSPI (idle: halts for each VBlank, with the call targets). */
+function arm9Program(idle = false) {
     return assemble((a) => {
         const io = 10, io100 = 9, io300 = 8, palette = 7, shared = 11, startHeld = 5, counter = 1;
         a.const(io, 0x04000000);
@@ -165,12 +172,32 @@ function arm9Program() {
         a.bl('spi');
         a.strb(0, shared, 9);
         a.mov(startHeld, 0);
+        if (idle) {
+            // VBlank wakes the CP15 halt (IME and IE & IF); the CPU keeps interrupts masked (CPSR I), so it only
+            // wakes and no handler is needed
+            a.raw(0xe321f0df); // msr cpsr_c, #0xdf: system mode, IRQ and FIQ masked
+            a.mov(0, 8); // DISPSTAT: VBlank IRQ
+            a.strh(0, io, 4);
+            a.mov(0, 1);
+            a.const(2, 0x04000208); // IME
+            a.str(0, 2);
+            a.const(2, 0x04000210); // IE: VBlank
+            a.str(0, 2);
+        }
 
         a.label('loop');
-        a.label('wait_vblank');
-        a.ldrh(0, io, 6); // VCOUNT
-        a.cmp(0, 192);
-        a.b('wait_vblank', NE);
+        if (idle) {
+            a.const(2, 0x04000214); // IF: acknowledge VBlank, then wait for the next
+            a.mov(0, 1);
+            a.str(0, 2);
+            a.raw(0xee070f90); // mcr p15, 0, r0, c7, c0, 4: wait for interrupt
+            a.bl('hook');
+        } else {
+            a.label('wait_vblank');
+            a.ldrh(0, io, 6); // VCOUNT
+            a.cmp(0, 192);
+            a.b('wait_vblank', NE);
+        }
         a.ldr(counter, shared, 0);
         a.add(counter, counter, 1);
         a.str(counter, shared, 0);
@@ -209,11 +236,47 @@ function arm9Program() {
         a.add(0, 0, 1);
         a.strb(0, shared, 0x0a);
         a.label('after_save');
-        a.label('wait_end');
-        a.ldrh(0, io, 6);
-        a.cmp(0, 192);
-        a.b('wait_end', EQ);
+        if (!idle) {
+            a.label('wait_end');
+            a.ldrh(0, io, 6);
+            a.cmp(0, 192);
+            a.b('wait_end', EQ);
+        }
         a.b('loop');
+
+        if (idle) {
+            // the frame hook: writes 0x11 at shared + 0x20 (the host patches it to see its code run)
+            a.label('hook');
+            a.mov(0, 0x11);
+            a.strb(0, shared, 0x20);
+            a.ret();
+            // call targets: add(r0, r1); store(address, value) -> value; divide(r0, r1) with the divider
+            a.label('call_add');
+            a.add(0, 0, [1]);
+            a.ret();
+            a.label('call_store');
+            a.str(1, 0);
+            a.mov(0, [1]);
+            a.ret();
+            a.label('call_divide');
+            a.const(2, 0x04000280);
+            a.mov(3, 0);
+            a.strh(3, 2); // DIVCNT: 32 / 32
+            a.str(0, 2, 0x10); // numerator
+            a.str(1, 2, 0x18); // denominator
+            a.str(3, 2, 0x1c);
+            a.label('divide_wait');
+            a.ldrh(3, 2);
+            a.tst(3, 0x8000);
+            a.b('divide_wait', NE);
+            a.ldr(0, 2, 0x20); // quotient
+            a.ret();
+            a.label('call_halt');
+            a.raw(0xee070f90);
+            a.ret();
+            a.label('call_spin');
+            a.b('call_spin');
+        }
 
         // spi: sends r0 on AUXSPI, waits, returns the byte read in r0
         a.label('spi');
@@ -315,11 +378,27 @@ const ARM9_ADDRESS = 0x02000000;
 const ARM7_ADDRESS = 0x03800000;
 const ROM_SIZE = 0x10000;
 
-/** The cartridge as bytes. */
-export function ndsTestRom() {
+/** Where the idle cartridge's call targets are (ndsTestRom({ idle: true })). */
+export const NDS_TEST_CALLS = (() => {
+    const { labels } = arm9Program(true);
+    const at = (name) => 0x02000000 + labels[name];
+    return {
+        add: at('call_add'),
+        store: at('call_store'),
+        divide: at('call_divide'),
+        halt: at('call_halt'),
+        spin: at('call_spin'),
+        hook: at('hook'),
+        /** Where the hook writes: shared + 0x20. */
+        hookByte: NDS_TEST_SHARED + 0x20,
+    };
+})();
+
+/** The cartridge as bytes; `idle`: the ARM9 halts for each VBlank and has the call targets. */
+export function ndsTestRom({ idle = false } = {}) {
     const rom = new Uint8Array(ROM_SIZE);
     const view = new DataView(rom.buffer);
-    const arm9 = arm9Program();
+    const arm9 = arm9Program(idle);
     const arm7 = arm7Program();
     const text = (offset, value) => [...value].forEach((char, i) => (rom[offset + i] = char.charCodeAt(0)));
     text(0x000, 'RECORE TEST');

@@ -228,11 +228,12 @@ In artifacts built with rcheevos (`RECORE_CAP_ACHIEVEMENTS`). The host carries t
 | 7 | `NEED_FULLPATH` |
 | 8 | `NO_GAME` |
 | 9 | `RUMBLE` |
-| 32+ | Extensions: `multi`, `mic`, `link-mgba`, `wireless-melonds`, `vice-trailer`, `peko-link` (names in `recore_info_json`) |
+| 32+ | Extensions: `multi`, `mic`, `link-mgba`, `wireless-melonds`, `vice-trailer`, `peko-link`, `arm9` (names in `recore_info_json`) |
 | 32 | `EXT_MULTI`: several consoles in one instance (mgba, through `link-mgba` below) |
 | 33 | `EXT_MIC`: the `mic` extension below (melonds) |
 | 34 | `EXT_LINK_MGBA`: the `link-mgba` extension below (mgba) |
 | 36 | `EXT_PEKO_LINK`: the `peko-link` extension below (mgba) |
+| 37 | `EXT_ARM9`: the `arm9` extension below (melondsjit, build 13) |
 
 ## Microphone extension `mic`
 
@@ -247,6 +248,23 @@ In artifacts whose recipe names the emulator core's microphone entry points (`RE
 
 Both return `RECORE_E_UNSUPPORTED` in artifacts without a microphone and `RECORE_E_STATE` before
 `recore_init`. Microphone input is never part of states.
+
+## Game calls extension `arm9`
+
+In artifacts whose recipe names the emulator core's entry points (`RECORE_ARM9_IDLE`, `RECORE_ARM9_CALL`,
+`RECORE_ARM9_WRITTEN`; melonDS 1.x: `rebit/recore/arm9_call.cpp`), `recore_info_json` lists `"arm9"` in
+`extensions`. The host calls the running game's own ARM9 functions between frames (The World on DS,
+`docs/the-world-ds-plan.md` in the workspace). No game knowledge: the host picks the function, its arguments and
+its stack. The same artifacts declare the DS's 4 MB of main RAM (`0x02000000`) as the memory map.
+
+| Export | Notes |
+| --- | --- |
+| `int recore_ext_arm9_idle(void)` | 1 while the ARM9 waits for an interrupt at the end of the last frame (the game finished its frame and idles), 0 otherwise or without a game |
+| `int recore_ext_arm9_call(uint32_t func, const uint32_t *args, uint32_t count, uint32_t stack_top, uint32_t *result)` | Runs `func` (bit 0: Thumb) with up to 16 arguments (r0-r3, the rest on the stack) to its return. Only while idle: the ARM9's registers are saved, interrupts masked, the function runs on the interpreter (the divider and square root finish at once) until it returns to a sentinel (`0x02000000`, ARM: never run), then every register is restored, so to the game nothing ran and no time passed; only memory keeps what the function wrote. `stack_top` is free memory the host chose (main RAM or DTCM; the idling thread's own stack is tiny). `RECORE_OK` with r0 in `*result`; `RECORE_ARM9_NOT_IDLE` (1, ask again after a frame), `RECORE_ARM9_HALTED` (2, it waited for an interrupt), `RECORE_ARM9_TIMEOUT` (3, no return within 4,000,000 instructions): registers restored, memory as written, `*result` = where the CPU stopped. Nothing that needs emulated time works here (cartridge reads, DMA, other threads): the host runs such work inside the game's own frame instead |
+| `int recore_ext_arm9_code_written(uint32_t address, uint32_t length)` | The host wrote code into main RAM: the core drops what it compiled there (JIT), so the CPU runs the new instructions |
+
+All three answer `RECORE_E_UNSUPPORTED` (or 0 for `idle`) in other artifacts and `RECORE_E_STATE` without a
+game. Calls never enter states; the host takes out what it put into the game before a state is saved.
 
 ## Link extension `link-mgba`
 

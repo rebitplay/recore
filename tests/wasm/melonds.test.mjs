@@ -16,6 +16,8 @@ import {
     NDS_TEST_BOTTOM,
     NDS_TEST_PRESSED,
     NDS_TEST_SAVE_BYTES,
+    NDS_TEST_CALLS,
+    NDS_TEST_SHARED,
     NDS_TEST_SHARED_OFFSET,
     NDS_TEST_TOP,
     ndsTestRom,
@@ -123,6 +125,25 @@ async function melonds({ options = {}, bios = false, save = null, name = 'recore
             return result;
         },
         saveFile: (file = `/saves/${name}.sav`) => (FS.analyzePath(file).exists ? FS.readFile(file) : null),
+        /** recore_ext_arm9_call: { status, result } */
+        arm9Call(func, args = [], stackTop = 0x02200000) {
+            const argp = core.call('recore_alloc', 64);
+            const resp = core.call('recore_alloc', 4);
+            args.forEach((value, i) => view().setUint32(argp + i * 4, value >>> 0, true));
+            const status = core.call('recore_ext_arm9_call', func >>> 0, argp, args.length, stackTop >>> 0, resp);
+            const result = view().getUint32(resp, true);
+            core.call('recore_free', argp);
+            core.call('recore_free', resp);
+            return { status, result };
+        },
+        /** Runs frames until the ARM9 idles at a frame's end. */
+        untilIdle(limit = 10) {
+            for (let i = 0; i < limit; i += 1) {
+                if (core.call('recore_ext_arm9_idle') === 1) return true;
+                core.runFrame(7);
+            }
+            return core.call('recore_ext_arm9_idle') === 1;
+        },
         load(rom = ndsTestRom(), file = `/content/${name}.nds`) {
             core.loadContent(file, rom);
         },
@@ -148,7 +169,8 @@ test('melonds_recore_2 describes itself', { skip: !existsSync(artifact) }, async
     assert.equal(info.libraryName, 'melonDS');
     assert.equal(info.libraryVersion, is1x ? '1.1' : '0.9.3 75f03e5', 'the version production reports');
     assert.equal(info.raConsoleId, 18);
-    assert.deepEqual(info.extensions, ['mic']);
+    // melonDS 1.x from build 13 also has `arm9` (The World on DS)
+    assert.deepEqual(info.extensions.filter((extension) => extension !== 'arm9'), ['mic']);
     assert.equal(info.micSampleRate, 44100);
     assert.ok((BigInt(core.call('recore_capabilities')) & CAP_EXT_MIC) !== 0n);
     assert.equal(info.needFullpath, false);
@@ -274,6 +296,65 @@ test('the DS test cartridge: picture on both screens, buttons, sound, touch, mic
     assert.equal(written[0], 0x52);
     assert.ok(Math.abs(written[1] - (counter & 0xff)) <= 2, `save byte 1 ${written[1]} ≈ frame ${counter & 0xff}`);
     assert.ok(written.subarray(2).every((byte) => byte === 0xff), 'the rest of the save is untouched');
+    core.call('recore_deinit');
+});
+
+test('arm9 extension: game calls between frames, the CPU left as it was, code the host writes runs', { skip: !existsSync(artifact) || !is1x }, async () => {
+    const CAP_EXT_ARM9 = 1n << 37n;
+    const RECORE_ARM9_HALTED = 2;
+    const RECORE_ARM9_TIMEOUT = 3;
+    const core = await melonds();
+    assert.ok((BigInt(core.call('recore_capabilities')) & CAP_EXT_ARM9) !== 0n, 'RECORE_CAP_EXT_ARM9');
+    assert.ok(core.info().extensions.includes('arm9'));
+    assert.equal(core.call('recore_ext_arm9_idle'), 0, 'nothing loaded: not idle');
+    core.load(ndsTestRom({ idle: true }));
+    core.frames(30);
+    assert.ok(core.shared().frames >= 25, `the halting cartridge counts frames (${core.shared().frames})`);
+    const ram = () => new DataView(core.module.HEAPU8.buffer, core.call('recore_memory_data', 2));
+
+    // the memory map: the DS's main RAM at its ARM9 address
+    assert.equal(core.call('recore_memory_map_count'), 1);
+    const entry = core.call('recore_memory_map_entry', 0);
+    const map = new DataView(core.module.HEAPU8.buffer);
+    assert.deepEqual([map.getUint32(entry, true), map.getUint32(entry + 4, true)], [0x02000000, 0x400000]);
+    assert.equal(map.getUint32(entry + 8, true), core.call('recore_memory_data', 2));
+
+    // a pure call changes nothing: the state hashes the same before and after
+    assert.ok(core.untilIdle(), 'the cartridge idles at the end of a frame');
+    const before = core.stateHash();
+    assert.deepEqual(core.arm9Call(NDS_TEST_CALLS.add, [5, 7]), { status: 0, result: 12 });
+    assert.equal(core.stateHash(), before, 'registers and memory as they were');
+
+    // memory the call writes stays written; more than four arguments go on the host's stack
+    assert.deepEqual(core.arm9Call(NDS_TEST_CALLS.store, [NDS_TEST_SHARED + 0x40, 0xcafe]), { status: 0, result: 0xcafe });
+    assert.equal(ram().getUint32(NDS_TEST_SHARED_OFFSET + 0x40, true), 0xcafe);
+
+    // the hardware divider finishes during the call (game code waits on its busy bit)
+    assert.deepEqual(core.arm9Call(NDS_TEST_CALLS.divide, [1000, 7]), { status: 0, result: 142 });
+
+    // a function that waits for an interrupt, or never returns, is cut off; the game goes on
+    const halted = core.arm9Call(NDS_TEST_CALLS.halt);
+    assert.equal(halted.status, RECORE_ARM9_HALTED);
+    const spin = core.arm9Call(NDS_TEST_CALLS.spin);
+    assert.equal(spin.status, RECORE_ARM9_TIMEOUT);
+    assert.equal(spin.result, NDS_TEST_CALLS.spin, 'where it stopped');
+    const frames = core.shared().frames;
+    core.frames(10);
+    assert.ok(core.shared().frames >= frames + 9, 'the game runs on after the cut-off calls');
+
+    // not idle: the call does not run
+    assert.ok(core.untilIdle());
+    // code the host writes runs once it says so (the JIT dropped what it compiled there): the frame hook writes 0x22
+    assert.equal(ram().getUint8(NDS_TEST_SHARED_OFFSET + 0x20), 0x11);
+    const hook = NDS_TEST_CALLS.hook - 0x02000000;
+    assert.equal(ram().getUint32(hook, true), 0xe3a00011, 'mov r0, #0x11');
+    ram().setUint32(hook, 0xe3a00022, true);
+    assert.equal(core.call('recore_ext_arm9_code_written', NDS_TEST_CALLS.hook, 4), 0);
+    core.frames(5);
+    assert.equal(ram().getUint8(NDS_TEST_SHARED_OFFSET + 0x20), 0x22, 'the patched hook ran');
+
+    // arguments are checked
+    assert.equal(core.arm9Call(NDS_TEST_CALLS.add, new Array(17).fill(0)).status, -2);
     core.call('recore_deinit');
 });
 
