@@ -14,3 +14,6 @@
 - Headless artifact tests: `node --test 'tests/wasm/*.test.mjs'` (after building). The link test
   `tests/wasm/mgba-link.test.mjs` needs `REBIT_FIXTURES` and, for its equivalence check, build-cores'
   `gba-link-rollback-13` next to this checkout (or `REBIT_GBA_LINK_ROLLBACK_13`).
+- `make-pc98-font.mjs <NP2kai checkout> <8x16rk.bdf> <jiskan16.bdf> <font.bmp>`: the PC-98 character
+  ROM image np2kai reads as `/system/np2kai/font.bmp`, from the X.Org `font-sony-misc` and
+  `font-jis-misc` bitmap fonts and the emulator's own tables for the NEC-specific characters.

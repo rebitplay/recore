@@ -62,6 +62,7 @@ and what owns it on Recore. Sources: `rebit-client/src/console/hooks/use-emulato
 | Vectrex (`vecx_recore_1`) | No SAVE_RAM (Vectrex cartridges have none); states only. |
 | Atari Jaguar (`virtualjaguar_recore_1`) | SAVE_RAM is the 128-byte cartridge serial EEPROM, packed big-endian as RetroArch's `.srm`. Every cart exposes it (0xFF when blank). States carry the EEPROM; patched so SAVE_RAM is repacked on a state load and a state loaded before the first frame wins over the save written at load. |
 | Atari 8-bit (`atari800_recore_1`) | No SAVE_RAM (disk writes stay in the session); states only. |
+| PC-98 (`np2kai_recore_1`) | No SAVE_RAM: games write their saves into the floppy or hard disk image, and the core writes the image file under `/content` at once. The host keeps the changed images as the game's save and puts them back before the next boot. |
 | Odyssey 2 (`o2em_recore_1`), Channel F (`freechaf_recore_1`), Supervision (`potator_recore_1`), Mega Duck (`sameduck_recore_1`) | No SAVE_RAM; states only. |
 | Arduboy (`arduous_recore_1`) | SAVE_RAM is the 1 KiB EEPROM games save to. |
 | Intellivision (`freeintv_recore_1`) | No SAVE_RAM (Intellivision cartridges have no battery saves); states only. The BIOS must be in /system before `recore_init`. |

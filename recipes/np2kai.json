@@ -1,0 +1,68 @@
+{
+    "emulatorCore": "np2kai",
+    "build": 1,
+    "system": "pc-98",
+    "source": {
+        "repository": "https://github.com/rebitplay/NP2kai.git",
+        "commit": "1ea561cd7fd62b33f4e7b3f1c2e30fc3e6089f28",
+        "checkout": "../build-cores/cores/libretro-np2kai",
+        "note": "rebitplay fork of libretro/NP2kai (Neko Project II kai, the libretro PC-9801/PC-9821 core), unmodified at this commit (Recore applies its patch). Its git submodules (VST3 SDK, cmake helpers) are for the desktop builds only and are not fetched."
+    },
+    "patches": [
+        {
+            "file": "patches/np2kai-keyboard-with-joy2key.patch",
+            "sha256": "52077ce8ab2a39ef796906307fc73e0d902f2f4208dfe4ff6a0ac767729e4ca8",
+            "why": "With a Joypad to Keyboard mapping on (np2kai_joymode Arrows, Keypad, ...), upstream reads only the pad and ignores the keyboard, so a pad player cannot type a name or press a key the pad does not map. A key is now down while the keyboard or a pad button mapped to it holds it. resetInput() also cleared the first keys_needed entries of the held-key table (it is indexed by key code), leaving keys held across a reset; it clears the whole table."
+        },
+        {
+            "file": "patches/np2kai-m3u-playlist.patch",
+            "sha256": "ab9a7565cc03811ae16e2930d66c5d5b75a9419451bf2be4c1c2404ed36c2e7a",
+            "why": "The core reads an M3U playlist of floppy images (the first two go into drives 1 and 2, all of them into the disk swap list), but its libretro build compiles the playlist out and only takes a .cmd command line. Rebit loads the computers' disk sets as M3U playlists, so the playlist is compiled in and m3u is a valid extension."
+        }
+    ],
+    "make": {
+        "makefile": "Makefile.libretro",
+        "directory": "sdl",
+        "archive": "np2kai_libretro_emscripten.bc",
+        "arguments": [
+            "platform=emscripten",
+            "STATIC_LINKING=1"
+        ],
+        "gitFromCheckout": true
+    },
+    "libretroCommon": {
+        "directory": "sdl/libretro/libretro-common",
+        "sources": [
+            "compat/compat_strcasestr.c",
+            "compat/compat_fnmatch.c",
+            "compat/compat_posix_string.c",
+            "compat/compat_snprintf.c",
+            "compat/compat_strl.c",
+            "compat/fopen_utf8.c",
+            "encodings/encoding_crc32.c",
+            "encodings/encoding_utf.c",
+            "features/features_cpu.c",
+            "file/file_path.c",
+            "file/file_path_io.c",
+            "file/retro_dirent.c",
+            "lists/dir_list.c",
+            "lists/string_list.c",
+            "streams/file_stream.c",
+            "streams/file_stream_transforms.c",
+            "string/stdstring.c",
+            "vfs/vfs_implementation.c"
+        ],
+        "note": "From the files the core's Makefile builds when not statically linked (RetroArch supplies them in production), the ones the core's own code links against."
+    },
+    "cflags": [
+        "-O2"
+    ],
+    "defines": [],
+    "raConsoleId": 0,
+    "achievements": false,
+    "profile": "st",
+    "extensions": [],
+    "systems": [
+        "pc-98"
+    ]
+}

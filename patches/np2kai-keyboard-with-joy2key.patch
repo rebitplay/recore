@@ -1,0 +1,66 @@
+diff --git a/sdl/libretro/libretro.c b/sdl/libretro/libretro.c
+index dff8115..3288fe3 100755
+--- a/sdl/libretro/libretro.c
++++ b/sdl/libretro/libretro.c
+@@ -525,9 +525,7 @@ void resetInput(void) {
+   menukey = 0;
+   j2m_l_down = 0;
+   j2m_r_down = 0;
+-  for(i = 0; i < keys_needed; i++) {
+-    abKeyStat[i] = FALSE;
+-  }
++  memset(abKeyStat, 0, sizeof(abKeyStat));
+   joymng_sync();
+ 	reset_lrkey();
+   keystat_allrelease();
+@@ -576,28 +574,31 @@ void updateInput(){
+   // --- input key
+   int input;
+ 
+-  // Joy2Key
+-  if(m_tJoyMode == LR_NP2KAI_JOYMODE_KEY) {
+-    for(i = 0; i < 12; i++) {
+-      input = input_cb(0, RETRO_DEVICE_JOYPAD, 0, j2k_pad[i]);
+-      if(input && !abKeyStat[j2k_key[i]]) {
+-        send_libretro_key_down(j2k_key[i]);
+-        abKeyStat[j2k_key[i]] = TRUE;
+-      } else if(!input && abKeyStat[j2k_key[i]]) {
+-        send_libretro_key_up(j2k_key[i]);
+-        abKeyStat[j2k_key[i]] = FALSE;
++  // Joy2Key and the keyboard together: a key is down while the keyboard or a pad button mapped
++  // to it holds it (upstream reads only one of the two, so a pad player has no keyboard)
++  {
++    static BOOL padKey[0x200];
++
++    memset(padKey, 0, sizeof(padKey));
++    if(m_tJoyMode == LR_NP2KAI_JOYMODE_KEY) {
++      for(i = 0; i < 12; i++) {
++        if(j2k_key[i] < 0x200 && input_cb(0, RETRO_DEVICE_JOYPAD, 0, j2k_pad[i])) {
++          padKey[j2k_key[i]] = TRUE;
++        }
+       }
+     }
+-  // keyboard
+-  } else {
+     for(i = 0; i < keys_needed; i++) {
+-      input = input_cb(0, RETRO_DEVICE_KEYBOARD, 0, keys_poll[i].lrkey);
+-      if(input && !abKeyStat[keys_poll[i].lrkey]) {
+-        send_libretro_key_down(keys_poll[i].lrkey);
+-        abKeyStat[keys_poll[i].lrkey] = TRUE;
+-      } else if(!input && abKeyStat[keys_poll[i].lrkey]) {
+-        send_libretro_key_up(keys_poll[i].lrkey);
+-        abKeyStat[keys_poll[i].lrkey] = FALSE;
++      uint16_t lrkey = keys_poll[i].lrkey;
++      if(lrkey >= 0x200) {
++        continue;
++      }
++      input = input_cb(0, RETRO_DEVICE_KEYBOARD, 0, lrkey) || padKey[lrkey];
++      if(input && !abKeyStat[lrkey]) {
++        send_libretro_key_down(lrkey);
++        abKeyStat[lrkey] = TRUE;
++      } else if(!input && abKeyStat[lrkey]) {
++        send_libretro_key_up(lrkey);
++        abKeyStat[lrkey] = FALSE;
+       }
+     }
+   }

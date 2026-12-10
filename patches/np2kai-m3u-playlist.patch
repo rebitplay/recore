@@ -1,0 +1,30 @@
+diff --git a/sdl/libretro/libretro_params.h b/sdl/libretro/libretro_params.h
+index 325001f..375a613 100755
+--- a/sdl/libretro/libretro_params.h
++++ b/sdl/libretro/libretro_params.h
+@@ -14,7 +14,7 @@
+ 
+ #define LR_CORENAME        "Neko Project II kai"
+ #define LR_LIBVERSION      NP2KAI_GIT_TAG " " NP2KAI_GIT_HASH
+-#define LR_VALIDFILEEXT    "d88|88d|d98|98d|fdi|xdf|hdm|dup|2hd|tfd|nfd|hd4|hd5|hd9|fdd|h01|hdb|ddb|dd6|dcp|dcu|flp|img|ima|bin|fim|thd|nhd|hdi|vhd|slh|hdn|cmd"
++#define LR_VALIDFILEEXT    "d88|88d|d98|98d|fdi|xdf|hdm|dup|2hd|tfd|nfd|hd4|hd5|hd9|fdd|h01|hdb|ddb|dd6|dcp|dcu|flp|img|ima|bin|fim|thd|nhd|hdi|vhd|slh|hdn|cmd|m3u"
+ #define LR_NEEDFILEPATH    true
+ #define LR_BLOCKARCEXTRACT false
+ #define LR_REQUIRESROM     false
+diff --git a/sdl/np2.c b/sdl/np2.c
+index b90a888..059635c 100755
+--- a/sdl/np2.c
++++ b/sdl/np2.c
+@@ -551,12 +551,10 @@ int np2_main(int argc, char *argv[]) {
+ 		np2_main_getfullpath(fullpath, argv[i], base_dir);
+ 		ext = fullpath + (OEMSTRLEN(fullpath) - 4);
+ 
+-#if !defined(__LIBRETRO__)
+ 		if(milstr_cmp(ext, ".m3u") == 0) {
+ 			imagetype = IMAGETYPE_OTHER;
+ 			np2_main_read_m3u(fullpath);
+ 		}
+-#endif
+ 
+ 		if(np2_isfdimage(fullpath, OEMSTRLEN(fullpath))) {
+ 			imagetype = IMAGETYPE_FDD;
