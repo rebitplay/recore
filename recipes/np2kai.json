@@ -1,6 +1,6 @@
 {
     "emulatorCore": "np2kai",
-    "build": 1,
+    "build": 2,
     "system": "pc-98",
     "source": {
         "repository": "https://github.com/rebitplay/NP2kai.git",
@@ -18,6 +18,11 @@
             "file": "patches/np2kai-m3u-playlist.patch",
             "sha256": "ab9a7565cc03811ae16e2930d66c5d5b75a9419451bf2be4c1c2404ed36c2e7a",
             "why": "The core reads an M3U playlist of floppy images (the first two go into drives 1 and 2, all of them into the disk swap list), but its libretro build compiles the playlist out and only takes a .cmd command line. Rebit loads the computers' disk sets as M3U playlists, so the playlist is compiled in and m3u is a valid extension."
+        },
+        {
+            "file": "patches/np2kai-pad-menu-off.patch",
+            "sha256": "477e92fad8fe4e6099ee7e1bd817b0329c58f5c9c9b03398c5c1685ef6b0624c",
+            "why": "With np2kai_joynp2menu OFF upstream clears only the menu flag and keeps the menu button at its default 0, RetroPad B, while the menu check reads that button whatever the flag says. B is the pad's Z key in np2kai_joymode Arrows and most games' fire button, so firing opened the emulator's own menu over the game. OFF now means no pad button opens it; F12 and the middle mouse button still do."
         }
     ],
     "make": {

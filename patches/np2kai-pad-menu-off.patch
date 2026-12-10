@@ -1,0 +1,14 @@
+diff --git a/sdl/libretro/libretro.c b/sdl/libretro/libretro.c
+index 3288fe3..322fecb 100755
+--- a/sdl/libretro/libretro.c
++++ b/sdl/libretro/libretro.c
+@@ -553,7 +553,8 @@ void updateInput(){
+   // --- input NP2 menu
+   int menu_key_f12 = input_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_F12);
+   int menu_mouse_m = input_cb(0, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_MIDDLE);
+-  int menu_joy_menu = input_cb(0, RETRO_DEVICE_JOYPAD, 0, joyNP2menubtn);
++  /* np2kai_joynp2menu OFF leaves joyNP2menubtn at 0, RetroPad B: no pad button opens the menu then */
++  int menu_joy_menu = joyNP2menu ? input_cb(0, RETRO_DEVICE_JOYPAD, 0, joyNP2menubtn) : 0;
+ 
+   if((menu_key_f12 || menu_joy_menu || menu_mouse_m) && menukey == 0) {
+     menukey = 1;

@@ -126,6 +126,20 @@ test('np2kai takes the keyboard and the pad together (Recore patch)', { skip }, 
     assert.ok(isGreen(colour(core)));
 });
 
+test('np2kai never opens its own menu from the pad with np2kai_joynp2menu OFF (Recore patch)', { skip }, async (t) => {
+    const core = await boot(t);
+    // upstream leaves the menu button at RetroPad B (0) when the option is OFF, so B, the pad's Z key and
+    // most games' fire button, opened the emulator's menu over the game
+    // the program fills the whole screen with one colour; the menu covers the top of it
+    const top = () => core.pixel(core.frame(), 320, 24).join();
+    assert.equal(top(), colour(core).join(), "the program's screen at the top");
+    for (const button of Object.values(JOYPAD)) {
+        frames(core, 6, 1 << button);
+        frames(core, 6);
+        assert.equal(top(), colour(core).join(), `no menu after RetroPad button ${button}`);
+    }
+});
+
 test('np2kai writes a game save into the disk image file', { skip }, async (t) => {
     const core = await boot(t);
     assert.equal(saveByte(core), 0);
