@@ -1,6 +1,6 @@
 {
     "emulatorCore": "mupen64plus",
-    "build": 2,
+    "build": 3,
     "system": "nintendo-64",
     "source": {
         "repository": "https://github.com/rebitplay/mupen64plus-libretro.git",

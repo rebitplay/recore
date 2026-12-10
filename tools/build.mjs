@@ -186,6 +186,7 @@ for (const extra of recipe.extraSources ?? []) {
 const nativeFlags = [
     '-std=c11',
     '-O2',
+    '-DNDEBUG',
     '-Wall',
     '-Wextra',
     '-Werror',
@@ -206,6 +207,7 @@ if (recipe.achievements) {
     const rcheevosDir = resolveFromRoot('../build-cores/vendor/rcheevos');
     const rcFlags = [
         '-O2',
+        '-DNDEBUG',
         '-DRC_CLIENT_SUPPORTS_HASH',
         '-DRC_HASH_NO_DISC',
         ...(recipe.rcheevosZip ? [] : ['-DRC_HASH_NO_ZIP']),
