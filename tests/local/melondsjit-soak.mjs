@@ -65,7 +65,7 @@ function input(frame) {
 const jit = () => core.module.rebitJit ?? { used: new Set(), free: [], table: { length: 0 } };
 const mb = (bytes) => (bytes / 1048576).toFixed(0);
 console.log(`${meta.name} (${gameId}) on ${artifact}: ${minutes} emulated minutes, uncapped, software renderer`);
-console.log('min | ms/frame mean  p95  worst | blocks +compiled  compile ms | live modules  table | heap MB  rss MB');
+console.log('min | ms/frame mean  p95  worst | blocks +compiled  compile ms | active slots  table | cached  code KiB | heap MB  rss MB');
 let compiledBefore = 0;
 let compileMsBefore = 0;
 const statsLine = /JIT: frame (\d+), (\d+) blocks compiled, (\d+) bytes, (\d+) ms compiling/;
@@ -92,14 +92,19 @@ for (let minute = 1; minute <= minutes; minute += 1) {
     const sorted = Float64Array.from(times).sort();
     const mean = times.reduce((a, b) => a + b, 0) / times.length;
     const stats = lastStats();
-    const { used, table } = jit();
+    const { used, table, cache } = jit();
+    let codeBytes = 0;
+    for (const block of cache?.values() ?? []) codeBytes += block.code.byteLength;
     const memory = process.memoryUsage();
     console.log(
         `${String(minute).padStart(3)} | ${mean.toFixed(2).padStart(6)} ${sorted[Math.floor(3600 * 0.95)].toFixed(2).padStart(5)} ${sorted[3599].toFixed(1).padStart(6)}` +
             ` | ${String(stats.blocks).padStart(6)} ${String(stats.blocks - compiledBefore).padStart(6)} ${String(stats.compileMs - compileMsBefore).padStart(9)}` +
-            ` | ${String(used.size ?? used.length).padStart(12)} ${String(table.length).padStart(6)} | ${mb(memory.heapUsed).padStart(7)} ${mb(memory.rss).padStart(6)}`,
+            ` | ${String(used.size ?? used.length).padStart(12)} ${String(table.length).padStart(6)}` +
+            ` | ${String(cache?.size ?? 0).padStart(6)} ${Math.ceil(codeBytes / 1024).toString().padStart(9)} | ${mb(memory.heapUsed).padStart(7)} ${mb(memory.rss).padStart(6)}`,
     );
     compiledBefore = stats.blocks;
     compileMsBefore = stats.compileMs;
 }
+core.call('recore_deinit');
+if (jit().cache?.size) throw new Error('JIT cache retained after deinit');
 console.log(`done in ${((performance.now() - started) / 1000).toFixed(0)} s`);

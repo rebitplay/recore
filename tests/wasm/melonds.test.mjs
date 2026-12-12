@@ -348,10 +348,21 @@ test('arm9 extension: game calls between frames, the CPU left as it was, code th
     assert.equal(ram().getUint8(NDS_TEST_SHARED_OFFSET + 0x20), 0x11);
     const hook = NDS_TEST_CALLS.hook - 0x02000000;
     assert.equal(ram().getUint32(hook, true), 0xe3a00011, 'mov r0, #0x11');
+    const original = core.saveState();
     ram().setUint32(hook, 0xe3a00022, true);
     assert.equal(core.call('recore_ext_arm9_code_written', NDS_TEST_CALLS.hook, 4), 0);
     core.frames(5);
     assert.equal(ram().getUint8(NDS_TEST_SHARED_OFFSET + 0x20), 0x22, 'the patched hook ran');
+
+    // Same ARM9 address and instruction size, different immediate. A cached export must
+    // never be selected by address alone, even after repeatedly switching states.
+    const patched = core.saveState();
+    for (const [state, expected] of [[original, 0x11], [patched, 0x22], [original, 0x11]]) {
+        core.loadState(state);
+        ram().setUint8(NDS_TEST_SHARED_OFFSET + 0x20, 0);
+        core.frames(12);
+        assert.equal(ram().getUint8(NDS_TEST_SHARED_OFFSET + 0x20), expected, 'the restored hook ran');
+    }
 
     // arguments are checked
     assert.equal(core.arm9Call(NDS_TEST_CALLS.add, new Array(17).fill(0)).status, -2);

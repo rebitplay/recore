@@ -1,12 +1,12 @@
 {
     "emulatorCore": "melondsjit",
-    "build": 14,
+    "build": 15,
     "system": "nintendo-ds",
     "source": {
         "repository": "https://github.com/rebitplay/melonDS.git",
-        "commit": "7de2ffe198783c04312751f5fb44bc6fe60cdfc2",
+        "commit": "725421e17fdf2b8743e1b604f0b839b9cc4dc11a",
         "checkout": "../melonds-recore-1x",
-        "note": "melonDS 1.x (upstream 497aa6cd) on branch feat/recore-1x with the Recore frontend in rebit/recore, the JIT's WebAssembly back end (src/ARMJIT_WASM), the OpenGL renderer on WebGL2 and Nintendo WFC through the Rebit proxy (always on, rebit/recore/wfc), Action Replay cheats, the hybrid screen layouts, the 0.9.3 audio level, and the `arm9` extension (rebit/recore/arm9_call.cpp, for The World on DS). Build 14: Android WebView speed and stability — display capture always blits on WebGL2 (avoids cross-layer feedback loops on validating decoders), AttrBufferTex uses GL_RGBA, PresentGL drops per-frame glGet* queries and re-attaches via two persistent layer FBOs, dynamic UBO/VBO/IBO uploads orphan buffers on WebGL2, rebitColorMaski caches all 4 draw buffers, rebit_jit_install catches compile/table errors (cache reset + interpreter fallback), uses zero-copy subarray and chunked wasmTable.grow(256), skips LoadTCM on pure-ALU ARM9 blocks and duplicate LoadCPSR, reuses scratch buffers, AdaptSync includes Present() and ramps faster, and stateBuffer starts at 8 MB and frees on unload. See docs/melonds-1x-plan.md."
+        "note": "melonDS 1.x (upstream 497aa6cd) on branch feat/recore-1x with the Recore frontend in rebit/recore, the JIT's WebAssembly back end (src/ARMJIT_WASM), the OpenGL renderer on WebGL2 and Nintendo WFC through the Rebit proxy (always on, rebit/recore/wfc), Action Replay cheats, the hybrid screen layouts, the 0.9.3 audio level, and the `arm9` extension (rebit/recore/arm9_call.cpp, for The World on DS). Build 15: bounded, byte- and import-verified WASM export reuse across state loads and cached WebGL render modes. Build 14: Android WebView speed and stability — display capture always blits on WebGL2 (avoids cross-layer feedback loops on validating decoders), AttrBufferTex uses GL_RGBA, PresentGL drops per-frame glGet* queries and re-attaches via two persistent layer FBOs, dynamic UBO/VBO/IBO uploads orphan buffers on WebGL2, rebitColorMaski caches all 4 draw buffers, rebit_jit_install catches compile/table errors (cache reset + interpreter fallback), uses zero-copy subarray and chunked wasmTable.grow(256), skips LoadTCM on pure-ALU ARM9 blocks and duplicate LoadCPSR, reuses scratch buffers, AdaptSync includes Present() and ramps faster, and stateBuffer starts at 8 MB and frees on unload. See docs/melonds-1x-plan.md."
     },
     "patches": [],
     "make": {

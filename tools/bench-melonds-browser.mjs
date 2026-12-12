@@ -8,6 +8,7 @@
  *   REBIT_FIXTURES=/tmp/rt-fixtures node tools/bench-melonds-browser.mjs build/out/melondsjit_recore_1.js \
  *       [frames] [configs: soft,gl,soft-interp,gl-interp]
  *   BENCH_GAMES=1043 BENCH_STATES=race1 ... for one scene; BENCH_SWIFTSHADER=1 without a GPU.
+ *   BENCH_THROTTLE=4 BENCH_RELOADS=3 ... CPU slowdown and repeated 120-frame replays before timing.
  *
  * Uses rebit-client's Playwright Chromium (REBIT_CLIENT_DIR, default ../rebit-client). One
  * Chromium at a time on the workstation: run it under `flock /tmp/rt-scratch/chrome.lock`.
@@ -86,12 +87,16 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
         files.set(`/state/${id}-${scene}`, path.join(scenes, stateFile));
         for (const config of configs) {
             const page = await browser.newPage();
+            if (process.env.BENCH_THROTTLE) {
+                const cdp = await page.context().newCDPSession(page);
+                await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.BENCH_THROTTLE) });
+            }
             const logs = [];
             page.on('console', (message) => logs.push(message.text()));
             page.on('pageerror', (error) => logs.push(`pageerror: ${error.message}`));
             await page.goto(base);
             const result = await page.evaluate(
-                async ({ artifact, options, id, scene, rom, frames, glDebug, noDrawBuffersIndexed }) => {
+                async ({ artifact, options, id, scene, rom, frames, repeat, glDebug, noDrawBuffersIndexed }) => {
                     const { default: create } = await import(`/out/${artifact}.js`);
                     if (noDrawBuffersIndexed) {
                         // a browser without OES_draw_buffers_indexed (BENCH_NO_DBI=1)
@@ -146,8 +151,30 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                     const sp = call('recore_alloc', state.length);
                     M.HEAPU8.set(state, sp);
                     if (call('recore_state_load', sp, state.length) !== 0) throw new Error('state');
-                    for (let i = 0; i < 120; i += 1) call('recore_run_frame', 7);
+                    let coldWorstMs = 0;
+                    for (let i = 0; i < 120; i += 1) {
+                        const t = performance.now();
+                        call('recore_run_frame', 7);
+                        call('recore_audio_clear');
+                        coldWorstMs = Math.max(coldWorstMs, performance.now() - t);
+                    }
                     gl.finish();
+                    // Repeat the same transition with a warm runtime, separate from steady frame costs.
+                    const reloads = [];
+                    for (let n = 0; n < repeat; n++) {
+                        const start = performance.now();
+                        if (call('recore_state_load', sp, state.length) !== 0) throw new Error('reload');
+                        const loaded = performance.now();
+                        let worst = 0;
+                        for (let i = 0; i < 120; i++) {
+                            const t = performance.now();
+                            call('recore_run_frame', 7);
+                            call('recore_audio_clear');
+                            worst = Math.max(worst, performance.now() - t);
+                        }
+                        gl.finish();
+                        reloads.push({ loadMs: loaded - start, worstFrameMs: worst, totalMs: performance.now() - start });
+                    }
                     const times = [];
                     const t0 = performance.now();
                     for (let i = 0; i < frames; i += 1) {
@@ -178,6 +205,9 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                     c.height = height;
                     c.getContext('2d').putImageData(new ImageData(rgba, width, height), 0, 0);
                     return {
+                        coldWorstMs,
+                        reloads,
+                        p99Ms: times[Math.floor(times.length * 0.99)],
                         meanMs: total / frames,
                         p95Ms: times[Math.floor(times.length * 0.95)],
                         hw,
@@ -187,7 +217,7 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                         glErrors: [...new Set(glErrors)],
                     };
                 },
-                { artifact, options: CONFIGS[config], id, scene, rom: meta.rom, frames, glDebug: !!process.env.BENCH_GLDEBUG, noDrawBuffersIndexed: !!process.env.BENCH_NO_DBI },
+                { artifact, options: CONFIGS[config], repeat: Number(process.env.BENCH_RELOADS ?? 0), id, scene, rom: meta.rom, frames, glDebug: !!process.env.BENCH_GLDEBUG, noDrawBuffersIndexed: !!process.env.BENCH_NO_DBI },
             ).catch((error) => ({ error: String(error), logs: logs.slice(-10) }));
             if (result.png) {
                 writeFileSync(path.join(shots, `${id}-${scene}-${config}.png`), Buffer.from(result.png.split(',')[1], 'base64'));

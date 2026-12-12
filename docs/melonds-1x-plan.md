@@ -197,3 +197,18 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   Left: a display capture whose source B is another bank of the capture texture is a feedback loop
   for the validating decoder (the GL error check then falls back to software); no phone GPU driver
   has run split targets yet (the emulator's WebView is SwiftShader).
+
+- 2026-12-12: **`melondsjit_recore_15`** (fork `725421e1`, measured against build 14). Keep at most 4,096 compiled exports
+  (each with at most 2 KiB of copied module bytes) across JIT resets. Still regenerate guest blocks
+  and check every byte and imported function before reuse. Cache the two render-mode uniform
+  locations at link time and skip redundant mode writes within a scene chunk.
+  Chromium WebGL2, `BENCH_GAMES=14136,180 BENCH_STATES=walk,city BENCH_THROTTLE=4 BENCH_RELOADS=3`
+  with `tools/bench-melonds-browser.mjs <artifact.js> 300 gl`: median worst frame in the first
+  120 frames after repeat loads (not including deserialization) fell from 118.7 to 79.7 ms in
+  Platinum and 177.7 to 115.6 ms in SoulSilver. Steady means were flat (12.17 → 12.33 and
+  15.05 → 14.80 ms). Cold worst frames in this run were worse (344 → 373 and 474 → 496 ms);
+  repeat cold measurements and test on hardware before promoting. Final pictures matched at
+  both 1× and 4×. `BENCH_RELOAD=1 OPTS=melonds_sync_cycles=64` on the local JIT bench checks
+  main RAM across replays; whole-state hashes varied across successive SoulSilver reloads even
+  on the baseline. The final state hashes after the same input sequence matched across builds
+  on Platinum, SoulSilver, Mario Kart DS and Kingdom Hearts.
