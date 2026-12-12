@@ -6,10 +6,13 @@
  * docs/melonds-1x-plan.md). Pictures go to $REBIT_SHOTS (default /tmp/melonds-browser).
  *
  *   REBIT_FIXTURES=/tmp/rt-fixtures node tools/bench-melonds-browser.mjs build/out/melondsjit_recore_1.js \
- *       [frames] [configs: soft,gl,soft-interp,gl-interp]
+ *       [frames] [configs: soft,gl,soft-interp,gl-interp,gl-hidden,no-render]
+ *   Compare gl,gl-hidden,no-render at fixed BENCH_SYNC to isolate presentation vs drawing.
+ *   no-render is a diagnostic ceiling only: DS display capture needs real rendered pixels.
  *   BENCH_GAMES=1043 BENCH_STATES=race1 ... for one scene; BENCH_SWIFTSHADER=1 without a GPU.
  *   BENCH_THROTTLE=4 BENCH_RELOADS=3 ... CPU slowdown and repeated 120-frame replays before timing.
- *   BENCH_GL_STATS=1 ... count texture binds, indexed draws and index buffer traffic.
+ *   BENCH_GL_STATS=1 ... count texture binds, 2D uploads, indexed draws and index buffer traffic.
+ *   BENCH_WALK=1 ... alternate up/down every 120 measured frames, as on the local JIT bench.
  *   BENCH_PROFILE=1 ... save a Chromium CPU profile per scene next to the PNGs. For named core
  *       functions build a local artifact with --profiling-funcs in the recipe's link flags.
  *   BENCH_VIDEO_HASH=1 BENCH_SYNC=64 ... compare every frame. Run separately from timing.
@@ -43,10 +46,17 @@ mkdirSync(shots, { recursive: true });
 const CONFIGS = {
     soft: { melonds_opengl_renderer: 'disabled', melonds_jit: 'enabled' },
     gl: { melonds_opengl_renderer: 'enabled', melonds_jit: 'enabled' },
+    'gl-hidden': { melonds_opengl_renderer: 'enabled', melonds_jit: 'enabled' },
+    'no-render': { melonds_opengl_renderer: 'disabled', melonds_jit: 'enabled', melonds_bench_null_renderer: 'enabled' },
     'soft-interp': { melonds_opengl_renderer: 'disabled', melonds_jit: 'disabled' },
     'gl-interp': { melonds_opengl_renderer: 'enabled', melonds_jit: 'disabled' },
 };
 const configs = configsArg.split(',');
+const hidden = (config) => config === 'gl-hidden' || config === 'no-render';
+for (const config of configs) {
+    if (!Object.hasOwn(CONFIGS, config)) throw new Error(`Unknown config: ${config}`);
+    if (hidden(config) && process.env.BENCH_VIDEO_HASH) throw new Error(`No video to hash for ${config}`);
+}
 if (process.env.BENCH_SYNC) {
     if (!['64', '128', '256', '512'].includes(process.env.BENCH_SYNC)) throw new Error('Invalid BENCH_SYNC');
     for (const options of Object.values(CONFIGS)) options.melonds_sync_cycles = process.env.BENCH_SYNC;
@@ -117,7 +127,7 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
             page.on('pageerror', (error) => logs.push(`pageerror: ${error.message}`));
             await page.goto(base);
             const result = await page.evaluate(
-                async ({ artifact, options, id, scene, rom, frames, repeat, glDebug, glStats, videoHash, profile, noDrawBuffersIndexed }) => {
+                async ({ artifact, options, id, scene, rom, frames, repeat, glDebug, glStats, videoHash, profile, noDrawBuffersIndexed, present, walk }) => {
                     const { default: create } = await import(`/out/${artifact}.js`);
                     if (noDrawBuffersIndexed) {
                         // a browser without OES_draw_buffers_indexed (BENCH_NO_DBI=1)
@@ -159,7 +169,9 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                     if (call('recore_init') !== 0) throw new Error('init');
                     M.recoreWebGL = gl;
                     if (call('recore_hw_attach') !== 0) throw new Error('attach');
-                    for (const [key, value] of Object.entries(options)) call('recore_option_set', str(key), str(value));
+                    for (const [key, value] of Object.entries(options)) {
+                        if (call('recore_option_set', str(key), str(value)) !== 0) throw new Error(`option ${key}=${value}`);
+                    }
                     for (const f of ['biosnds7.rom', 'biosnds9.rom', 'firmware.bin']) {
                         M.FS.writeFile(`/system/${f}`, new Uint8Array(await (await fetch(`/bios/${f}`)).arrayBuffer()));
                     }
@@ -198,8 +210,17 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                     }
                     const indices = glStats ? { calls: 0, allocated: 0, uploaded: 0, draws: 0 } : undefined;
                     let textureBinds;
+                    const uploads = glStats ? { vramBytes: 0, paletteBytes: 0, calls: 0 } : undefined;
                     if (indices) {
                         textureBinds = 0;
+                        const subImage = gl.texSubImage2D;
+                        gl.texSubImage2D = function (...args) {
+                            const [, , , , w, h, format, type] = args;
+                            if (w === 1024 && format === gl.RED_INTEGER && type === gl.UNSIGNED_BYTE) uploads.vramBytes += w * h;
+                            else if (w === 256 && format === gl.RGBA && type === gl.UNSIGNED_SHORT_5_5_5_1) uploads.paletteBytes += w * h * 2;
+                            uploads.calls++;
+                            return subImage.apply(gl, args);
+                        };
                         const drawElements = gl.drawElements;
                         gl.drawElements = function (...args) {
                             indices.draws++;
@@ -244,11 +265,14 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                     // Keep just the 32-byte digest of each frame, not the pictures.
                     const digests = videoHash ? new Uint8Array(32 * frames) : null;
                     const times = [];
+                    const flags = present ? 7 : 6; // keep audio and achievements, omit RECORE_RUN_VIDEO
+                    const buttons = walk ? call('recore_input_block') + 4 : 0;
                     if (profile) await window.startProfile();
                     const t0 = performance.now();
                     for (let i = 0; i < frames; i += 1) {
+                        if (walk) view().setUint32(buttons, i % 240 < 120 ? 16 : 32, true);
                         const t = performance.now();
-                        call('recore_run_frame', 7);
+                        if (call('recore_run_frame', flags) !== 0) throw new Error(`run failed on frame ${i}`);
                         call('recore_audio_clear');
                         times.push(performance.now() - t);
                         if (digests) {
@@ -261,20 +285,10 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                     const total = performance.now() - t0;
                     if (profile) await window.stopProfile();
                     times.sort((a, b) => a - b);
-                    const { hw, data, width, height, pitch } = picture();
-                    const rgba = new Uint8ClampedArray(width * height * 4);
-                    for (let y = 0; y < height; y += 1)
-                        for (let x = 0; x < width; x += 1) {
-                            const o = data + y * pitch + x * 4;
-                            rgba.set([M.HEAPU8[o + 2], M.HEAPU8[o + 1], M.HEAPU8[o], 255], (y * width + x) * 4);
-                        }
-                    const c = document.createElement('canvas');
-                    c.width = width;
-                    c.height = height;
-                    c.getContext('2d').putImageData(new ImageData(rgba, width, height), 0, 0);
-                    return {
+                    const result = {
                         coldWorstMs,
                         indices,
+                        uploads,
                         textureBinds,
                         reloads,
                         videoSha256: digests ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', digests)),
@@ -288,12 +302,26 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                             p95Ms: times[Math.floor(times.length * 0.95)],
                         }),
                         syncChanges: lines.filter((l) => l.includes('CPU sync every')),
-                        hw,
-                        png: c.toDataURL('image/png'),
+                        hw: view().getUint32(call('recore_frame') + 28, true),
                         renderer: lines.filter((l) => /OpenGL|software rendering|WebGL/.test(l)).slice(0, 3),
                         errors: lines.filter((l) => /error|failed/i.test(l)).slice(0, 5),
-                        glErrors: [...new Set(glErrors)],
                     };
+                    // Don't count another frame's uploads or capture stale pixels for hidden runs.
+                    if (present) {
+                        const { data, width, height, pitch } = picture();
+                        const rgba = new Uint8ClampedArray(width * height * 4);
+                        for (let y = 0; y < height; y += 1)
+                            for (let x = 0; x < width; x += 1) {
+                                const o = data + y * pitch + x * 4;
+                                rgba.set([M.HEAPU8[o + 2], M.HEAPU8[o + 1], M.HEAPU8[o], 255], (y * width + x) * 4);
+                            }
+                        const c = document.createElement('canvas');
+                        c.width = width;
+                        c.height = height;
+                        c.getContext('2d').putImageData(new ImageData(rgba, width, height), 0, 0);
+                        result.png = c.toDataURL('image/png');
+                    }
+                    return { ...result, glErrors: [...new Set(glErrors)] };
                 },
                 {
                     artifact, options: CONFIGS[config], id, scene, rom: meta.rom, frames,
@@ -301,6 +329,8 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                     glDebug: !!process.env.BENCH_GLDEBUG,
                     glStats: !!(process.env.BENCH_GL_STATS || process.env.BENCH_INDEX_STATS),
                     videoHash: !!process.env.BENCH_VIDEO_HASH,
+                    present: !hidden(config),
+                    walk: !!process.env.BENCH_WALK,
                     profile,
                     noDrawBuffersIndexed: !!process.env.BENCH_NO_DBI,
                 },
@@ -318,4 +348,7 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
 }
 await browser.close();
 server.close();
-console.log(JSON.stringify({ artifact, frames, sync: process.env.BENCH_SYNC ?? 'auto', throttle: Number(process.env.BENCH_THROTTLE ?? 1), results }));
+console.log(JSON.stringify({
+    artifact, frames, sync: process.env.BENCH_SYNC ?? 'auto', throttle: Number(process.env.BENCH_THROTTLE ?? 1),
+    walk: !!process.env.BENCH_WALK, noDrawBuffersIndexed: !!process.env.BENCH_NO_DBI, results,
+}));

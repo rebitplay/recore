@@ -322,3 +322,43 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   games, MKDS and Kingdom Hearts over 300 frames at both 64 and 512. The generated cartridge checks
   math-register transfers, user-bank restore, page crossings and RAM-to-I/O changes at hot sites.
   All six local two-player World simulations (trade and battle on each Pokémon game) passed.
+
+- 2026-12-12: **Build 17 vs build 16, slow-device simulation.** Isolate drawing from presentation
+  before considering lower quality. In `tools/bench-melonds-browser.mjs` use `360 gl,gl-hidden,no-render`
+  and then reverse the order, `BENCH_NO_DBI=1 BENCH_THROTTLE=5 BENCH_SYNC=512`. Mean ms/frame:
+
+  | Scene | WebGL | No presentation | Null renderer |
+  | --- | ---: | ---: | ---: |
+  | Platinum walk | 12.18 | 12.32 | 10.21 |
+  | SoulSilver city | 16.44 | 16.43 | 14.29 |
+  | Volt White 2 field | 21.56 | 21.45 | 18.81 |
+
+  Suppressing only the final blit makes little difference. Even the diagnostic null renderer,
+  which cannot reproduce DS display capture, is over 16.67 ms in Volt White 2. Keep native
+  resolution and all frames. Skip repeated VRAM mapping checks until a write or remap, upload only
+  the affected texture rows and reuse unchanged palette data. In the Volt White 2 field with
+  `BENCH_WALK=1 BENCH_SYNC=512 BENCH_GL_STATS=1`, palette uploads over 360 frames went from
+  18,247,680 to 23,552 bytes. These are 2D palette bytes, not all graphics traffic.
+
+  The JIT records local reads and writes, emits only needed register loads in its prologue, and
+  avoids flushing zero cycles. The backward flag pass also computes the remaining register set:
+  no need to rank eviction candidates when all 16 guest registers fit. The generated module bytes
+  dropped by about 4–5% on the Pokémon scenes; the register pass alone emitted identical modules.
+
+  With automatic sync, split targets and no instrumentation, candidate / build 16 / build 16 /
+  candidate in Chromium at 5× CPU throttling, 120 warmup and 480 timed frames per run:
+
+  | Scene | Uncapped fps | Mean of run p95s (ms) | Frames over 16.67 ms / 960 |
+  | --- | ---: | ---: | ---: |
+  | Platinum walk | 78.19 → 82.82 | 14.50 → 13.90 | 3 → 1 |
+  | SoulSilver city | 59.92 → 62.48 | 25.65 → 24.65 | 482 → 480 |
+  | Volt White 2 field | 45.86 → 48.11 | 25.70 → 24.50 | 960 → 958 |
+
+  This exercises the Android-compatible WebGL path, not a phone GPU or Android WebView. Check real
+  devices before making performance claims. At sync 64, 18 scenes × 120 frames matched on each
+  WebGL path. At sync 512, another 7 scenes × 360 frames with directional input matched on split
+  targets. All 6,840 frames matched build 16. Software video, PCM, RAM samples and final raw
+  states matched over 360 frames in five games at both sync settings. Local World trades and
+  battles passed on the three Pokémon games. One SoulSilver replay needed a B press before walking:
+  the scripted A presses opened the meeting menu again after the battle on both build 16 and the
+  candidate. Waiting for the text and dismissing the menu restored movement on both players.
