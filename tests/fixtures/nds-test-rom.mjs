@@ -176,7 +176,7 @@ function mathHook(a, shared) {
 }
 
 /** ARM9: picture, keys, save memory over AUXSPI (idle: halts for each VBlank, with the call targets). */
-function arm9Program(idle = false, mathUnits = false) {
+function arm9Program(idle = false, mathUnits = false, remapTCM = false) {
     return assemble((a) => {
         const io = 10, io100 = 9, io300 = 8, palette = 7, shared = 11, startHeld = 5, counter = 1;
         a.const(io, 0x04000000);
@@ -223,6 +223,10 @@ function arm9Program(idle = false, mathUnits = false) {
             if (mathUnits) {
                 a.const(0, NDS_TEST_SHARED + 0x200);
                 a.str(0, shared, 0xbc);
+            }
+            if (remapTCM) {
+                a.const(0, 0x0220000a); // start with 16 KiB DTCM away from the test words
+                a.str(0, shared, 0xd0);
             }
             a.const(0, 0x04000130); // start the hook's indirect load at KEYINPUT
             a.str(0, shared, 0x34);
@@ -303,6 +307,21 @@ function arm9Program(idle = false, mathUnits = false) {
             a.mov(0, 0x11);
             a.strb(0, shared, 0x20);
             if (mathUnits) mathHook(a, shared);
+            if (remapTCM) {
+                // Move DTCM over or away from the same two words while this block is hot.
+                a.const(3, 0x02100000);
+                a.ldr(2, shared, 0xd0);
+                a.raw(0xee092f11); // mcr p15, 0, r2, c9, c1, 0
+                a.raw(0xe8930003); // ldmia r3, {r0,r1}
+                a.str(0, shared, 0xd4);
+                a.str(1, shared, 0xd8);
+                a.ldr(0, shared, 0xdc);
+                a.add(1, 0, 1);
+                a.raw(0xe8830003); // stmia r3, {r0,r1}
+                a.ldr(0, 3, 4);
+                a.str(0, shared, 0xe0);
+                a.str(0, 3);
+            }
             // ARM9 word loads align down then rotate by the low two address bits.
             for (let offset = 0; offset < 4; offset++) {
                 a.ldr(0, shared, 0x30 + offset);
@@ -487,10 +506,10 @@ export const NDS_TEST_CALLS = (() => {
 })();
 
 /** The cartridge as bytes; `idle`: the ARM9 halts for each VBlank and has the call targets. */
-export function ndsTestRom({ idle = false, timerWake = false, mathUnits = false } = {}) {
+export function ndsTestRom({ idle = false, timerWake = false, mathUnits = false, remapTCM = false } = {}) {
     const rom = new Uint8Array(ROM_SIZE);
     const view = new DataView(rom.buffer);
-    const arm9 = arm9Program(idle, mathUnits);
+    const arm9 = arm9Program(idle, mathUnits, remapTCM);
     const arm7 = timerWake ? arm7TimerProgram() : arm7Program();
     const text = (offset, value) => [...value].forEach((char, i) => (rom[offset + i] = char.charCodeAt(0)));
     text(0x000, 'RECORE TEST');

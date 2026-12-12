@@ -356,6 +356,35 @@ test('ARM9: thread restores and exact square roots at 32/64-bit boundaries', { s
     core.call('recore_deinit');
 });
 
+test('ARM9: hot scalar and block accesses follow DTCM remaps and state loads', { skip: !existsSync(artifact) || !is1x }, async () => {
+    const core = await melonds();
+    core.load(ndsTestRom({ idle: true, remapTCM: true }));
+    core.frames(20);
+    const ram = () => new DataView(core.module.HEAPU8.buffer, core.call('recore_memory_data', 2));
+    const step = (overlay, value, expectedRAM, previous) => {
+        ram().setUint32(NDS_TEST_SHARED_OFFSET + 0xd0, overlay ? 0x0210000a : 0x0220000a, true);
+        ram().setUint32(NDS_TEST_SHARED_OFFSET + 0xdc, value, true);
+        core.frames(1);
+        const v = ram();
+        if (previous !== undefined) {
+            assert.equal(v.getUint32(NDS_TEST_SHARED_OFFSET + 0xd4, true), previous, 'block load after scalar store');
+            assert.equal(v.getUint32(NDS_TEST_SHARED_OFFSET + 0xd8, true), previous, 'second word of block load');
+        }
+        assert.equal(v.getUint32(NDS_TEST_SHARED_OFFSET + 0xe0, true), value + 1, 'scalar load after block store');
+        for (const at of [0x100000, 0x100004]) assert.equal(v.getUint32(at, true), expectedRAM, 'underlying main RAM');
+    };
+    step(false, 10, 11, 1);
+    step(true, 20, 11);
+    step(true, 30, 11, 21);
+    const state = core.saveState();
+    step(false, 40, 41, 11);
+    step(true, 50, 41, 31);
+    core.loadState(state);
+    step(true, 60, 11, 31);
+    step(false, 70, 71, 11);
+    core.call('recore_deinit');
+});
+
 test('ARM9: a hot I/O load can switch to RAM, with all ARM conditions after CMP', { skip: !existsSync(artifact) || !is1x }, async () => {
     const core = await melonds();
     core.load(ndsTestRom({ idle: true }));
