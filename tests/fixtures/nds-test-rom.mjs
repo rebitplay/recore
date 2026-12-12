@@ -307,6 +307,29 @@ function arm9Program(idle = false) {
     });
 }
 
+/** ARM7: count timer 0 wakeups while ARM9 waits for VBlank. */
+function arm7TimerProgram() {
+    return assemble((a) => {
+        a.const(11, NDS_TEST_SHARED);
+        a.const(9, 0x04000200);
+        a.const(7, 0x04000300);
+        a.mov(0, 0);
+        a.str(0, 9, 8); // IME off: wake without jumping into a handler
+        a.mov(1, 8);
+        a.str(1, 9, 0x10); // IE: timer 0
+        a.const(2, 0x04000100);
+        a.const(3, 0x00c0f000); // every 4096 system cycles, IRQ enabled
+        a.str(3, 2);
+        a.mov(4, 0x80);
+        a.label('halt');
+        a.str(1, 9, 0x14); // acknowledge IF
+        a.strb(4, 7, 1); // HALTCNT
+        a.add(0, 0, 1);
+        a.str(0, 11, 0x1c);
+        a.b('halt');
+    });
+}
+
 /** ARM7: sound, touch screen and microphone through the touch screen controller (SPI). */
 function arm7Program() {
     return assemble((a) => {
@@ -412,11 +435,11 @@ export const NDS_TEST_CALLS = (() => {
 })();
 
 /** The cartridge as bytes; `idle`: the ARM9 halts for each VBlank and has the call targets. */
-export function ndsTestRom({ idle = false } = {}) {
+export function ndsTestRom({ idle = false, timerWake = false } = {}) {
     const rom = new Uint8Array(ROM_SIZE);
     const view = new DataView(rom.buffer);
     const arm9 = arm9Program(idle);
-    const arm7 = arm7Program();
+    const arm7 = timerWake ? arm7TimerProgram() : arm7Program();
     const text = (offset, value) => [...value].forEach((char, i) => (rom[offset + i] = char.charCodeAt(0)));
     text(0x000, 'RECORE TEST');
     text(0x00c, NDS_TEST_GAME_CODE);

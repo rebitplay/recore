@@ -255,3 +255,35 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   Old saves still load. In local runs against build 15 on the three Pokémon games, MKDS and KH
   (360 frames at sync 64; 300 at 512), all software frames, PCM streams and main RAM checkpoints
   matched. Every differing state byte was verified to be unused FIFO padding, zero on the new build.
+
+- 2026-12-12: **Idle slices and texture alpha, local follow-up to `0584c3a8`.** When both DS CPUs
+  are halted, advance to the next event only if neither CPU can wake first. Keep normal slices for
+  pending interrupts, DMA, busy geometry or earlier timer deadlines. The generated test cartridge
+  counts ARM7 timer interrupts while ARM9 waits for VBlank, including across a state restore.
+
+  For A3I5/A5I3 textures, cache whether the decoded alpha values can ever reach the opaque and
+  translucent shader passes. Only skip a pass that discards every fragment, without moving polygons
+  across one another. `BENCH_GL_STATS=1 BENCH_VIDEO_HASH=1 BENCH_SYNC=64` over 120 frames: SoulSilver
+  city 9,355 → 5,395 indexed draws, Volt White 2 field 16,120 → 13,000, Platinum walk unchanged
+  at 8,280. The frame sequence hashes and final pictures matched the checkpoint in all 18 scenes
+  with both indexed masks and split targets (`BENCH_NO_DBI=1`). Do not measure FPS with readback on.
+
+  Separate Chromium WebGL2 runs: two instances on one page, 240 warmup frames each, 12 pairs of
+  120 frames reversing order each pair. Mean renderer main-thread CPU ms/frame (CDP ThreadTime,
+  not wall time or displayed FPS), checkpoint → candidate:
+
+  | Scene | Sync 64 | Sync 512 |
+  | --- | ---: | ---: |
+  | Platinum walk | 2.679 → 2.562 | 2.530 → 2.478 |
+  | SoulSilver city | 3.394 → 3.329 | 3.095 → 3.023 |
+  | Volt White 2 field | 4.238 → 4.253 | 4.011 → 3.978 |
+
+  Volt White 2 is effectively flat despite the draw reduction. The 5× automatic-sync rerun was
+  inconclusive: concurrent encoding and CPU-heavy jobs overlapped the timings. SoulSilver city
+  ranged from 34.0 to 53.5 uncapped fps on this candidate versus 53.5 to 54.4 at the checkpoint.
+  Recheck on an idle machine before release; the CPU savings above are not a sustained FPS claim.
+
+  Dropped a JIT self-loop experiment and an extra state cache that duplicated the WebGL shim.
+  At sync 64 and 512, the same five games matched build 15 for software video, audio and RAM over
+  300 frames; only unused FIFO padding differed in the saves. Local two-player trade and battle
+  simulations passed for all three Pokémon games.

@@ -299,6 +299,27 @@ test('the DS test cartridge: picture on both screens, buttons, sound, touch, mic
     core.call('recore_deinit');
 });
 
+test('DS idle slices: ARM7 wakes on timers while ARM9 waits for VBlank', { skip: !existsSync(artifact) || !is1x }, async () => {
+    const core = await melonds({ options: { melonds_sync_cycles: '64' } });
+    core.load(ndsTestRom({ idle: true, timerWake: true }));
+    core.frames(10);
+    const state = core.saveState();
+    const before = core.shared();
+    const run = () => {
+        core.frames(30);
+        const after = core.shared();
+        assert.equal(after.frames - before.frames, 30, 'one ARM9 wakeup per VBlank');
+        const ticks = after.arm7Loops - before.arm7Loops;
+        const expected = (30 * 263 * 2130) / 4096;
+        assert.ok(Math.abs(ticks - expected) <= 1, `${ticks} timer wakeups, expected ${expected}`);
+        return ticks;
+    };
+    const ticks = run();
+    core.loadState(state);
+    assert.equal(run(), ticks, 'same timer phase after restoring a halted machine');
+    core.call('recore_deinit');
+});
+
 test('ARM9: a hot I/O load can switch to RAM, with all ARM conditions after CMP', { skip: !existsSync(artifact) || !is1x }, async () => {
     const core = await melonds();
     core.load(ndsTestRom({ idle: true }));
