@@ -287,3 +287,38 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   At sync 64 and 512, the same five games matched build 15 for software video, audio and RAM over
   300 frames; only unused FIFO padding differed in the saves. Local two-player trade and battle
   simulations passed for all three Pokémon games.
+
+- 2026-12-12: **Guarded JIT memory paths, dispatch and exact math, local vs `8efbdca8`.** In
+  Chromium CPU samples at sync 512 the generated blocks accounted for about 27–33% of the three
+  Pokémon scenes. `GPU3D::Run` took 4–5% and `SubmitPolygon` 2–4%. These are CPU self samples,
+  not GPU time. `BENCH_PROFILE=1` saves a `.cpuprofile` per scene after warmup. For symbols add
+  `--profiling-funcs` at link time in a local recipe; compile the WASM JIT with
+  `-DREBIT_JIT_BLOCK_NAMES` to identify individual guest blocks. Keep profiling off for timings.
+
+  Compiled blocks return their remaining cycles to the dispatcher, still flushing before helpers.
+  Dispatch indexes the live DS code tables and resolves dynamic mappings separately. ARM9 loads,
+  stores and block transfers emit a guard for the observed region, not a copy for every mapping.
+  On a miss, page crossing or potential code write the core uses the original bus helpers.
+  In paired CPU-only runs (512 cycles, 1,920 frames each), bytes passed to `WebAssembly.Module`
+  fell 15% in Platinum, 18% in SoulSilver, 14% in Volt White 2 and 19% in MKDS. These are code
+  bytes submitted for compilation, not process memory or the downloaded artifact size.
+
+  Thread switches can restore the user bank from a single RAM page and transfer complete math
+  register groups at one timestamp. Integer square root corrects the floating-point estimate with
+  exact integer squares. Projection shares the high-resolution quotient only when the DS divider
+  does not truncate W and the intermediates fit. No emulated delays or rendering settings changed.
+
+  Chromium WebGL2, 5× CPU throttle, automatic sync, candidate / checkpoint / checkpoint / candidate,
+  120 warmup + 480 measured frames each. Uncapped fps from mean frame time, not device FPS:
+
+  | Scene | Checkpoint → candidate | Mean of run p95s (ms) | Frames over 16.67 ms / 960 |
+  | --- | ---: | ---: | ---: |
+  | Platinum walk | 73.05 → 77.97 | 15.70 → 14.60 | 12 → 3 |
+  | SoulSilver city | 56.90 → 60.24 | 26.70 → 25.55 | 480 → 481 |
+  | Volt White 2 field | 43.59 → 46.40 | 27.00 → 25.35 | 960 → 960 |
+
+  Both WebGL paths matched the checkpoint across 18 scenes × 120 frames each at sync 64.
+  Software video, PCM, sampled RAM and final raw states matched byte-for-byte on all three Pokémon
+  games, MKDS and Kingdom Hearts over 300 frames at both 64 and 512. The generated cartridge checks
+  math-register transfers, user-bank restore, page crossings and RAM-to-I/O changes at hot sites.
+  All six local two-player World simulations (trade and battle on each Pokémon game) passed.

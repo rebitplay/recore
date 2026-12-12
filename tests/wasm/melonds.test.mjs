@@ -320,6 +320,42 @@ test('DS idle slices: ARM7 wakes on timers while ARM9 waits for VBlank', { skip:
     core.call('recore_deinit');
 });
 
+test('ARM9: thread restores and exact square roots at 32/64-bit boundaries', { skip: !existsSync(artifact) || !is1x }, async () => {
+    const core = await melonds({ options: { melonds_sync_cycles: '64' } });
+    core.load(ndsTestRom({ idle: true, mathUnits: true }));
+    core.frames(12); // warm the LDM/STM sites
+    const shared = () => new DataView(core.module.HEAPU8.buffer, core.call('recore_memory_data', 2) + NDS_TEST_SHARED_OFFSET);
+    function check(input, wide) {
+        const divisor = wide ? 0x100000003n : 7n;
+        shared().setBigUint64(0x80, input, true);
+        shared().setBigUint64(0x88, divisor, true);
+        shared().setUint32(0x90, Number(wide), true);
+        core.frames(1);
+        const v = shared();
+        assert.equal(v.getBigUint64(0xa0, true), input);
+        assert.equal(v.getBigUint64(0xa8, true), divisor);
+        assert.equal(v.getBigUint64(0xb0, true), input);
+        const low = Number(BigInt.asUintN(32, input + 1n));
+        assert.equal(v.getUint32(0xc0, true), low, 'block store and load');
+        assert.equal(v.getUint32(0xc4, true), low, 'scalar store and block load');
+        assert.equal(v.getUint32(0x98, true), Number(BigInt.asUintN(32, BigInt.asIntN(64, input) / divisor)));
+        const root = BigInt(v.getUint32(0x94, true));
+        const n = wide ? input : BigInt.asUintN(32, input);
+        assert.ok(root * root <= n && (root + 1n) ** 2n > n, `floor(sqrt(${n})) was ${root}`);
+    }
+    for (const r of [1n, 65535n, 65536n, 94906267n, 0x80000001n, 0xffffffffn]) {
+        for (const delta of [-1n, 0n, 1n]) check(r * r + delta, true);
+    }
+    check(0xffffffffffffffffn, true);
+    check(0xffffffffffffffffn, false);
+    check(0xffffffff00000000n, false);
+    for (const target of [NDS_TEST_SHARED + 0x1fc, NDS_TEST_SHARED + 0xffc, 0x04000290]) {
+        shared().setUint32(0xbc, target, true);
+        check(0x1234567800000000n + BigInt(target), true);
+    }
+    core.call('recore_deinit');
+});
+
 test('ARM9: a hot I/O load can switch to RAM, with all ARM conditions after CMP', { skip: !existsSync(artifact) || !is1x }, async () => {
     const core = await melonds();
     core.load(ndsTestRom({ idle: true }));

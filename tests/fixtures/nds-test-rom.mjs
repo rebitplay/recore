@@ -128,8 +128,55 @@ function assemble(build) {
     return words;
 }
 
+/** Round-trip the math registers and user bank every VBlank, like a thread switch. */
+function mathHook(a, shared) {
+    a.const(4, 0x04000280);
+    a.mov(0, 2);
+    a.strh(0, 4); // DIVCNT: signed 64 / 64
+    a.ldr(0, shared, 0x90);
+    a.strh(0, 4, 0x30); // SQRTCNT: 32 or 64 bits
+    a.const(6, NDS_TEST_SHARED + 0x80);
+    a.raw(0xe896000f); // ldmia r6, {r0-r3}: input, divisor
+    a.const(6, 0x04000290);
+    a.raw(0xe886000f); // stmia r6, {r0-r3}: DIV_NUMER, DIV_DENOM
+    a.const(6, 0x040002b8);
+    a.raw(0xe8860003); // stmia r6, {r0-r1}: SQRT_PARAM
+    a.label('math_wait');
+    for (const offset of [0, 0x30]) {
+        a.ldrh(0, 4, offset);
+        a.tst(0, 0x8000);
+        a.b('math_wait', NE);
+    }
+    a.ldr(0, 4, 0x34);
+    a.str(0, shared, 0x94); // SQRT_RESULT
+    a.ldr(0, 4, 0x20);
+    a.str(0, shared, 0x98); // DIV_RESULT low
+    a.raw(0xe8960003); // ldmia r6, {r0-r1}: SQRT_PARAM
+    a.str(0, shared, 0xb0);
+    a.str(1, shared, 0xb4);
+    a.const(6, 0x04000290);
+    a.raw(0xe896000f); // ldmia r6, {r0-r3}: DIV_NUMER, DIV_DENOM
+    a.const(12, NDS_TEST_SHARED + 0x100);
+    a.raw(0xe88c7fff); // stmia r12, {r0-r14}
+    a.mov(0, 0);
+    a.mov(3, 0);
+    a.raw(0xe8dc7fff); // ldmia r12, {r0-r14}^: restore user bank
+    a.const(6, NDS_TEST_SHARED + 0xa0);
+    a.raw(0xe886000f);
+    // Warm these sites on RAM, then move the same transfer across a page or into I/O.
+    a.ldr(6, shared, 0xbc);
+    a.add(0, 0, 1);
+    a.raw(0xe886000f); // stmia r6, {r0-r3}
+    a.str(0, 6, 4);
+    a.mov(0, 0);
+    a.mov(1, 0);
+    a.raw(0xe896000f); // ldmia r6, {r0-r3}
+    a.str(0, shared, 0xc0);
+    a.str(1, shared, 0xc4);
+}
+
 /** ARM9: picture, keys, save memory over AUXSPI (idle: halts for each VBlank, with the call targets). */
-function arm9Program(idle = false) {
+function arm9Program(idle = false, mathUnits = false) {
     return assemble((a) => {
         const io = 10, io100 = 9, io300 = 8, palette = 7, shared = 11, startHeld = 5, counter = 1;
         a.const(io, 0x04000000);
@@ -173,6 +220,10 @@ function arm9Program(idle = false) {
         a.strb(0, shared, 9);
         a.mov(startHeld, 0);
         if (idle) {
+            if (mathUnits) {
+                a.const(0, NDS_TEST_SHARED + 0x200);
+                a.str(0, shared, 0xbc);
+            }
             a.const(0, 0x04000130); // start the hook's indirect load at KEYINPUT
             a.str(0, shared, 0x34);
             // VBlank wakes the CP15 halt (IME and IE & IF); the CPU keeps interrupts masked (CPSR I), so it only
@@ -251,6 +302,7 @@ function arm9Program(idle = false) {
             a.label('hook');
             a.mov(0, 0x11);
             a.strb(0, shared, 0x20);
+            if (mathUnits) mathHook(a, shared);
             // ARM9 word loads align down then rotate by the low two address bits.
             for (let offset = 0; offset < 4; offset++) {
                 a.ldr(0, shared, 0x30 + offset);
@@ -435,10 +487,10 @@ export const NDS_TEST_CALLS = (() => {
 })();
 
 /** The cartridge as bytes; `idle`: the ARM9 halts for each VBlank and has the call targets. */
-export function ndsTestRom({ idle = false, timerWake = false } = {}) {
+export function ndsTestRom({ idle = false, timerWake = false, mathUnits = false } = {}) {
     const rom = new Uint8Array(ROM_SIZE);
     const view = new DataView(rom.buffer);
-    const arm9 = arm9Program(idle);
+    const arm9 = arm9Program(idle, mathUnits);
     const arm7 = timerWake ? arm7TimerProgram() : arm7Program();
     const text = (offset, value) => [...value].forEach((char, i) => (rom[offset + i] = char.charCodeAt(0)));
     text(0x000, 'RECORE TEST');

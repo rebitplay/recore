@@ -10,6 +10,8 @@
  *   BENCH_GAMES=1043 BENCH_STATES=race1 ... for one scene; BENCH_SWIFTSHADER=1 without a GPU.
  *   BENCH_THROTTLE=4 BENCH_RELOADS=3 ... CPU slowdown and repeated 120-frame replays before timing.
  *   BENCH_GL_STATS=1 ... count texture binds, indexed draws and index buffer traffic.
+ *   BENCH_PROFILE=1 ... save a Chromium CPU profile per scene next to the PNGs. For named core
+ *       functions build a local artifact with --profiling-funcs in the recipe's link flags.
  *   BENCH_VIDEO_HASH=1 BENCH_SYNC=64 ... compare every frame. Run separately from timing.
  *   BENCH_SYNC=64 ... hold sync fixed for A/B runs. Leave unset for production's automatic sync.
  *
@@ -75,6 +77,7 @@ const server = http.createServer((request, response) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const base = `http://127.0.0.1:${server.address().port}`;
 
+const profile = !!process.env.BENCH_PROFILE;
 const args = process.env.BENCH_SWIFTSHADER
     ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
     : ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=vulkan', '--enable-features=Vulkan'];
@@ -94,16 +97,27 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
         files.set(`/state/${id}-${scene}`, path.join(scenes, stateFile));
         for (const config of configs) {
             const page = await browser.newPage();
-            if (process.env.BENCH_THROTTLE) {
+            if (profile || process.env.BENCH_THROTTLE) {
                 const cdp = await page.context().newCDPSession(page);
-                await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.BENCH_THROTTLE) });
+                if (process.env.BENCH_THROTTLE) {
+                    await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.BENCH_THROTTLE) });
+                }
+                if (profile) {
+                    await cdp.send('Profiler.enable');
+                    await cdp.send('Profiler.setSamplingInterval', { interval: 125 });
+                    await page.exposeFunction('startProfile', () => cdp.send('Profiler.start'));
+                    await page.exposeFunction('stopProfile', async () => {
+                        const { profile } = await cdp.send('Profiler.stop');
+                        writeFileSync(path.join(shots, `${id}-${scene}-${config}.cpuprofile`), JSON.stringify(profile));
+                    });
+                }
             }
             const logs = [];
             page.on('console', (message) => logs.push(message.text()));
             page.on('pageerror', (error) => logs.push(`pageerror: ${error.message}`));
             await page.goto(base);
             const result = await page.evaluate(
-                async ({ artifact, options, id, scene, rom, frames, repeat, glDebug, glStats, videoHash, noDrawBuffersIndexed }) => {
+                async ({ artifact, options, id, scene, rom, frames, repeat, glDebug, glStats, videoHash, profile, noDrawBuffersIndexed }) => {
                     const { default: create } = await import(`/out/${artifact}.js`);
                     if (noDrawBuffersIndexed) {
                         // a browser without OES_draw_buffers_indexed (BENCH_NO_DBI=1)
@@ -230,6 +244,7 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                     // Keep just the 32-byte digest of each frame, not the pictures.
                     const digests = videoHash ? new Uint8Array(32 * frames) : null;
                     const times = [];
+                    if (profile) await window.startProfile();
                     const t0 = performance.now();
                     for (let i = 0; i < frames; i += 1) {
                         const t = performance.now();
@@ -244,6 +259,7 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                     }
                     gl.finish();
                     const total = performance.now() - t0;
+                    if (profile) await window.stopProfile();
                     times.sort((a, b) => a - b);
                     const { hw, data, width, height, pitch } = picture();
                     const rgba = new Uint8ClampedArray(width * height * 4);
@@ -261,11 +277,10 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                         indices,
                         textureBinds,
                         reloads,
-                        // A GPU readback every frame invalidates performance measurements.
-                        ...(digests ? {
-                            videoSha256: Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', digests)),
-                                (byte) => byte.toString(16).padStart(2, '0')).join(''),
-                        } : {
+                        videoSha256: digests ? Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', digests)),
+                            (byte) => byte.toString(16).padStart(2, '0')).join('') : undefined,
+                        // Keep instrumented runs separate from throughput measurements.
+                        ...(!digests && !profile && {
                             overBudget: times.filter((ms) => ms > 1000 / 60).length,
                             uncappedFps: +(frames * 1000 / total).toFixed(2),
                             p99Ms: times[Math.floor(times.length * 0.99)],
@@ -286,6 +301,7 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                     glDebug: !!process.env.BENCH_GLDEBUG,
                     glStats: !!(process.env.BENCH_GL_STATS || process.env.BENCH_INDEX_STATS),
                     videoHash: !!process.env.BENCH_VIDEO_HASH,
+                    profile,
                     noDrawBuffersIndexed: !!process.env.BENCH_NO_DBI,
                 },
             ).catch((error) => ({ error: String(error), logs: logs.slice(-10) }));
