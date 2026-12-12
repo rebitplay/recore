@@ -212,3 +212,46 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   main RAM across replays; whole-state hashes varied across successive SoulSilver reloads even
   on the baseline. The final state hashes after the same input sequence matched across builds
   on Platinum, SoulSilver, Mario Kart DS and Kingdom Hearts.
+
+- 2026-12-12: **Local follow-up to build 15.** Rebuild ARM9 page timings once after all protection
+  regions are applied, sharing work across four pages only if their cache bits match. Compute live
+  flags in one backward pass on actual JIT compilation, reuse the type section, inline ITCM reads
+  and fold memory bases into wasm offsets. Drop the unused polygon edge stream (edge marking uses
+  a fullscreen shader). An ADPCM lookup table tested flat in both Pokémon games and was removed.
+  WebGL2 Chromium, 4× CPU throttling, same settings as above but 420 frames, build 15 / dev / dev / 15:
+  median deserialization across six reloads per game was 73.3 → 58.2 ms for Platinum and 71.2 →
+  58.5 ms for SoulSilver (two dev SoulSilver loads still took 79–80 ms). Median worst post-load
+  frame was 80.3 → 75.8 and 116.1 → 110.5 ms. Steady means 12.21 → 12.00 and 14.75 → 14.73 ms;
+  SoulSilver P95 21.5 → 21.7 ms, no sustained improvement there. Not a phone measurement.
+  Separately, `BENCH_INDEX_STATS=1` over 240 frames: 360 → 120 element-buffer calls for each game,
+  uploads 1,978,320 → 825,840 bytes and 920,400 → 390,960 bytes. Nine split-target scene images
+  matched. `BENCH_VERIFY=1 BENCH_RELOAD=1 OPTS=melonds_sync_cycles=64` on the JIT bench matched
+  SHA-256 of final RAM, audio stream and final save against build 15 on all four workloads.
+
+- 2026-12-12: **Sustained FPS follow-up, local.** Counting guest blocks in SoulSilver city showed
+  roughly 5,000 executions per frame of the ARM9 cartridge polling loop. Keep the real cartridge
+  and geometry handlers but reach them directly for these DS word accesses, after checking TCM.
+  For profiled I/O the JIT omits RAM fast paths; the helper still decodes the runtime address.
+  Simple conditions and single-register transfers emit fewer operations. The scheduler finds the
+  next deadline during event dispatch, in the original order, with the normal rescan on cancellation.
+  No change to frame skipping, sync intervals or clock rates. Compacting wasm locals and bypassing
+  the geometry register handler didn't pay off and were dropped.
+
+  Both 2D engines were binding their sprite texture on every scanline even with no upload. Bind only
+  on the first dirty range, skip per-layer dirty checks on clean lines, and check exactly the 16
+  extended palettes in a slot. `BENCH_GL_STATS=1 BENCH_SYNC=64` over 120 frames: 384 fewer binds
+  **per frame** in all three scenes (Platinum 452 → 68, SoulSilver 431 → 47, Volt White 2 485 → 101,
+  rounded). Measure throughput separately with counters off. The final images of 18 split-target
+  scenes matched build 15. Headless two-player trades and battles passed on all three Pokémon games.
+
+  Chromium WebGL2, `BENCH_THROTTLE=5`, default automatic sync, 120 warmup frames and 480 measured
+  per scene, dev / build 15 / build 15 / dev. Uncapped throughput (1000 / mean frame ms):
+  Platinum walk 67.3 → 72.9 fps, SoulSilver city 53.0 → 55.9, Volt White 2 field 40.9 → 43.2.
+  Platinum frames over 16.67 ms fell from 67 to 21 out of 960. SoulSilver still exceeded that
+  budget about half the time, Volt White 2 every frame. This is CPU throttling, not Android hardware.
+
+  State compatibility: the geometry FIFO stores a 32-bit parameter and an 8-bit command in a
+  64-bit union. Its three unused bytes used to contain stack data; initialize new entries to zero.
+  Old saves still load. In local runs against build 15 on the three Pokémon games, MKDS and KH
+  (360 frames at sync 64; 300 at 512), all software frames, PCM streams and main RAM checkpoints
+  matched. Every differing state byte was verified to be unused FIFO padding, zero on the new build.

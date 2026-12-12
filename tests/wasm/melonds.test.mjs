@@ -299,6 +299,26 @@ test('the DS test cartridge: picture on both screens, buttons, sound, touch, mic
     core.call('recore_deinit');
 });
 
+test('ARM9: a hot I/O load can switch to RAM, with all ARM conditions after CMP', { skip: !existsSync(artifact) || !is1x }, async () => {
+    const core = await melonds();
+    core.load(ndsTestRom({ idle: true }));
+    core.frames(30);
+    const shared = () => new DataView(core.module.HEAPU8.buffer, core.call('recore_memory_data', 2) + NDS_TEST_SHARED_OFFSET);
+    assert.equal(shared().getUint32(0x60, true) & 0x3ff, 0x3ff, 'KEYINPUT, no buttons');
+    shared().setUint32(0x34, NDS_TEST_SHARED + 0x30, true);
+    for (const word of [0, 1, 2, 0x80000000, 0xffffffff]) {
+        shared().setUint32(0x30, word, true);
+        core.frames(2);
+        assert.equal(shared().getUint32(0x60, true), word);
+        // CMP word, #1: EQ, CS, MI, VS, HI, GE, GT, each followed by its inverse.
+        const signed = word | 0;
+        const tests = [word === 1, word >= 1, ((word - 1) | 0) < 0, word === 0x80000000, word > 1, signed >= 1, signed > 1];
+        const actual = Array.from({ length: 14 }, (_, i) => shared().getUint8(0x64 + i));
+        assert.deepEqual(actual, tests.flatMap((ok) => [Number(ok), Number(!ok)]), `CMP ${word.toString(16)}, #1`);
+    }
+    core.call('recore_deinit');
+});
+
 test('arm9 extension: game calls between frames, the CPU left as it was, code the host writes runs', { skip: !existsSync(artifact) || !is1x }, async () => {
     const CAP_EXT_ARM9 = 1n << 37n;
     const RECORE_ARM9_HALTED = 2;
@@ -318,6 +338,14 @@ test('arm9 extension: game calls between frames, the CPU left as it was, code th
     const map = new DataView(core.module.HEAPU8.buffer);
     assert.deepEqual([map.getUint32(entry, true), map.getUint32(entry + 4, true)], [0x02000000, 0x400000]);
     assert.equal(map.getUint32(entry + 8, true), core.call('recore_memory_data', 2));
+
+    // Change the data after the hook is hot so stale interpreter results can't pass.
+    ram().setUint32(NDS_TEST_SHARED_OFFSET + 0x30, 0x89abcdef, true);
+    core.frames(2);
+    const rotations = [0x89abcdef, 0xef89abcd, 0xcdef89ab, 0xabcdef89];
+    for (const [i, expected] of rotations.entries()) {
+        assert.equal(ram().getUint32(NDS_TEST_SHARED_OFFSET + 0x50 + i * 4, true), expected, `ARM9 LDR offset ${i}`);
+    }
 
     // a pure call changes nothing: the state hashes the same before and after
     assert.ok(core.untilIdle(), 'the cartridge idles at the end of a frame');

@@ -4,6 +4,7 @@
  * renderer (melonds_bench_null_renderer), fixed frames and input, the median of RUNS runs (default 3):
  *   REBIT_FIXTURES=/tmp/rt-fixtures node tests/local/melondsjit-bench.mjs <artifact> [soul|pkmn|mkds|kh...]
  * BENCH_RELOAD=1 checks main RAM after three identical 120-frame replays before timing.
+ * BENCH_VERIFY=1 hashes audio, main RAM and the final state instead of measuring speed.
  * Workloads: mkds (1043, racing), soul (180, SoulSilver city), pkmn (14136, boot, Continue, walking), kh
  * (5341, boot to the menus). OPTS=key=value,... sets core options (melonds_sync_cycles=512). The
  * state hash at the end shows the emulation is unchanged between builds; the host clock is pinned so
@@ -71,6 +72,21 @@ async function once(name) {
         console.log(`${name}: main RAM after three replays: ${hashes[0]}`);
         core.loadState(saved);
     }
+    if (process.env.BENCH_VERIFY) {
+        const audio = createHash('sha256');
+        for (let f = w.warm; f < w.warm + w.frames; f++) {
+            core.setButtons(0, w.input(f));
+            core.runFrame();
+            const count = core.call('recore_audio_read', 8192);
+            const start = core.call('recore_audio_buffer');
+            audio.update(core.module.HEAPU8.subarray(start, start + count * 4));
+        }
+        const ram = createHash('sha256').update(core.memory(2)).digest('hex');
+        const state = createHash('sha256').update(core.saveState()).digest('hex');
+        core.call('recore_deinit');
+        console.log(`${name}: RAM ${ram} PCM ${audio.digest('hex')} state ${state}`);
+        return;
+    }
     const t = performance.now();
     run(w.warm, w.warm + w.frames);
     const ms = (performance.now() - t) / w.frames;
@@ -79,6 +95,10 @@ async function once(name) {
     return { ms, h };
 }
 for (const name of names.length ? names : Object.keys(W)) {
+    if (process.env.BENCH_VERIFY) {
+        await once(name);
+        continue;
+    }
     const results = [];
     for (let i = 0; i < RUNS; i++) results.push(await once(name));
     const sorted = results.map((r) => r.ms).sort((a, b) => a - b);

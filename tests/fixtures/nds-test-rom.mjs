@@ -173,6 +173,8 @@ function arm9Program(idle = false) {
         a.strb(0, shared, 9);
         a.mov(startHeld, 0);
         if (idle) {
+            a.const(0, 0x04000130); // start the hook's indirect load at KEYINPUT
+            a.str(0, shared, 0x34);
             // VBlank wakes the CP15 halt (IME and IE & IF); the CPU keeps interrupts masked (CPSR I), so it only
             // wakes and no handler is needed
             a.raw(0xe321f0df); // msr cpsr_c, #0xdf: system mode, IRQ and FIQ masked
@@ -249,6 +251,21 @@ function arm9Program(idle = false) {
             a.label('hook');
             a.mov(0, 0x11);
             a.strb(0, shared, 0x20);
+            // ARM9 word loads align down then rotate by the low two address bits.
+            for (let offset = 0; offset < 4; offset++) {
+                a.ldr(0, shared, 0x30 + offset);
+                a.str(0, shared, 0x50 + 4 * offset);
+            }
+            // One hot load site first reads I/O, then a RAM address supplied by the host.
+            a.ldr(0, shared, 0x34);
+            a.ldr(0, 0);
+            a.str(0, shared, 0x60);
+            a.cmp(0, 1);
+            for (let condition = 0; condition < 14; condition++) {
+                a.mov(2, 0);
+                a.mov(2, 1, condition);
+                a.strb(2, shared, 0x64 + condition);
+            }
             a.ret();
             // call targets: add(r0, r1); store(address, value) -> value; divide(r0, r1) with the divider
             a.label('call_add');

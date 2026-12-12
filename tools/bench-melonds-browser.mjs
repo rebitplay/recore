@@ -9,6 +9,8 @@
  *       [frames] [configs: soft,gl,soft-interp,gl-interp]
  *   BENCH_GAMES=1043 BENCH_STATES=race1 ... for one scene; BENCH_SWIFTSHADER=1 without a GPU.
  *   BENCH_THROTTLE=4 BENCH_RELOADS=3 ... CPU slowdown and repeated 120-frame replays before timing.
+ *   BENCH_GL_STATS=1 ... count texture binds and index buffer traffic (separate from timing runs).
+ *   BENCH_SYNC=64 ... hold sync fixed for A/B runs. Leave unset for production's automatic sync.
  *
  * Uses rebit-client's Playwright Chromium (REBIT_CLIENT_DIR, default ../rebit-client). One
  * Chromium at a time on the workstation: run it under `flock /tmp/rt-scratch/chrome.lock`.
@@ -42,6 +44,10 @@ const CONFIGS = {
     'gl-interp': { melonds_opengl_renderer: 'enabled', melonds_jit: 'disabled' },
 };
 const configs = configsArg.split(',');
+if (process.env.BENCH_SYNC) {
+    if (!['64', '128', '256', '512'].includes(process.env.BENCH_SYNC)) throw new Error('Invalid BENCH_SYNC');
+    for (const options of Object.values(CONFIGS)) options.melonds_sync_cycles = process.env.BENCH_SYNC;
+}
 
 const clientDir = path.resolve(root, process.env.REBIT_CLIENT_DIR ?? '../rebit-client');
 const { chromium } = createRequire(path.join(clientDir, 'package.json'))('@playwright/test');
@@ -96,7 +102,7 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
             page.on('pageerror', (error) => logs.push(`pageerror: ${error.message}`));
             await page.goto(base);
             const result = await page.evaluate(
-                async ({ artifact, options, id, scene, rom, frames, repeat, glDebug, noDrawBuffersIndexed }) => {
+                async ({ artifact, options, id, scene, rom, frames, repeat, glDebug, glStats, noDrawBuffersIndexed }) => {
                     const { default: create } = await import(`/out/${artifact}.js`);
                     if (noDrawBuffersIndexed) {
                         // a browser without OES_draw_buffers_indexed (BENCH_NO_DBI=1)
@@ -175,6 +181,33 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                         gl.finish();
                         reloads.push({ loadMs: loaded - start, worstFrameMs: worst, totalMs: performance.now() - start });
                     }
+                    const indices = glStats ? { calls: 0, allocated: 0, uploaded: 0 } : undefined;
+                    let textureBinds;
+                    if (indices) {
+                        textureBinds = 0;
+                        const bindTexture = gl.bindTexture;
+                        gl.bindTexture = function (target, texture) {
+                            textureBinds++;
+                            return bindTexture.call(gl, target, texture);
+                        };
+                        for (const key of ['bufferData', 'bufferSubData']) {
+                            const original = gl[key];
+                            gl[key] = function (target, ...args) {
+                                if (target === gl.ELEMENT_ARRAY_BUFFER) {
+                                    const allocate = key === 'bufferData';
+                                    const data = args[allocate ? 0 : 1];
+                                    // Both WebGL2 overloads take srcOffset and length after the first three arguments.
+                                    const stride = data?.BYTES_PER_ELEMENT ?? 1;
+                                    const bytes = typeof data === 'number' ? data
+                                        : args[3] ? args[3] * stride : (data?.byteLength ?? 0) - (args[2] ?? 0) * stride;
+                                    indices.calls++;
+                                    if (allocate) indices.allocated += bytes;
+                                    if (typeof data !== 'number') indices.uploaded += bytes;
+                                }
+                                return original.call(gl, target, ...args);
+                            };
+                        }
+                    }
                     const times = [];
                     const t0 = performance.now();
                     for (let i = 0; i < frames; i += 1) {
@@ -206,7 +239,12 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                     c.getContext('2d').putImageData(new ImageData(rgba, width, height), 0, 0);
                     return {
                         coldWorstMs,
+                        indices,
+                        textureBinds,
                         reloads,
+                        overBudget: times.filter((ms) => ms > 1000 / 60).length,
+                        uncappedFps: +(frames * 1000 / total).toFixed(2),
+                        syncChanges: lines.filter((l) => l.includes('CPU sync every')),
                         p99Ms: times[Math.floor(times.length * 0.99)],
                         meanMs: total / frames,
                         p95Ms: times[Math.floor(times.length * 0.95)],
@@ -217,7 +255,13 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
                         glErrors: [...new Set(glErrors)],
                     };
                 },
-                { artifact, options: CONFIGS[config], repeat: Number(process.env.BENCH_RELOADS ?? 0), id, scene, rom: meta.rom, frames, glDebug: !!process.env.BENCH_GLDEBUG, noDrawBuffersIndexed: !!process.env.BENCH_NO_DBI },
+                {
+                    artifact, options: CONFIGS[config], id, scene, rom: meta.rom, frames,
+                    repeat: Number(process.env.BENCH_RELOADS ?? 0),
+                    glDebug: !!process.env.BENCH_GLDEBUG,
+                    glStats: !!(process.env.BENCH_GL_STATS || process.env.BENCH_INDEX_STATS),
+                    noDrawBuffersIndexed: !!process.env.BENCH_NO_DBI,
+                },
             ).catch((error) => ({ error: String(error), logs: logs.slice(-10) }));
             if (result.png) {
                 writeFileSync(path.join(shots, `${id}-${scene}-${config}.png`), Buffer.from(result.png.split(',')[1], 'base64'));
@@ -232,4 +276,4 @@ for (const id of readdirSync(path.join(fixtures, 'melonds')).sort()) {
 }
 await browser.close();
 server.close();
-console.log(JSON.stringify({ artifact, frames, results }));
+console.log(JSON.stringify({ artifact, frames, sync: process.env.BENCH_SYNC ?? 'auto', throttle: Number(process.env.BENCH_THROTTLE ?? 1), results }));
