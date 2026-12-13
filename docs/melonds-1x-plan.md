@@ -412,3 +412,19 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
 
   The geometric mean of the six throughput ratios was 1.024. Volt White 2 still exceeded 16.67 ms
   on all 720 measured frames. No physical Android device was attached.
+
+- 2026-12-14: **Build 19: the Wasm JIT stays under the browser's module limit.** A player saw
+  `WASM JIT: install failed with 13510 live blocks` and a black, frozen page in Firefox (Boundless
+  Black 2). Firefox refuses a new WebAssembly module after 16,349 per process whatever its size
+  (64 KB of code memory each, 1 GiB); Chromium took 60,000. The budget is shared with Firefox's
+  own JavaScript JIT, so filling it can throw "out of memory" from plain page code and stop the
+  frame loop. Build 18 held live blocks plus up to 4,096 cached exports and only reset at 24,576
+  live blocks, so a long session hit the wall. Most cached exports are live blocks' own modules
+  (3,092 live + 2,900 cached = 3,116 distinct), so the count is now exact (`refs`, per module).
+  Cached exports give way first; Firefox starts at a limit of 12,000 (room for garbage, which
+  counts until a GC, and its JIT); any refusal drops the cache, retries, and sets the limit to 75%
+  of what was held. Keeping the cap just under the wall was worse (a full GC per new block: 7 fps
+  vs 18 in the squeezed test). Firefox A/B on a player's Boundless 1.1.0 state with ~3,000 modules
+  left: build 18 failed at 9,085 live + 4,096 cached (1.1 s stall, full reset); the candidate
+  refused once, kept its blocks, settled at 4,755 and ran 24.6 vs 24.9 fps, worst stall 440 vs
+  1,069 ms. Chromium and Node keep no limit.
