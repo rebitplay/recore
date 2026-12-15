@@ -162,7 +162,7 @@ test(`mgba_recore_${build} world-rom: a write to the cartridge through the map i
     core.call('recore_deinit');
 });
 
-/* PekoLink (peko-link): two instances, one console each, wired only through the extension's messages */
+/* Gen 3 Link (gen3-link): two instances, one console each, wired only through the extension's messages */
 test(`mgba_recore_${build} declares the GBA address space`, { skip: !existsSync(artifact) }, async (t) => {
     const core = await loadArtifact(artifact);
     if (typeof core.module._recore_memory_map_count !== 'function') return t.skip('this build predates the memory map export');
@@ -199,7 +199,7 @@ test(`mgba_recore_${build} declares the GBA address space`, { skip: !existsSync(
     assert.notDeepEqual(core.saveState(), before);
 });
 
-test(`mgba_recore_${build} peko-link: lifecycle, frame gating between two consoles, single player untouched`, { skip: !existsSync(artifact) }, async () => {
+test(`mgba_recore_${build} gen3-link: lifecycle, frame gating between two consoles, single player untouched`, { skip: !existsSync(artifact) }, async () => {
     const open = async () => {
         const core = await loadArtifact(artifact);
         assert.equal(core.call('recore_init'), 0);
@@ -207,19 +207,19 @@ test(`mgba_recore_${build} peko-link: lifecycle, frame gating between two consol
     };
     const host = await open();
     const info = host.info();
-    assert.ok(info.extensions.includes('peko-link'));
-    assert.ok((BigInt(info.capabilities) & (1n << 36n)) !== 0n, 'RECORE_CAP_EXT_PEKO_LINK');
-    assert.equal(host.text(host.call('recore_ext_peko_version')), 'peko-link-1');
-    assert.equal(host.call('recore_ext_peko_open', 0, 0, 2, 3, 6, 0), -1, 'needs loaded content');
+    assert.ok(info.extensions.includes('gen3-link'));
+    assert.ok((BigInt(info.capabilities) & (1n << 36n)) !== 0n, 'RECORE_CAP_EXT_GEN3_LINK');
+    assert.equal(host.text(host.call('recore_ext_gen3_link_version')), 'gen3-link-1');
+    assert.equal(host.call('recore_ext_gen3_link_open', 0, 0, 2, 3, 6, 0), -1, 'needs loaded content');
 
     const guest = await open();
     for (const core of [host, guest]) core.loadContent('/content/recore-test.gba', gbaTestRom());
     // arguments: the host is seat 0, guests are not, K > D, at most 4 players
-    assert.equal(host.call('recore_ext_peko_open', 0, 1, 2, 3, 6, 0), -2);
-    assert.equal(host.call('recore_ext_peko_open', 1, 0, 2, 3, 6, 0), -2);
-    assert.equal(host.call('recore_ext_peko_open', 0, 0, 2, 6, 6, 0), -2);
-    assert.equal(host.call('recore_ext_peko_open', 0, 0, 5, 3, 6, 0), -2);
-    assert.equal(host.call('recore_ext_peko_begin_frame'), -1, 'not open');
+    assert.equal(host.call('recore_ext_gen3_link_open', 0, 1, 2, 3, 6, 0), -2);
+    assert.equal(host.call('recore_ext_gen3_link_open', 1, 0, 2, 3, 6, 0), -2);
+    assert.equal(host.call('recore_ext_gen3_link_open', 0, 0, 2, 6, 6, 0), -2);
+    assert.equal(host.call('recore_ext_gen3_link_open', 0, 0, 5, 3, 6, 0), -2);
+    assert.equal(host.call('recore_ext_gen3_link_begin_frame'), -1, 'not open');
 
     // reference: the same 120 frames in single player, before any cable
     const reference = await open();
@@ -229,37 +229,37 @@ test(`mgba_recore_${build} peko-link: lifecycle, frame gating between two consol
 
     const D = 3;
     const K = 6;
-    assert.equal(host.call('recore_ext_peko_open', 0, 0, 2, D, K, 1), 0);
-    assert.equal(guest.call('recore_ext_peko_open', 1, 1, 2, D, K, 1), 0);
-    assert.equal(host.call('recore_ext_peko_open', 0, 0, 2, D, K, 1), -2, 'already open');
+    assert.equal(host.call('recore_ext_gen3_link_open', 0, 0, 2, D, K, 1), 0);
+    assert.equal(guest.call('recore_ext_gen3_link_open', 1, 1, 2, D, K, 1), 0);
+    assert.equal(host.call('recore_ext_gen3_link_open', 0, 0, 2, D, K, 1), -2, 'already open');
     const buffers = [host, guest].map((core) => core.call('recore_alloc', 65536));
     const step = (core, buffer) => {
-        const ready = core.call('recore_ext_peko_begin_frame');
+        const ready = core.call('recore_ext_gen3_link_begin_frame');
         if (ready !== 1) return null;
         core.runFrame(0);
-        assert.equal(core.call('recore_ext_peko_end_frame'), 0);
-        const size = core.call('recore_ext_peko_outgoing', buffer, 65536);
+        assert.equal(core.call('recore_ext_gen3_link_end_frame'), 0);
+        const size = core.call('recore_ext_gen3_link_outgoing', buffer, 65536);
         assert.ok(size >= 8, 'a message every frame');
         return core.module.HEAPU8.slice(buffer, buffer + size);
     };
     const deliver = (core, bytes) => {
         const pointer = core.call('recore_alloc', bytes.length);
         core.module.HEAPU8.set(bytes, pointer);
-        const result = core.call('recore_ext_peko_incoming', pointer, bytes.length);
+        const result = core.call('recore_ext_gen3_link_incoming', pointer, bytes.length);
         core.call('recore_free', pointer);
         return result;
     };
 
     // the guest replays host frame F in its frame F + D: without bundles it stops at frame D
     for (let i = 0; i < D; i += 1) assert.ok(step(guest, buffers[1]));
-    assert.equal(guest.call('recore_ext_peko_begin_frame'), 0, 'waits for host frame 0');
-    assert.equal(guest.call('recore_ext_peko_frame'), D);
+    assert.equal(guest.call('recore_ext_gen3_link_begin_frame'), 0, 'waits for host frame 0');
+    assert.equal(guest.call('recore_ext_gen3_link_frame'), D);
     // the host runs K frames on its own, then waits for the guest's replies to frame 0
     const bundles = [];
     for (let i = 0; i < K; i += 1) bundles.push(step(host, buffers[0]));
-    assert.equal(host.call('recore_ext_peko_begin_frame'), 0, 'waits for the replies to frame 0');
+    assert.equal(host.call('recore_ext_gen3_link_begin_frame'), 0, 'waits for the replies to frame 0');
     // a message only once: taking it twice gives nothing
-    assert.equal(host.call('recore_ext_peko_outgoing', buffers[0], 65536), 0);
+    assert.equal(host.call('recore_ext_gen3_link_outgoing', buffers[0], 65536), 0);
     // bundles arrive in order; each guest frame then answers one host frame
     const replies = [];
     for (const bundle of bundles) {
@@ -276,12 +276,12 @@ test(`mgba_recore_${build} peko-link: lifecycle, frame gating between two consol
     assert.equal(deliver(guest, new Uint8Array([9, 0, 0, 0, 0, 0, 0, 0])), -2, 'unknown type');
 
     // closing restores the console's own serial port; single player then matches the reference
-    assert.equal(host.call('recore_ext_peko_close'), 0);
-    assert.equal(host.call('recore_ext_peko_close'), 0, 'closing twice is fine');
+    assert.equal(host.call('recore_ext_gen3_link_close'), 0);
+    assert.equal(host.call('recore_ext_gen3_link_close'), 0, 'closing twice is fine');
     const fresh = await open();
     fresh.loadContent('/content/recore-test.gba', gbaTestRom());
-    assert.equal(fresh.call('recore_ext_peko_open', 0, 0, 2, D, K, 0), 0);
-    assert.equal(fresh.call('recore_ext_peko_close'), 0);
+    assert.equal(fresh.call('recore_ext_gen3_link_open', 0, 0, 2, D, K, 0), 0);
+    assert.equal(fresh.call('recore_ext_gen3_link_close'), 0);
     for (let i = 0; i < 120; i += 1) fresh.runFrame();
     assert.equal(fresh.stateHash(), referenceHash, 'opening and closing the cable changes nothing in single player');
     for (const core of [host, guest, reference, fresh]) core.call('recore_deinit');
@@ -292,7 +292,7 @@ const sioRomModule = path.resolve(root, '../build-cores/scripts/lib/gba-sio-test
 const sioRoms = existsSync(sioRomModule) ? await import(sioRomModule) : null;
 
 for (const players of [2, 4]) {
-    test(`mgba_recore_${build} peko-link carries SIO traffic between ${players} consoles plugged in mid-game`, { skip: !existsSync(artifact) || !sioRoms }, async () => {
+    test(`mgba_recore_${build} gen3-link carries SIO traffic between ${players} consoles plugged in mid-game`, { skip: !existsSync(artifact) || !sioRoms }, async () => {
         const consoles = [];
         for (let seat = 0; seat < players; seat += 1) {
             const core = await loadArtifact(artifact);
@@ -304,11 +304,11 @@ for (const players of [2, 4]) {
         }
         const D = 3;
         const K = 7;
-        for (const { core, seat } of consoles) assert.equal(core.call('recore_ext_peko_open', seat === 0 ? 0 : 1, seat, players, D, K, 0), 0);
+        for (const { core, seat } of consoles) assert.equal(core.call('recore_ext_gen3_link_open', seat === 0 ? 0 : 1, seat, players, D, K, 0), 0);
         const deliver = (target, bytes) => {
             const pointer = target.core.call('recore_alloc', bytes.length);
             target.core.module.HEAPU8.set(bytes, pointer);
-            assert.equal(target.core.call('recore_ext_peko_incoming', pointer, bytes.length), 0);
+            assert.equal(target.core.call('recore_ext_gen3_link_incoming', pointer, bytes.length), 0);
             target.core.call('recore_free', pointer);
         };
         // one frame per tick on every console; each message arrives one tick later, in order
@@ -316,12 +316,12 @@ for (const players of [2, 4]) {
             for (const target of consoles) for (const bytes of target.inbox.splice(0)) deliver(target, bytes);
             const outgoing = [];
             for (const c of consoles) {
-                const ready = c.core.call('recore_ext_peko_begin_frame');
+                const ready = c.core.call('recore_ext_gen3_link_begin_frame');
                 assert.ok(ready >= 0);
                 if (ready === 0) continue;
                 c.core.runFrame(0);
-                assert.equal(c.core.call('recore_ext_peko_end_frame'), 0);
-                const size = c.core.call('recore_ext_peko_outgoing', c.buffer, 65536);
+                assert.equal(c.core.call('recore_ext_gen3_link_end_frame'), 0);
+                const size = c.core.call('recore_ext_gen3_link_outgoing', c.buffer, 65536);
                 outgoing.push([c.seat, c.core.module.HEAPU8.slice(c.buffer, c.buffer + size)]);
             }
             for (const [seat, bytes] of outgoing) {
@@ -329,21 +329,21 @@ for (const players of [2, 4]) {
                 else consoles[0].inbox.push(bytes);
             }
         }
-        const stat = (c, which) => c.core.call('recore_ext_peko_stat', which) >>> 0;
+        const stat = (c, which) => c.core.call('recore_ext_gen3_link_stat', which) >>> 0;
         for (const c of consoles) {
             // every console kept running (a one-tick network never makes anyone wait long) and the cable carried transfers
-            assert.ok(c.core.call('recore_ext_peko_frame') > 1100, `seat ${c.seat} ran ${c.core.call('recore_ext_peko_frame')} frames`);
+            assert.ok(c.core.call('recore_ext_gen3_link_frame') > 1100, `seat ${c.seat} ran ${c.core.call('recore_ext_gen3_link_frame')} frames`);
             assert.ok(stat(c, 0) > 1000, `seat ${c.seat} transfers ${stat(c, 0)}`);
             assert.equal(stat(c, 2), 0, `seat ${c.seat} aborted transfers`);
         }
         for (const { core } of consoles) {
-            assert.equal(core.call('recore_ext_peko_close'), 0);
+            assert.equal(core.call('recore_ext_gen3_link_close'), 0);
             core.call('recore_deinit');
         }
     });
 }
 
-test(`mgba_recore_${build} peko-link: unplugging mid-transfer ends it, malformed bundles are rejected, unload closes the cable`, { skip: !existsSync(artifact) || !sioRoms }, async () => {
+test(`mgba_recore_${build} gen3-link: unplugging mid-transfer ends it, malformed bundles are rejected, unload closes the cable`, { skip: !existsSync(artifact) || !sioRoms }, async () => {
     const boot = async () => {
         const core = await loadArtifact(artifact);
         assert.equal(core.call('recore_init'), 0);
@@ -355,12 +355,12 @@ test(`mgba_recore_${build} peko-link: unplugging mid-transfer ends it, malformed
     const guest = await boot();
     const pair = [host, guest];
     pair.forEach((core, seat) => {
-        assert.equal(core.call('recore_ext_peko_open', seat, seat, 2, 3, 7, 0), 0);
+        assert.equal(core.call('recore_ext_gen3_link_open', seat, seat, 2, 3, 7, 0), 0);
         core.buffer = core.call('recore_alloc', 8192);
     });
     const deliver = (target, bytes) => {
         target.module.HEAPU8.set(bytes, target.buffer);
-        return target.call('recore_ext_peko_incoming', target.buffer, bytes.length);
+        return target.call('recore_ext_gen3_link_incoming', target.buffer, bytes.length);
     };
     // SIOCNT in the I/O block of a state (see the reviewer's repro): bit 7 is busy
     const siocnt = (core) => {
@@ -370,15 +370,15 @@ test(`mgba_recore_${build} peko-link: unplugging mid-transfer ends it, malformed
     let unplugged = false;
     for (let i = 0; i < 300 && !unplugged; i += 1) {
         for (const [core, other] of [[host, guest], [guest, host]]) {
-            if (!core.call('recore_ext_peko_begin_frame')) continue;
+            if (!core.call('recore_ext_gen3_link_begin_frame')) continue;
             core.runFrame(0);
-            assert.equal(core.call('recore_ext_peko_end_frame'), 0);
-            const size = core.call('recore_ext_peko_outgoing', core.buffer, 8192);
+            assert.equal(core.call('recore_ext_gen3_link_end_frame'), 0);
+            const size = core.call('recore_ext_gen3_link_outgoing', core.buffer, 8192);
             assert.equal(deliver(other, core.module.HEAPU8.slice(core.buffer, core.buffer + size)), 0);
         }
-        if (!(siocnt(host) & 0x80) || !host.call('recore_ext_peko_stat', 0)) continue;
+        if (!(siocnt(host) & 0x80) || !host.call('recore_ext_gen3_link_stat', 0)) continue;
         // the host's transfer is in flight: unplug it
-        assert.equal(host.call('recore_ext_peko_close'), 0);
+        assert.equal(host.call('recore_ext_gen3_link_close'), 0);
         assert.equal(siocnt(host) & 0x80, 0, 'the transfer in flight ended with the cable');
         for (let j = 0; j < 120; j += 1) host.runFrame(0);
         assert.equal(siocnt(host) & 0x80, 0, 'the game keeps running without a cable, never stuck busy');
@@ -387,7 +387,7 @@ test(`mgba_recore_${build} peko-link: unplugging mid-transfer ends it, malformed
     assert.ok(unplugged, 'caught a host transfer in flight');
 
     // a bundle no host can send is refused before it is stored (the guest is past frame 0 by now)
-    const frame = guest.call('recore_ext_peko_frame');
+    const frame = guest.call('recore_ext_gen3_link_frame');
     const bundle = (offset, cycles, flags = 0) => {
         const bytes = new Uint8Array(8 + 16);
         const view = new DataView(bytes.buffer);
@@ -409,8 +409,8 @@ test(`mgba_recore_${build} peko-link: unplugging mid-transfer ends it, malformed
 
     // unloading the game unplugs the cable: it can be opened again on the next game
     guest.loadContent('/content/sio-stress.gba', sioRoms.buildGbaSioTestRom());
-    assert.equal(guest.call('recore_ext_peko_begin_frame'), -1, 'the reload closed the cable');
-    assert.equal(guest.call('recore_ext_peko_open', 1, 1, 2, 3, 7, 0), 0);
-    assert.equal(guest.call('recore_ext_peko_close'), 0);
+    assert.equal(guest.call('recore_ext_gen3_link_begin_frame'), -1, 'the reload closed the cable');
+    assert.equal(guest.call('recore_ext_gen3_link_open', 1, 1, 2, 3, 7, 0), 0);
+    assert.equal(guest.call('recore_ext_gen3_link_close'), 0);
     for (const core of pair) core.call('recore_deinit');
 });

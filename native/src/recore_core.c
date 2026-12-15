@@ -121,7 +121,7 @@ RECORE_API uint64_t recore_capabilities(void) {
     }
     capabilities |= recore_ext_link_capabilities();
     capabilities |= recore_ext_vice_capabilities();
-    capabilities |= recore_ext_peko_capabilities();
+    capabilities |= recore_ext_gen3_link_capabilities();
     capabilities |= recore_ext_arm9_capabilities();
     return capabilities;
 }
@@ -324,8 +324,8 @@ RECORE_API void recore_unload(void) {
 #endif
     /* as RetroArch: the hardware context goes (context_destroy) before retro_unload_game */
     recore_hw_before_unload();
-    /* a PekoLink cable holds this game's board: unplug it first */
-    recore_ext_peko_close();
+    /* a Gen 3 Link cable holds this game's board: unplug it first */
+    recore_ext_gen3_link_close();
     retro_unload_game();
     R.loaded = false;
     R.no_game = false;

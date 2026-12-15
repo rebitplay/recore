@@ -1,6 +1,6 @@
 {
     "emulatorCore": "mgba",
-    "build": 11,
+    "build": 12,
     "system": "game-boy-advance",
     "source": {
         "repository": "https://github.com/rebitplay/mgba_dual.git",
@@ -20,9 +20,9 @@
             "why": "Linked consoles read the cartridge RTC as UTC (GBA.rtcUtc, set only by the link-mgba extension), so every device in a room sees the same calendar from the frame-counter clock. Build 13 got this by compiling its own mGBA with REBIT_DETERMINISTIC_RTC; this artifact shares its core objects with single player, which keeps the player's local time (the flag defaults to false)."
         },
         {
-            "file": "patches/mgba-peko-link-core.patch",
-            "sha256": "bb15aa47e3f1060d16b7f917f7a1ae6f3cc1b6126dc13736e5872366bd94a909",
-            "why": "Exposes the libretro single-player core instance (recoreMgbaLibretroCore) so Recore's peko-link extension can attach its serial driver to that console during a PekoLink room. No behaviour change: nothing calls it unless a PekoLink room opens the extension."
+            "file": "patches/mgba-gen3-link-core.patch",
+            "sha256": "36638c22374d54c16ac910ff7b13be79664c3407d20a7efc6bccc46583a49c54",
+            "why": "Exposes the libretro single-player core instance (recoreMgbaLibretroCore) so Recore's gen3-link extension can attach its serial driver to that console during a Gen 3 Link room. No behaviour change: nothing calls it unless a Gen 3 Link room opens the extension."
         }
     ],
     "make": {
@@ -40,7 +40,7 @@
     ],
     "defines": [
         "RECORE_EXT_LINK_MGBA",
-        "RECORE_EXT_PEKO_LINK",
+        "RECORE_EXT_GEN3_LINK",
         "RECORE_EXT_WORLD_ROM"
     ],
     "raConsoleId": 5,
@@ -50,19 +50,20 @@
     "extensions": [
         "multi",
         "link-mgba",
-        "peko-link",
+        "gen3-link",
         "world-rom"
     ],
     "nativeCoreSources": [
         "recore_ext_link_mgba.c",
-        "recore_ext_peko_link.c",
+        "recore_ext_gen3_link.c",
         "recore_ext_world_rom.c"
     ],
     "notes": [
-        "Build 10 (2026-12-01): Recore's world-rom extension (recore_ext_world_rom_writable) for The World: it makes the core's own ROM copy and points the memory map's ROM entries at it, so the host's writes (field scripts, link battle code patches) are what the game reads. mGBA otherwise copies the ROM at its first write and the map kept pointing at the original. Only called in World rooms; no emulation, link or snapshot change (link-mgba-2, snapshot ABI 3, peko-link-1); the WASM changes, so the GBA rollback SHA-256 moves with it.",
-        "Build 9 (2026-12-01): Recore's memory map exports (recore_memory_map_count/_entry) for The World, which reads and annotates the running game from the host. No emulation, link or snapshot change (link-mgba-2, snapshot ABI 3, peko-link-1); the WASM changes, so the GBA rollback SHA-256 moves with it.",
-        "Build 8 (2026-11-30): peko-link fixes from review, same protocol (peko-link-1, bundles stay readable both ways with build 7): unplugging mid-transfer ends it with no partner (0xFFFF) and restores the lines of a console without a cable instead of leaving SIOCNT busy; a mode switch cancels the host transfer and the guest completion so a late return to multiplayer cannot finish a stale exchange; the gen 3 checksum repair only runs between two full, gap-free 9-transfer blocks it can see on the wire (handshakes and single-word exchanges are never rewritten); slow 3-4 player transfers keep their full length (cycles high byte in the reserved bundle byte); malformed bundles and reply counts are rejected before they are stored; recore_unload closes the cable before the core frees its board. Single player, classic link and GBA rollback are unchanged (link-mgba-2, snapshot ABI 3).",
-        "Build 7 (2026-11-29): the peko-link extension (PekoLink beta): one console per device on a latency-tolerant cable that the extension attaches to the single-player instance only while a PekoLink room runs. Single player, classic link and GBA rollback are unchanged (link-mgba-2, snapshot ABI 3); the WASM changes, so the GBA rollback SHA-256 moves with it.",
+        "Build 12 (2026-12-15): the one-console-per-device cable is named Gen 3 Link: extension `gen3-link`, exports recore_ext_gen3_link_*, version `gen3-link-1`, capability RECORE_CAP_EXT_GEN3_LINK (same bit), patch mgba-gen3-link-core.patch. Names only: no emulation, cable protocol, link or snapshot change (link-mgba-2, snapshot ABI 3); the WASM changes, so the GBA rollback SHA-256 moves with it.",
+        "Build 10 (2026-12-01): Recore's world-rom extension (recore_ext_world_rom_writable) for The World: it makes the core's own ROM copy and points the memory map's ROM entries at it, so the host's writes (field scripts, link battle code patches) are what the game reads. mGBA otherwise copies the ROM at its first write and the map kept pointing at the original. Only called in World rooms; no emulation, link or snapshot change (link-mgba-2, snapshot ABI 3, gen3-link-1); the WASM changes, so the GBA rollback SHA-256 moves with it.",
+        "Build 9 (2026-12-01): Recore's memory map exports (recore_memory_map_count/_entry) for The World, which reads and annotates the running game from the host. No emulation, link or snapshot change (link-mgba-2, snapshot ABI 3, gen3-link-1); the WASM changes, so the GBA rollback SHA-256 moves with it.",
+        "Build 8 (2026-11-30): gen3-link fixes from review, same protocol (gen3-link-1, bundles stay readable both ways with build 7): unplugging mid-transfer ends it with no partner (0xFFFF) and restores the lines of a console without a cable instead of leaving SIOCNT busy; a mode switch cancels the host transfer and the guest completion so a late return to multiplayer cannot finish a stale exchange; the gen 3 checksum repair only runs between two full, gap-free 9-transfer blocks it can see on the wire (handshakes and single-word exchanges are never rewritten); slow 3-4 player transfers keep their full length (cycles high byte in the reserved bundle byte); malformed bundles and reply counts are rejected before they are stored; recore_unload closes the cable before the core frees its board. Single player, classic link and GBA rollback are unchanged (link-mgba-2, snapshot ABI 3).",
+        "Build 7 (2026-11-29): the gen3-link extension (Gen 3 Link beta): one console per device on a latency-tolerant cable that the extension attaches to the single-player instance only while a Gen 3 Link room runs. Single player, classic link and GBA rollback are unchanged (link-mgba-2, snapshot ABI 3); the WASM changes, so the GBA rollback SHA-256 moves with it.",
         "Build 5 (2026-11-08): GB/GBC rooms in link-mgba (two consoles, mgba_dual's GB link scheduler unchanged; equivalent to mgba_gb_link over 3600 frames and 7-10% faster). The mGBA checkout adds src/gb/sio/lockstep.c to the libretro make. GBA link and single player are unchanged (the gba-link-rollback-13 equivalence tests pass); version stays link-mgba-2, snapshot ABI 3.",
         "Build 4 (2026-11-08): link-mgba-2 for classic lockstep rooms: recore_ext_link_detach (a seat leaves a running session and the others keep playing, as mgba_dual), recore_ext_link_attached, recore_ext_link_read_memory, recore_ext_link_reset and recore_ext_link_seat_hash. Whole-link snapshots of a session with a seat gone keep that seat's place zeroed and record the seats in attachedMask (snapshot ABI 3, same layout when every seat is present). Single player is unchanged.",
         "Build 3 (2026-11-07): the link-mgba extension (with multi) for 2-4 linked GBAs in one instance, built from the same mGBA objects as single player (decision 0004). It ports build 13's whole-link runtime (canonical snapshots, the lazily hashed ring, local-seat-only raster and audio, replay flag, link-mode barrier coalescing, PSG/VBlank/DMA/FIFO auxiliary state, save bytes in snapshots, frame-counter RTC) to Recore's conventions; snapshot ABI 3 keeps ABI 2's layout and save-in-snapshot rule. Single player is unchanged from build 2: the RTC patch is inert unless the extension sets GBA.rtcUtc.",

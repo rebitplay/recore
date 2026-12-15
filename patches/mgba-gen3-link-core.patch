@@ -5,7 +5,7 @@
  
  static struct mCore* core;
 +
-+/* Rebit (Recore peko-link): the single-player core instance, so the PekoLink extension can attach
++/* Rebit (Recore gen3-link): the single-player core instance, so the Gen 3 Link extension can attach
 + * its serial driver to this console. Nothing else reads it. */
 +struct mCore* recoreMgbaLibretroCore(void);
 +struct mCore* recoreMgbaLibretroCore(void) {

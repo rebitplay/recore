@@ -1,4 +1,4 @@
-# PekoLink (`peko-link`)
+# Gen 3 Link (`gen3-link`)
 
 A latency-tolerant GBA multiplayer cable for rooms where every player runs **only their own GBA**,
 their own cartridge and their own save. It exists for link play that exchanges messages rather than
@@ -7,7 +7,7 @@ speed with no stalls at 100-300 ms round trip. Real-time link games that simulat
 each other's per-frame words (Mario Kart: Super Circuit and the like) are not for this cable; they stay
 on whole-link lockstep or rollback (`link-mgba`).
 
-The extension is in `native/src/recore_ext_peko_link.c`; the ABI is in `native/include/recore.h`.
+The extension is in `native/src/recore_ext_gen3_link.c`; the ABI is in `native/include/recore.h`.
 
 ## How the cable works
 
@@ -25,7 +25,7 @@ The extension is in `native/src/recore_ext_peko_link.c`; the ABI is in `native/i
   transfer is answered.
 - When the network stalls, both consoles pause together (never a link error) and continue when
   messages arrive; consoles with slightly different clocks stay paired the same way.
-- **Gen 3 checksum repair** (`RECORE_PEKO_FLAG_GEN3`): gen 3 link code sends a checksum of every
+- **Gen 3 checksum repair** (`RECORE_GEN3_LINK_FLAG_GEN3`): gen 3 link code sends a checksum of every
   9-transfer block over the words each console received, and every console compares the others'
   checksums with its own. Under the skew the consoles received different pairs, so each side
   replaces the others' slot-0 checksum with its own sum, only between two full blocks (the handshake
@@ -39,7 +39,7 @@ The extension is in `native/src/recore_ext_peko_link.c`; the ABI is in `native/i
   completion too, so returning to multiplayer before it was due never finishes a stale exchange. A
   host transfer cancelled after its frame was published already completed on the guests (they
   replay whole frames).
-- **Unplugging** (`recore_ext_peko_close`) mid-transfer ends that transfer with nobody on the other
+- **Unplugging** (`recore_ext_gen3_link_close`) mid-transfer ends that transfer with nobody on the other
   end (0xFFFF from every other seat) and restores the lines of a console without a cable (slave, ID
   0), so a game polling the busy bit sees its link error instead of hanging (build 8).
 
@@ -48,11 +48,11 @@ D = L + 2 and K = D + L + 2.
 
 ## Frame protocol for the host application
 
-Per frame on every device: `recore_ext_peko_begin_frame()` (0: do not run, ask again next tick),
-`recore_run_frame`, `recore_ext_peko_end_frame()`, then send `recore_ext_peko_outgoing`'s message
+Per frame on every device: `recore_ext_gen3_link_begin_frame()` (0: do not run, ask again next tick),
+`recore_run_frame`, `recore_ext_gen3_link_end_frame()`, then send `recore_ext_gen3_link_outgoing`'s message
 (host: to every guest; guest: to the host) on an ordered, reliable channel. Deliver every message that
-arrives with `recore_ext_peko_incoming`. Messages are sent every frame, also when they carry no
-transfers. `recore_ext_peko_close` restores the console's own serial port; until a room opens the
+arrives with `recore_ext_gen3_link_incoming`. Messages are sent every frame, also when they carry no
+transfers. `recore_ext_gen3_link_close` restores the console's own serial port; until a room opens the
 extension, nothing in single player reaches this code.
 
 Message layouts (little endian):
@@ -79,7 +79,7 @@ with the ideal cable's:
 | Quetzal 9.1 | 2- and 4-player sessions, Colosseum 6v6 battle, Trade Center, saving during a session |
 
 Also: 0.5 s and 2 s network freezes and guest clocks 0.5 % fast, 0.5 % slow and 2 % slow (pauses only,
-no desync), and the real `mgba_recore_7` (and build 8) artifact in Node (`peko-link` between Recore instances):
+no desync), and the real `mgba_recore_7` (and build 8) artifact in Node (`gen3-link` between Recore instances):
 Emerald trade at 100, 200 ± 20 and 300 ± 40 ms with correct saves, Quetzal 2- and 4-player sessions.
 Radical Red disables its link rooms, so it has nothing for a cable to carry.
 
@@ -88,7 +88,7 @@ scripted; other Quetzal releases than 9.1 English.
 
 ## Build 8 (2026-11-30)
 
-Review fixes, same protocol `peko-link-1` (build 7 and build 8 read each other's messages):
+Review fixes, same protocol `gen3-link-1` (build 7 and build 8 read each other's messages):
 
 - Slow 3-4 player transfers keep their full length: build 7 sent `cycles` in 16 bits, so a
   9,600-baud transfer of three or four GBAs (94,884 and 125,829 cycles) finished 65,536 cycles

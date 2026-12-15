@@ -41,7 +41,7 @@
 #define RECORE_CAP_EXT_MIC (1ull << 33)
 #define RECORE_CAP_EXT_LINK_MGBA (1ull << 34)
 #define RECORE_CAP_EXT_VICE_TRAILER (1ull << 35)
-#define RECORE_CAP_EXT_PEKO_LINK (1ull << 36)
+#define RECORE_CAP_EXT_GEN3_LINK (1ull << 36)
 #define RECORE_CAP_EXT_ARM9 (1ull << 37)
 
 /* Flags for recore_run_frame */
@@ -360,31 +360,31 @@ RECORE_API int recore_ext_arm9_idle(void);
 RECORE_API int recore_ext_arm9_call(uint32_t func, const uint32_t *args, uint32_t count, uint32_t stack_top, uint32_t *result);
 RECORE_API int recore_ext_arm9_code_written(uint32_t address, uint32_t length);
 
-/* ---- PekoLink cable `peko-link` (RECORE_CAP_EXT_PEKO_LINK; mGBA single player only) ----
+/* ---- Gen 3 Link cable `gen3-link` (RECORE_CAP_EXT_GEN3_LINK; mGBA single player only) ----
  * One GBA per device, a latency-tolerant multiplayer cable between them (native/src/
- * recore_ext_peko_link.c describes the protocol). Per frame: recore_ext_peko_begin_frame (0: wait
- * and ask again), recore_run_frame, recore_ext_peko_end_frame, then send recore_ext_peko_outgoing's
+ * recore_ext_gen3_link.c describes the protocol). Per frame: recore_ext_gen3_link_begin_frame (0: wait
+ * and ask again), recore_run_frame, recore_ext_gen3_link_end_frame, then send recore_ext_gen3_link_outgoing's
  * message (host: to every guest; guest: to the host) in order; deliver what arrives with
- * recore_ext_peko_incoming. Closing restores the console's own serial port. */
-#define RECORE_PEKO_VERSION "peko-link-1"
-#define RECORE_PEKO_FLAG_GEN3 (1u << 0) /* repair the gen 3 Pokemon block checksum on the wire */
-#define RECORE_PEKO_STAT_TRANSFERS 0u
-#define RECORE_PEKO_STAT_FILLS 1u
-#define RECORE_PEKO_STAT_ABORTS 2u
-#define RECORE_PEKO_STAT_LATE 3u
-#define RECORE_PEKO_STAT_WAITS 4u
-#define RECORE_PEKO_STAT_GEN3_FIXED 5u
-RECORE_API const char *recore_ext_peko_version(void);
+ * recore_ext_gen3_link_incoming. Closing restores the console's own serial port. */
+#define RECORE_GEN3_LINK_VERSION "gen3-link-1"
+#define RECORE_GEN3_LINK_FLAG_GEN3 (1u << 0) /* repair the gen 3 Pokemon block checksum on the wire */
+#define RECORE_GEN3_LINK_STAT_TRANSFERS 0u
+#define RECORE_GEN3_LINK_STAT_FILLS 1u
+#define RECORE_GEN3_LINK_STAT_ABORTS 2u
+#define RECORE_GEN3_LINK_STAT_LATE 3u
+#define RECORE_GEN3_LINK_STAT_WAITS 4u
+#define RECORE_GEN3_LINK_STAT_GEN3_FIXED 5u
+RECORE_API const char *recore_ext_gen3_link_version(void);
 /* role 0 host (seat 0) or 1 guest; delay D and reply lag K in frames (D < K < 256, D <= 60). */
-RECORE_API int recore_ext_peko_open(uint32_t role, uint32_t seat, uint32_t players, uint32_t delay, uint32_t reply_lag, uint32_t flags);
-RECORE_API int recore_ext_peko_close(void);
-RECORE_API int recore_ext_peko_begin_frame(void);
-RECORE_API int recore_ext_peko_end_frame(void);
+RECORE_API int recore_ext_gen3_link_open(uint32_t role, uint32_t seat, uint32_t players, uint32_t delay, uint32_t reply_lag, uint32_t flags);
+RECORE_API int recore_ext_gen3_link_close(void);
+RECORE_API int recore_ext_gen3_link_begin_frame(void);
+RECORE_API int recore_ext_gen3_link_end_frame(void);
 /* Copies the message end_frame prepared and returns its size (0 when none or `capacity` is short). */
-RECORE_API uint32_t recore_ext_peko_outgoing(void *out, uint32_t capacity);
-RECORE_API int recore_ext_peko_incoming(const void *data, uint32_t size);
-RECORE_API uint32_t recore_ext_peko_frame(void);
-RECORE_API uint32_t recore_ext_peko_stat(uint32_t which);
+RECORE_API uint32_t recore_ext_gen3_link_outgoing(void *out, uint32_t capacity);
+RECORE_API int recore_ext_gen3_link_incoming(const void *data, uint32_t size);
+RECORE_API uint32_t recore_ext_gen3_link_frame(void);
+RECORE_API uint32_t recore_ext_gen3_link_stat(uint32_t which);
 
 /* ---- RetroAchievements (only in artifacts built with RECORE_ENABLE_RCHEEVOS) ---- */
 RECORE_API int recore_ra_set_enabled(int enabled);
