@@ -65,6 +65,24 @@ static void recore_free_content(void) {
     R.content_ext[0] = '\0';
 }
 
+/* For cores, during retro_load_game: hands the in-memory content (from malloc) to the core, which then
+ * owns and frees it. Recore forgets it, so a core that keeps its own ROM buffer (melonDS's cartridge)
+ * needs one copy instead of two: a 512 MB DS ROM needed over 1 GB of Wasm memory and old Android
+ * WebViews refused it. Content readers after load (RetroAchievements) see no data, so a core with
+ * achievements must not take it. NULL when there is none (need_fullpath content). */
+void *recore_core_take_content(uint32_t *size) {
+    void *data = R.content_data;
+    if (size) {
+        *size = data ? R.content_size : 0u;
+    }
+    R.content_data = NULL;
+    R.content_size = 0u;
+    R.game_info_ext.data = NULL;
+    R.game_info_ext.size = 0u;
+    R.game_info_ext.persistent_data = false;
+    return data;
+}
+
 RECORE_API const char *recore_abi_version(void) {
     return RECORE_ABI_VERSION;
 }

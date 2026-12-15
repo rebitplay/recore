@@ -428,3 +428,12 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   left: build 18 failed at 9,085 live + 4,096 cached (1.1 s stall, full reset); the candidate
   refused once, kept its blocks, settled at 4,755 and ran 24.6 vs 24.9 fps, worst stall 440 vs
   1,069 ms. Chromium and Node keep no limit.
+
+- 2026-12-15: **Build 20: one copy of the ROM.** Recore keeps the content buffer for the session and
+  melonDS's cartridge copied it, so a 512 MB ROM (Boundless) needed 1,088 MB of Wasm memory. An AYN
+  Thor (Android WebView Chrome 109, 8 and 16 GB devices) refused that at load: Harbor #1130
+  (`Aborted()` in `retro_load_game`) and #748 (`recore_alloc` of the ROM failed). Recore now hands
+  the buffer over (`recore_core_take_content`, weak in the fork, so other builds keep copying), and
+  the cartridge owns it: 612 MB after load with the same Boundless Black 2 ROM. melonDS still pads a
+  ROM that is not a power of two, briefly holding both sizes. Content readers after load
+  (RetroAchievements) see no data, which is fine while DS has no achievements.
