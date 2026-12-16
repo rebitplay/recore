@@ -1,6 +1,6 @@
 {
     "emulatorCore": "fbneo_cps12",
-    "build": 1,
+    "build": 2,
     "system": "arcade",
     "source": {
         "repository": "https://github.com/rebitplay/FBNeo.git",
@@ -8,7 +8,13 @@
         "checkout": "../build-cores/cores/libretro-fbneo",
         "note": "rebitplay fork of upstream FBNeo, unmodified. The CPS1 + CPS2 subset (SUBSET=, REGEN_HEADERS=1 regenerates the driver list for it)."
     },
-    "patches": [],
+    "patches": [
+        {
+            "file": "patches/fbneo-rollback-state.patch",
+            "sha256": "7b1d473002a6bc5c552bb1eb9969246bb322de6469bc45d6c89da72983f36ede",
+            "why": "Rollback rooms load states every frame, so a state must hold everything a frame reads. FBNeo keeps some of it outside its states: the sound-chip wrappers' and Stream re-samplers' sample position and fraction (the chips render a different count after a load and drift), coin-edge, 4-way joystick, rotary, watchdog and decryption (FD1094, Gaelco) history in drivers and devices, some of it in function statics, now file-scope, the random seed, the libretro service-menu hold combo, a few driver flags (Bubble Bobble's sound latches, Galaga's 51xx coin counters). They are appended after the state (BurnExtraStateAdd), so states made before them still load. The EEPROM joins the appended part in every context (FBNeo kept it inside rollback states only), so a room's state and a single-player state share one layout; rollback states (slots, the hash peers compare) hold zeros for the YM2610's carried samples: output only, they differ after a load while the emulation stays identical."
+        }
+    ],
     "make": {
         "makefile": "Makefile",
         "directory": "src/burner/libretro",

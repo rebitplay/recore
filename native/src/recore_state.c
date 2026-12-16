@@ -164,22 +164,41 @@ void recore_state_free(void) {
     recore_slots_free();
 }
 
+/* The savestate context of recore_state_size/save/load/hash: normal, or rollback netplay for a room's runtime,
+ * whose states (the join state, spectators, the hash peers compare) then match its rollback slots. A core
+ * may keep more there (FBNeo: the EEPROM's contents) or leave output-only data out (FBNeo: the YM2610's
+ * carried samples). Only cores that read RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT see a difference. */
+static int g_state_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+
+RECORE_API void recore_set_state_context(uint32_t rollback) {
+    g_state_context = rollback ? RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY : RETRO_SAVESTATE_CONTEXT_NORMAL;
+}
+
 RECORE_API uint32_t recore_state_size(void) {
-    return R.loaded ? (uint32_t)retro_serialize_size() : 0u;
+    if (!R.loaded) {
+        return 0u;
+    }
+    R.savestate_context = g_state_context;
+    size_t size = retro_serialize_size();
+    R.savestate_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+    return (uint32_t)size;
 }
 
 RECORE_API uint32_t recore_state_save(void *out, uint32_t size) {
     if (!R.loaded || !out) {
         return 0;
     }
+    R.savestate_context = g_state_context;
     size_t needed = retro_serialize_size();
-    if (needed == 0 || size < needed) {
-        return 0;
+    bool saved = false;
+    if (needed != 0 && size >= needed) {
+        /* some cores (mgba) write less than they ask for; zeroing keeps states and hashes stable, as
+         * RetroArch's content_export_state does with calloc */
+        memset(out, 0, needed);
+        saved = retro_serialize(out, needed);
     }
-    /* some cores (mgba) write less than they ask for; zeroing keeps states and hashes stable, as
-     * RetroArch's content_export_state does with calloc */
-    memset(out, 0, needed);
-    return retro_serialize(out, needed) ? (uint32_t)needed : 0u;
+    R.savestate_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+    return saved ? (uint32_t)needed : 0u;
 }
 
 RECORE_API int recore_state_load(const void *in, uint32_t size) {
@@ -189,7 +208,10 @@ RECORE_API int recore_state_load(const void *in, uint32_t size) {
     if (!in || size == 0) {
         return RECORE_E_ARGUMENT;
     }
-    if (!retro_unserialize(in, size)) {
+    R.savestate_context = g_state_context;
+    bool loaded = retro_unserialize(in, size);
+    R.savestate_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+    if (!loaded) {
         return RECORE_E_CORE;
     }
     recore_audio_reset();
@@ -201,15 +223,15 @@ RECORE_API uint64_t recore_state_hash(uint64_t seed) {
     if (!R.loaded) {
         return 0;
     }
+    R.savestate_context = g_state_context;
     size_t size = retro_serialize_size();
-    if (size == 0 || !recore_scratch_reserve(size)) {
-        return 0;
+    bool saved = size != 0 && recore_scratch_reserve(size);
+    if (saved) {
+        memset(g_scratch, 0, size);
+        saved = retro_serialize(g_scratch, size);
     }
-    memset(g_scratch, 0, size);
-    if (!retro_serialize(g_scratch, size)) {
-        return 0;
-    }
-    return recore_hash_state(seed, g_scratch, size);
+    R.savestate_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+    return saved ? recore_hash_state(seed, g_scratch, size) : 0;
 }
 
 RECORE_API int recore_slots_configure(uint32_t count) {
@@ -219,7 +241,11 @@ RECORE_API int recore_slots_configure(uint32_t count) {
     if (count == 0 || count > RECORE_MAX_SLOTS) {
         return RECORE_E_ARGUMENT;
     }
+    /* Slots are saved and loaded in the rollback context, which a core may size differently
+     * (FBNeo adds the EEPROM's contents), so they are sized in it too. */
+    R.savestate_context = RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY;
     size_t size = retro_serialize_size();
+    R.savestate_context = RETRO_SAVESTATE_CONTEXT_NORMAL;
     if (size == 0 || size > SIZE_MAX / count) {
         return RECORE_E_UNSUPPORTED;
     }

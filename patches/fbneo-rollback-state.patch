@@ -1,0 +1,2176 @@
+diff --git a/src/burn/burn.cpp b/src/burn/burn.cpp
+index 61f03a7..bb41b6e 100644
+--- a/src/burn/burn.cpp
++++ b/src/burn/burn.cpp
+@@ -910,6 +910,8 @@ extern "C" INT32 BurnDrvInit()
+ {
+ 	INT32 nReturnValue;
+ 
++	BurnExtraStateReset();
++
+ 	if (nBurnDrvActive >= nBurnDrvCount) {
+ 		return 1;
+ 	}
+@@ -1007,6 +1009,8 @@ extern "C" INT32 BurnDrvInit()
+ // Exit game emulation
+ extern "C" INT32 BurnDrvExit()
+ {
++	BurnExtraStateReset();
++
+ #if defined (FBNEO_DEBUG)
+ 	if (starttime) {
+ 		clock_t endtime;
+@@ -1328,6 +1332,70 @@ static INT32 __cdecl DefAcb (struct BurnArea* /* pba */) { return 1; }
+ INT32 (__cdecl *BurnAcb) (struct BurnArea* pba) = DefAcb;
+ 
+ // Scan driver data
++#define BURN_EXTRA_STATE_MAX 256
++static struct { void* pData; INT32 nLen; const char* szName; } BurnExtraState[BURN_EXTRA_STATE_MAX];
++static INT32 nBurnExtraStateCount = 0;
++INT32 bBurnExtraStateScanning = 0;
++
++void BurnExtraStateAdd(void* pData, INT32 nLen, const char* szName)
++{
++	for (INT32 i = 0; i < nBurnExtraStateCount; i++) {
++		if (BurnExtraState[i].pData == pData) return;
++	}
++	if (nBurnExtraStateCount >= BURN_EXTRA_STATE_MAX) return;
++	BurnExtraState[nBurnExtraStateCount].pData = pData;
++	BurnExtraState[nBurnExtraStateCount].nLen = nLen;
++	BurnExtraState[nBurnExtraStateCount].szName = szName;
++	nBurnExtraStateCount++;
++}
++
++void BurnExtraStateRemove(void* pData)
++{
++	for (INT32 i = 0; i < nBurnExtraStateCount; i++) {
++		if (BurnExtraState[i].pData == pData) {
++			for (INT32 j = i; j < nBurnExtraStateCount - 1; j++) BurnExtraState[j] = BurnExtraState[j + 1];
++			nBurnExtraStateCount--;
++			return;
++		}
++	}
++}
++
++// entries registered by file-scope constructors (BURN_EXTRA_STATE_STATIC) at startup: every console of a build
++// registers the same ones in the same (link) order, whatever game runs, and a reset keeps them
++static INT32 nBurnExtraStatePermanent = 0;
++
++void BurnExtraStateAddPermanent(void* pData, INT32 nLen, const char* szName)
++{
++	if (nBurnExtraStateCount != nBurnExtraStatePermanent) return; // only before any game registers its own
++	BurnExtraStateAdd(pData, nLen, szName);
++	nBurnExtraStatePermanent = nBurnExtraStateCount;
++}
++
++void BurnExtraStateReset()
++{
++	nBurnExtraStateCount = nBurnExtraStatePermanent;
++}
++
++void BurnRandomStateRegister();
++void ProcessJoystickStateRegister(); // devices/joyprocess.cpp
++
++static void BurnExtraStateScan(INT32 nAction)
++{
++	if (~nAction & ACB_DRIVER_DATA) return;
++	BurnRandomStateRegister();
++	ProcessJoystickStateRegister();
++	bBurnExtraStateScanning = 1;
++	for (INT32 i = 0; i < nBurnExtraStateCount; i++) {
++		struct BurnArea ba;
++		memset(&ba, 0, sizeof(ba));
++		ba.Data = BurnExtraState[i].pData;
++		ba.nLen = BurnExtraState[i].nLen;
++		ba.szName = (char*)BurnExtraState[i].szName;
++		if (BurnAcb(&ba)) break; // a state from before these areas ends here
++	}
++	bBurnExtraStateScanning = 0;
++}
++
+ INT32 BurnAreaScan(INT32 nAction, INT32* pnMin)
+ {
+ 	INT32 nRet = 0;
+@@ -1352,6 +1420,8 @@ INT32 BurnAreaScan(INT32 nAction, INT32* pnMin)
+ 	}
+ #endif
+ 
++	BurnExtraStateScan(nAction);
++
+ 	return nRet;
+ }
+ 
+@@ -1939,6 +2009,12 @@ void BurnRandomScan(INT32 nAction)
+ 	}
+ }
+ 
++// Rebit: drivers that use BurnRandom without scanning it would differ after a load
++void BurnRandomStateRegister()
++{
++	BurnExtraStateAdd(&nBurnRandSeed, sizeof(nBurnRandSeed), "nBurnRandSeed");
++}
++
+ void BurnRandomSetSeed(UINT64 nSeed)
+ {
+ 	nBurnRandSeed = nSeed;
+diff --git a/src/burn/devices/eeprom.cpp b/src/burn/devices/eeprom.cpp
+index 5d08f35..98758f6 100644
+--- a/src/burn/devices/eeprom.cpp
++++ b/src/burn/devices/eeprom.cpp
+@@ -383,10 +383,13 @@ void EEPROMScan(INT32 nAction, INT32* pnMin)
+ 		ba.szName	= "Serial Buffer";
+ 		BurnAcb(&ba);
+ 
+-		if (nAction & (ACB_RUNAHEAD | ACB_2RUNAHEAD | ACB_NET_OPT)) {
++		if (nAction & (ACB_RUNAHEAD | ACB_2RUNAHEAD)) {
+ 			// we _must_ scan eeprom data when in RunAhead or rollback netplay mode or corruption is a possibility
+ 			ScanVar(eeprom_data, MEMORY_SIZE, "eeprom_data");
+ 		}
++		// Rebit: rollback rooms keep it appended in every context instead (BurnExtraStateAdd), so a room's
++		// state and a single-player state share one layout and states made before it still load
++		BurnExtraStateAdd(eeprom_data, sizeof(eeprom_data), "eeprom_data");
+ 
+ 		SCAN_VAR(serial_count);
+ 		SCAN_VAR(eeprom_data_bits);
+diff --git a/src/burn/devices/gaelco_crypt.cpp b/src/burn/devices/gaelco_crypt.cpp
+index 12e3420..6edef12 100644
+--- a/src/burn/devices/gaelco_crypt.cpp
++++ b/src/burn/devices/gaelco_crypt.cpp
+@@ -102,26 +102,29 @@ static INT32 decrypt(INT32 const param1, INT32 const param2, INT32 const enc_pre
+ 	return BITSWAP16(res, 2,6,0,11,14,12,7,10,5,4,8,3,9,1,13,15);
+ }
+ 
++static INT32 rebit_gaelco_crypt_lastpc_107; BURN_EXTRA_STATE_STATIC(rebit_gaelco_crypt_lastpc_107) // Rebit: was a static in the function below, kept by states
++static INT32 rebit_gaelco_crypt_lastoffset_107; BURN_EXTRA_STATE_STATIC(rebit_gaelco_crypt_lastoffset_107) // Rebit: was a static in the function below, kept by states
++static INT32 rebit_gaelco_crypt_lastencword_107; BURN_EXTRA_STATE_STATIC(rebit_gaelco_crypt_lastencword_107) // Rebit: was a static in the function below, kept by states
++static INT32 rebit_gaelco_crypt_lastdecword_107; BURN_EXTRA_STATE_STATIC(rebit_gaelco_crypt_lastdecword_107) // Rebit: was a static in the function below, kept by states
+ UINT16 __fastcall gaelco_decrypt(INT32 offset, INT32 data, INT32 param1, INT32 param2)
+ {
+-	static INT32 lastpc, lastoffset, lastencword, lastdecword;
+ 
+ 	INT32 thispc = SekGetPC(-1);
+ 
+-	if (lastpc == thispc && offset == lastoffset + 1)
++	if (rebit_gaelco_crypt_lastpc_107 == thispc && offset == rebit_gaelco_crypt_lastoffset_107 + 1)
+ 	{
+-		lastpc = 0;
+-		data = decrypt(param1, param2, lastencword, lastdecword, data);
++		rebit_gaelco_crypt_lastpc_107 = 0;
++		data = decrypt(param1, param2, rebit_gaelco_crypt_lastencword_107, rebit_gaelco_crypt_lastdecword_107, data);
+ 	}
+ 	else
+ 	{
+-		lastpc = thispc;
+-		lastoffset = offset;
+-		lastencword = data;
++		rebit_gaelco_crypt_lastpc_107 = thispc;
++		rebit_gaelco_crypt_lastoffset_107 = offset;
++		rebit_gaelco_crypt_lastencword_107 = data;
+ 
+ 		data = decrypt(param1, param2, 0, 0, data);
+ 
+-		lastdecword = data;
++		rebit_gaelco_crypt_lastdecword_107 = data;
+ 	}
+ 
+ 	return BURN_ENDIAN_SWAP_INT16(data);
+diff --git a/src/burn/devices/joyprocess.cpp b/src/burn/devices/joyprocess.cpp
+index 518b28f..1181c48 100644
+--- a/src/burn/devices/joyprocess.cpp
++++ b/src/burn/devices/joyprocess.cpp
+@@ -5,10 +5,18 @@
+ INT32 nSocd[6] = { 3,3,3,3,3,3 };	// Last Input Priority (8 Way)
+ 
+ // Digital Processing
++// Rebit: file scope, so states keep them (BurnExtraStateScan registers them): the 4-way buffer is input history
++static INT32 fourway[4]      = { 0, 0, 0, 0 }; // 4-way buffer
++static UINT8 DrvInputPrev[4] = { 0, 0, 0, 0 }; // 4-way buffer
++
++void ProcessJoystickStateRegister()
++{
++	BurnExtraStateAdd(fourway, sizeof(fourway), "ProcessJoystick fourway");
++	BurnExtraStateAdd(DrvInputPrev, sizeof(DrvInputPrev), "ProcessJoystick DrvInputPrev");
++}
++
+ void ProcessJoystick(UINT8 *input, INT8 playernum, INT8 up_bit, INT8 down_bit, INT8 left_bit, INT8 right_bit, UINT8 flags)
+ { // limitations: 4 players max., processes 8-bit inputs only!
+-	static INT32 fourway[4]      = { 0, 0, 0, 0 }; // 4-way buffer
+-	static UINT8 DrvInputPrev[4] = { 0, 0, 0, 0 }; // 4-way buffer
+ 
+ 	if (flags & INPUT_ISACTIVELOW) {
+ 		*input ^= 0xff;
+diff --git a/src/burn/drv/atari/d_atari2600.cpp b/src/burn/drv/atari/d_atari2600.cpp
+index 5cfedf6..ecbbdf9 100644
+--- a/src/burn/drv/atari/d_atari2600.cpp
++++ b/src/burn/drv/atari/d_atari2600.cpp
+@@ -2889,6 +2889,7 @@ static INT32 DrvDraw()
+ 
+ #define PADDLE_DEBUG 0 // debug paddle min/max
+ 
++static int rebit_d_atari2600_paddle_last_2932[4] = { 0, 0, 0, 0 }; BURN_EXTRA_STATE_STATIC(rebit_d_atari2600_paddle_last_2932) // Rebit: was a static in the function below, kept by states
+ static void DrvMakeInputs()
+ {
+ 	UINT8 j1 = 0, j2 = 0, sw = 0;
+@@ -2929,7 +2930,6 @@ static void DrvMakeInputs()
+ #if PADDLE_DEBUG
+ 		extern int counter;
+ 		bool paddle_disp = false;
+-		static int paddle_last[4] = { 0, 0, 0, 0 };
+ #endif
+ 
+ 		for (INT32 i = 0; i < 4; i++) {
+@@ -2937,8 +2937,8 @@ static void DrvMakeInputs()
+ 
+ #if PADDLE_DEBUG
+ 			if (i == 0) pos += counter;
+-			if (pos != paddle_last[i]) {
+-				paddle_last[i] = pos;
++			if (pos != rebit_d_atari2600_paddle_last_2932[i]) {
++				rebit_d_atari2600_paddle_last_2932[i] = pos;
+ 				paddle_disp = true;
+ 			}
+ #endif
+@@ -2948,7 +2948,7 @@ static void DrvMakeInputs()
+ 
+ #if PADDLE_DEBUG
+ 		if (paddle_disp) {
+-			bprintf(0, _T("Paddle %02x  %02x  %02x  %02x\n"), paddle_last[0], paddle_last[1], paddle_last[2], paddle_last[3]);
++			bprintf(0, _T("Paddle %02x  %02x  %02x  %02x\n"), rebit_d_atari2600_paddle_last_2932[0], rebit_d_atari2600_paddle_last_2932[1], rebit_d_atari2600_paddle_last_2932[2], rebit_d_atari2600_paddle_last_2932[3]);
+ 		}
+ #endif
+ 	}
+diff --git a/src/burn/drv/atari/d_atarisy2.cpp b/src/burn/drv/atari/d_atarisy2.cpp
+index 568c77e..e45aac5 100644
+--- a/src/burn/drv/atari/d_atarisy2.cpp
++++ b/src/burn/drv/atari/d_atarisy2.cpp
+@@ -1465,6 +1465,7 @@ static void mix_sm2s(INT16 *buf_in, INT16 *buf_out, INT32 buf_len, double volume
+ 	}
+ }
+ 
++static int rebit_d_atarisy2_soundirqderp_1501 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_atarisy2_soundirqderp_1501) // Rebit: was a static in the function below, kept by states
+ static INT32 DrvFrame()
+ {
+ 	BurnWatchdogUpdate();
+@@ -1498,7 +1499,6 @@ static INT32 DrvFrame()
+ 	INT32 nCyclesTotal[2] = { 10000000 / 60, sound_mhz / 60 };
+ 	INT32 nCyclesDone[2] = { nCyclesExtra, 0 };
+ 
+-	static int soundirqderp = 0; // dink: fix this garbage. aka make timing timing again
+ 
+ 	DrvDrawBegin();
+ 
+@@ -1536,9 +1536,9 @@ static INT32 DrvFrame()
+ 
+ 		CPU_RUN_TIMER(1);
+ 
+-		soundirqderp++;
+-		if (soundirqderp >= 103) {
+-			soundirqderp = 0;
++		rebit_d_atarisy2_soundirqderp_1501++;
++		if (rebit_d_atarisy2_soundirqderp_1501 >= 103) {
++			rebit_d_atarisy2_soundirqderp_1501 = 0;
+ 
+ 			timed_int = 1;
+ 			update_m6502_irq();
+diff --git a/src/burn/drv/dataeast/d_brkthru.cpp b/src/burn/drv/dataeast/d_brkthru.cpp
+index 66ca2fc..1084c0e 100644
+--- a/src/burn/drv/dataeast/d_brkthru.cpp
++++ b/src/burn/drv/dataeast/d_brkthru.cpp
+@@ -714,6 +714,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&prevcoin, sizeof(prevcoin), "prevcoin"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 	
+ 	if (pnMin != NULL) {
+diff --git a/src/burn/drv/dataeast/d_dec0.cpp b/src/burn/drv/dataeast/d_dec0.cpp
+index 816ce30..94e66a2 100644
+--- a/src/burn/drv/dataeast/d_dec0.cpp
++++ b/src/burn/drv/dataeast/d_dec0.cpp
+@@ -2442,6 +2442,7 @@ static UINT16 deco_bac06_pf_data_r(INT32 Layer, UINT16 *RAM, INT32 Offset, UINT1
+ 	return BURN_ENDIAN_SWAP_INT16(RAM[Offset]) & Mask;
+ }
+ 
++static UINT8 rebit_d_dec0_lastplayer_2497[2][2] = { { 0, 0 }, { 0, 0 } }; BURN_EXTRA_STATE_STATIC(rebit_d_dec0_lastplayer_2497) // Rebit: was a static in the function below, kept by states
+ static void deco_bac06_pf_data_w(INT32 Layer, UINT16 *RAM, INT32 Offset, UINT16 Data, UINT16 Mask)
+ {
+ 	if (DrvTileRamBank[Layer] & 0x01) Offset += 0x1000;
+@@ -2494,7 +2495,6 @@ static UINT8 Joy2Rotate(UINT8 *joy) { // ugly code, but the effect is awesome. -
+ static int dialRotation(INT32 playernum) {
+     // p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+     if ((playernum != 0) && (playernum != 1)) {
+ 		//bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -2507,22 +2507,22 @@ static int dialRotation(INT32 playernum) {
+         player[0] = DrvFakeInput[2]; player[1] = DrvFakeInput[3];
+     }
+ 
+-    if (player[0] && (player[0] != lastplayer[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++    if (player[0] && (player[0] != rebit_d_dec0_lastplayer_2497[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+ 		RotateLeft(&nRotate[playernum]);
+         //bprintf(PRINT_NORMAL, _T("Player %d Rotate Left => %06X\n"), playernum+1, nRotate[playernum]);
+ 		nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+     }
+ 
+-	if (player[1] && (player[1] != lastplayer[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++	if (player[1] && (player[1] != rebit_d_dec0_lastplayer_2497[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+         RotateRight(&nRotate[playernum]);
+         //bprintf(PRINT_NORMAL, _T("Player %d Rotate Right => %06X\n"), playernum+1, nRotate[playernum]);
+         nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+ 	}
+ 
+-	lastplayer[playernum][0] = player[0];
+-	lastplayer[playernum][1] = player[1];
++	rebit_d_dec0_lastplayer_2497[playernum][0] = player[0];
++	rebit_d_dec0_lastplayer_2497[playernum][1] = player[1];
+ 
+ 	return ~(1 << nRotate[playernum]);
+ }
+diff --git a/src/burn/drv/dataeast/d_dec8.cpp b/src/burn/drv/dataeast/d_dec8.cpp
+index 0791ede..65e08f6 100644
+--- a/src/burn/drv/dataeast/d_dec8.cpp
++++ b/src/burn/drv/dataeast/d_dec8.cpp
+@@ -3442,6 +3442,7 @@ static INT32 SrdarwinDraw()
+ 	return 0;
+ }
+ 
++static UINT8 rebit_d_dec8_lastplayer_3626[2][2] = { { 0, 0 }, { 0, 0 } }; BURN_EXTRA_STATE_STATIC(rebit_d_dec8_lastplayer_3626) // Rebit: was a static in the function below, kept by states
+ static INT32 SrdarwinFrame()
+ {
+ 	if (DrvReset) {
+@@ -3623,7 +3624,6 @@ static UINT8 Joy2Rotate(UINT8 *joy) { // joy position to rotational position
+ static int dialRotation(INT32 playernum) {
+     // p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+     if ((playernum != 0) && (playernum != 1)) {
+ 		//bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -3636,22 +3636,22 @@ static int dialRotation(INT32 playernum) {
+         player[0] = DrvFakeInput[2]; player[1] = DrvFakeInput[3];
+     }
+ 
+-    if (player[0] && (player[0] != lastplayer[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++    if (player[0] && (player[0] != rebit_d_dec8_lastplayer_3626[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+ 		RotateLeft(&nRotate[playernum]);
+         //bprintf(PRINT_NORMAL, _T("Player %d Rotate Left => %06X\n"), playernum+1, nRotate[playernum]);
+ 		nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+     }
+ 
+-	if (player[1] && (player[1] != lastplayer[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++	if (player[1] && (player[1] != rebit_d_dec8_lastplayer_3626[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+         RotateRight(&nRotate[playernum]);
+         //bprintf(PRINT_NORMAL, _T("Player %d Rotate Right => %06X\n"), playernum+1, nRotate[playernum]);
+         nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+ 	}
+ 
+-	lastplayer[playernum][0] = player[0];
+-	lastplayer[playernum][1] = player[1];
++	rebit_d_dec8_lastplayer_3626[playernum][0] = player[0];
++	rebit_d_dec8_lastplayer_3626[playernum][1] = player[1];
+ 
+ 	return nRotate[playernum];
+ }
+diff --git a/src/burn/drv/irem/d_m72.cpp b/src/burn/drv/irem/d_m72.cpp
+index 6ba02c6..b2892bf 100644
+--- a/src/burn/drv/irem/d_m72.cpp
++++ b/src/burn/drv/irem/d_m72.cpp
+@@ -1103,9 +1103,9 @@ static void __fastcall m72_main_write_port(UINT32 port, UINT8 data)
+ 	}
+ }
+ 
++static INT32 rebit_d_m72_prev_1108[4] = { 0, 0, 0, 0 }; BURN_EXTRA_STATE_STATIC(rebit_d_m72_prev_1108) // Rebit: was a static in the function below, kept by states
+ static UINT16 __fastcall poundfor_trackball_r(INT32 port)
+ {
+-	static INT32 prev[4] = { 0, 0, 0, 0 };
+ 	static INT32 diff[4] = { 0, 0, 0, 0 };
+ 
+ 	INT32 offset = (port / 2) & 0x03;
+@@ -1122,8 +1122,8 @@ static UINT16 __fastcall poundfor_trackball_r(INT32 port)
+ 		for (INT32 i = 0; i < 4; i++)
+ 		{
+ 			curr = axis[i];
+-			diff[i] = (curr - prev[i]);
+-			prev[i] = curr;
++			diff[i] = (curr - rebit_d_m72_prev_1108[i]);
++			rebit_d_m72_prev_1108[i] = curr;
+ 		}
+ 	}
+ 	INT32 input = DrvInputs[0] | (DrvInputs[3] << 8);
+diff --git a/src/burn/drv/konami/d_bladestl.cpp b/src/burn/drv/konami/d_bladestl.cpp
+index 5fd3c73..f777ae5 100644
+--- a/src/burn/drv/konami/d_bladestl.cpp
++++ b/src/burn/drv/konami/d_bladestl.cpp
+@@ -704,6 +704,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction,INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/konami/d_circusc.cpp b/src/burn/drv/konami/d_circusc.cpp
+index b21bb36..2c8e69d 100644
+--- a/src/burn/drv/konami/d_circusc.cpp
++++ b/src/burn/drv/konami/d_circusc.cpp
+@@ -571,6 +571,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/konami/d_ddribble.cpp b/src/burn/drv/konami/d_ddribble.cpp
+index b1a2867..1c8b768 100644
+--- a/src/burn/drv/konami/d_ddribble.cpp
++++ b/src/burn/drv/konami/d_ddribble.cpp
+@@ -688,6 +688,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/konami/d_finalzr.cpp b/src/burn/drv/konami/d_finalzr.cpp
+index 829f068..b3669bc 100644
+--- a/src/burn/drv/konami/d_finalzr.cpp
++++ b/src/burn/drv/konami/d_finalzr.cpp
+@@ -701,6 +701,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction,INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/konami/d_hyperspt.cpp b/src/burn/drv/konami/d_hyperspt.cpp
+index d00771a..68bd01e 100644
+--- a/src/burn/drv/konami/d_hyperspt.cpp
++++ b/src/burn/drv/konami/d_hyperspt.cpp
+@@ -796,6 +796,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin != NULL) {
+diff --git a/src/burn/drv/konami/d_jackal.cpp b/src/burn/drv/konami/d_jackal.cpp
+index b6cf6ba..b3f6b3d 100644
+--- a/src/burn/drv/konami/d_jackal.cpp
++++ b/src/burn/drv/konami/d_jackal.cpp
+@@ -209,6 +209,7 @@ static struct BurnDIPInfo DrvDIPList[]=
+ 
+ STDDIPINFO(Drv)
+ 
++static UINT8 rebit_d_jackal_lastplayer_342[2][2] = { { 0, 0 }, { 0, 0 } }; BURN_EXTRA_STATE_STATIC(rebit_d_jackal_lastplayer_342) // Rebit: was a static in the function below, kept by states
+ static struct BurnDIPInfo DrvrotateDIPList[]=
+ {
+ 	DIP_OFFSET(0x20)
+@@ -339,7 +340,6 @@ static UINT8 Joy2Rotate(UINT8 *joy) { // ugly code, but the effect is awesome. -
+ static int dialRotation(INT32 playernum) {
+ 	// p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+ 	if ((playernum != 0) && (playernum != 1)) {
+ 		bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -352,22 +352,22 @@ static int dialRotation(INT32 playernum) {
+ 		player[0] = DrvFakeInput[2]; player[1] = DrvFakeInput[3];
+ 	}
+ 
+-	if (player[0] && (player[0] != lastplayer[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++	if (player[0] && (player[0] != rebit_d_jackal_lastplayer_342[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+ 		RotateLeft(&nRotate[playernum]);
+ 		//bprintf(PRINT_NORMAL, _T("Player %d Rotate Left => %06X\n"), playernum+1, nRotate[playernum]);
+ 		nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+ 	}
+ 
+-	if (player[1] && (player[1] != lastplayer[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++	if (player[1] && (player[1] != rebit_d_jackal_lastplayer_342[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+ 		RotateRight(&nRotate[playernum]);
+ 		//bprintf(PRINT_NORMAL, _T("Player %d Rotate Right => %06X\n"), playernum+1, nRotate[playernum]);
+ 		nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+ 	}
+ 
+-	lastplayer[playernum][0] = player[0];
+-	lastplayer[playernum][1] = player[1];
++	rebit_d_jackal_lastplayer_342[playernum][0] = player[0];
++	rebit_d_jackal_lastplayer_342[playernum][1] = player[1];
+ 
+ 	return ~(1 << nRotate[playernum]);
+ }
+@@ -1054,6 +1054,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/konami/d_pingpong.cpp b/src/burn/drv/konami/d_pingpong.cpp
+index e341f21..4ff5e24 100644
+--- a/src/burn/drv/konami/d_pingpong.cpp
++++ b/src/burn/drv/konami/d_pingpong.cpp
+@@ -761,6 +761,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/konami/d_rockrage.cpp b/src/burn/drv/konami/d_rockrage.cpp
+index 7dbeccb..a11082b 100644
+--- a/src/burn/drv/konami/d_rockrage.cpp
++++ b/src/burn/drv/konami/d_rockrage.cpp
+@@ -537,6 +537,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/konami/d_shaolins.cpp b/src/burn/drv/konami/d_shaolins.cpp
+index 334ff40..ee665ed 100644
+--- a/src/burn/drv/konami/d_shaolins.cpp
++++ b/src/burn/drv/konami/d_shaolins.cpp
+@@ -505,6 +505,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/konami/d_tutankhm.cpp b/src/burn/drv/konami/d_tutankhm.cpp
+index 8873fc9..64900a9 100644
+--- a/src/burn/drv/konami/d_tutankhm.cpp
++++ b/src/burn/drv/konami/d_tutankhm.cpp
+@@ -585,6 +585,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/konami/k051960.cpp b/src/burn/drv/konami/k051960.cpp
+index 25d97c4..b24e5c9 100644
+--- a/src/burn/drv/konami/k051960.cpp
++++ b/src/burn/drv/konami/k051960.cpp
+@@ -376,6 +376,7 @@ void K051937Write(UINT32 Offset, UINT8 Data)
+ 	}
+ }
+ 
++static INT32 rebit_k051960_counter_389; BURN_EXTRA_STATE_STATIC(rebit_k051960_counter_389) // Rebit: was a static in the function below, kept by states
+ UINT8 K051937Read(UINT32 Offset)
+ {
+ 	if (K051960ReadRoms && Offset >= 4 && Offset < 8)
+@@ -386,8 +387,7 @@ UINT8 K051937Read(UINT32 Offset)
+ 	{
+ 		if (Offset == 0)
+ 		{
+-			static INT32 counter;
+-			return (counter++) & 1;
++			return (rebit_k051960_counter_389++) & 1;
+ 		}
+ 
+ 		return 0;
+diff --git a/src/burn/drv/midway/dcs2k.cpp b/src/burn/drv/midway/dcs2k.cpp
+index 176efe1..3acf293 100644
+--- a/src/burn/drv/midway/dcs2k.cpp
++++ b/src/burn/drv/midway/dcs2k.cpp
+@@ -536,16 +536,16 @@ static void WriteData(UINT32 address, UINT16 value)
+ #endif
+ }
+ 
++static INT32 rebit_dcs2k_oldbank_541 = 0; BURN_EXTRA_STATE_STATIC(rebit_dcs2k_oldbank_541) // Rebit: was a static in the function below, kept by states
+ static void SelectDataBank(UINT32 address, UINT16 value)
+ {
+-	static INT32 oldbank = 0;
+ 
+ 	nCurrentBank = (value & 0x7FF) % nSoundBanks;
+-	if (nCurrentBank != oldbank) {
++	if (nCurrentBank != rebit_dcs2k_oldbank_541) {
+ 		// this changes so much, it's impossible to log with it..
+ 		//dcs_log(_T("bank_select %X  (mask %X)\n"), nCurrentBank, nSoundBanks);
+ 	}
+-	oldbank = nCurrentBank;
++	rebit_dcs2k_oldbank_541 = nCurrentBank;
+ }
+ 
+ static UINT16 InputLatch(UINT32 address)
+diff --git a/src/burn/drv/pre90s/d_alpha68k2.cpp b/src/burn/drv/pre90s/d_alpha68k2.cpp
+index 33bc52c..18bee45 100644
+--- a/src/burn/drv/pre90s/d_alpha68k2.cpp
++++ b/src/burn/drv/pre90s/d_alpha68k2.cpp
+@@ -741,6 +741,7 @@ static struct BurnDIPInfo GangwarsDIPList[]=
+ 
+ STDDIPINFO(Gangwars)
+ 
++static UINT8 rebit_d_alpha68k2_lastplayer_873[2][2] = { { 0, 0 }, { 0, 0 } }; BURN_EXTRA_STATE_STATIC(rebit_d_alpha68k2_lastplayer_873) // Rebit: was a static in the function below, kept by states
+ static struct BurnDIPInfo SbasebalDIPList[]=
+ {
+ 	{0x14, 0xff, 0xff, 0xfd, NULL				},
+@@ -870,7 +871,6 @@ static UINT8 Joy2Rotate12(UINT8 *joy) { // even more ugly code
+ static int dialRotation(INT32 playernum) {
+     // p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+     if ((playernum != 0) && (playernum != 1)) {
+         bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -883,22 +883,22 @@ static int dialRotation(INT32 playernum) {
+         player[0] = DrvFakeInput[2]; player[1] = DrvFakeInput[3];
+     }
+ 
+-    if (player[0] && (player[0] != lastplayer[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++    if (player[0] && (player[0] != rebit_d_alpha68k2_lastplayer_873[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+ 		RotateLeft(&nRotate[playernum]);
+         //bprintf(PRINT_NORMAL, _T("Player %d Rotate Left => %06X\n"), playernum+1, nRotate[playernum]);
+ 		nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+     }
+ 
+-	if (player[1] && (player[1] != lastplayer[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++	if (player[1] && (player[1] != rebit_d_alpha68k2_lastplayer_873[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+         RotateRight(&nRotate[playernum]);
+         //bprintf(PRINT_NORMAL, _T("Player %d Rotate Right => %06X\n"), playernum+1, nRotate[playernum]);
+         nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+ 	}
+ 
+-	lastplayer[playernum][0] = player[0];
+-	lastplayer[playernum][1] = player[1];
++	rebit_d_alpha68k2_lastplayer_873[playernum][0] = player[0];
++	rebit_d_alpha68k2_lastplayer_873[playernum][1] = player[1];
+ 
+ 	return (nRotate[playernum]);
+ }
+diff --git a/src/burn/drv/pre90s/d_aztarac.cpp b/src/burn/drv/pre90s/d_aztarac.cpp
+index b7f8c57..044c71c 100644
+--- a/src/burn/drv/pre90s/d_aztarac.cpp
++++ b/src/burn/drv/pre90s/d_aztarac.cpp
+@@ -557,6 +557,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 	
+ 	if (pnMin != NULL) {
+diff --git a/src/burn/drv/pre90s/d_blktiger.cpp b/src/burn/drv/pre90s/d_blktiger.cpp
+index 2aaa76c..ad6631d 100644
+--- a/src/burn/drv/pre90s/d_blktiger.cpp
++++ b/src/burn/drv/pre90s/d_blktiger.cpp
+@@ -782,6 +782,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 	
+ 	if (pnMin != NULL) {
+diff --git a/src/burn/drv/pre90s/d_btime.cpp b/src/burn/drv/pre90s/d_btime.cpp
+index 2cf6bec..6476cf9 100644
+--- a/src/burn/drv/pre90s/d_btime.cpp
++++ b/src/burn/drv/pre90s/d_btime.cpp
+@@ -2201,6 +2201,8 @@ extern int counter; // save for later debugging/tweaking. -dink
+ int lastctr = 0;
+ #endif
+ 
++static UINT8 prevcoin = 0; // Rebit: file scope, so states keep it
++
+ static INT32 BtimeFrame()
+ {
+ 	if (DrvReset) {
+@@ -2210,7 +2212,6 @@ static INT32 BtimeFrame()
+ 	M6502NewFrame();
+ 
+ 	{
+-		static UINT8 prevcoin = 0;
+ 
+ 		memset(DrvInputs, ((discomode) ? 0x00 : 0xff), 3);
+ 
+@@ -2309,6 +2310,7 @@ static INT32 BtimeFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&prevcoin, sizeof(prevcoin), "prevcoin"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 	
+ 	if (pnMin != NULL) {			// Return minimum compatible version
+diff --git a/src/burn/drv/pre90s/d_canyon.cpp b/src/burn/drv/pre90s/d_canyon.cpp
+index 61c7d34..31adbfd 100644
+--- a/src/burn/drv/pre90s/d_canyon.cpp
++++ b/src/burn/drv/pre90s/d_canyon.cpp
+@@ -398,6 +398,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/pre90s/d_firetrap.cpp b/src/burn/drv/pre90s/d_firetrap.cpp
+index d610991..fcb88df 100644
+--- a/src/burn/drv/pre90s/d_firetrap.cpp
++++ b/src/burn/drv/pre90s/d_firetrap.cpp
+@@ -861,6 +861,7 @@ static INT32 DrvDraw()
+ 	return 0;
+ }
+ 
++static UINT8 rebit_d_firetrap_lastcoin_884 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_firetrap_lastcoin_884) // Rebit: was a static in the function below, kept by states
+ static INT32 DrvFrame()
+ {
+ 	if (DrvReset) {
+@@ -881,8 +882,7 @@ static INT32 DrvFrame()
+ 		}
+ 
+ 		{ // coin derp
+-			static UINT8 lastcoin = 0;
+-			if (DrvInputs[3] && lastcoin != DrvInputs[3]) {
++			if (DrvInputs[3] && rebit_d_firetrap_lastcoin_884 != DrvInputs[3]) {
+ 				if (!i8751_current_command) {
+ 					i8751_return = (DrvInputs[3]&1) ? 1 : 2;
+ 					ZetOpen(0);
+@@ -890,7 +890,7 @@ static INT32 DrvFrame()
+ 					ZetClose();
+ 				}
+ 			}
+-			lastcoin = DrvInputs[3];
++			rebit_d_firetrap_lastcoin_884 = DrvInputs[3];
+ 		}
+ 	}
+ 
+diff --git a/src/burn/drv/pre90s/d_galaga.cpp b/src/burn/drv/pre90s/d_galaga.cpp
+index 3e05a6f..e54943b 100644
+--- a/src/burn/drv/pre90s/d_galaga.cpp
++++ b/src/burn/drv/pre90s/d_galaga.cpp
+@@ -1423,6 +1423,12 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(namcoCustomIC.n51xx.auxCreditPerCoins);
+ 		SCAN_VAR(namcoCustomIC.n51xx.coinCreditDataIndex);
+ 		SCAN_VAR(namcoCustomIC.n51xx.coinCreditDataCount);
++		// Rebit: the 51xx's coin counters and modes, kept by states (appended, older states still load)
++		BurnExtraStateAdd(&namcoCustomIC.n51xx.leftCoinsInserted, sizeof(namcoCustomIC.n51xx.leftCoinsInserted), "n51xx.leftCoinsInserted");
++		BurnExtraStateAdd(&namcoCustomIC.n51xx.rightCoinsInserted, sizeof(namcoCustomIC.n51xx.rightCoinsInserted), "n51xx.rightCoinsInserted");
++		BurnExtraStateAdd(&namcoCustomIC.n51xx.startEnable, sizeof(namcoCustomIC.n51xx.startEnable), "n51xx.startEnable");
++		BurnExtraStateAdd(&namcoCustomIC.n51xx.remapJoystick, sizeof(namcoCustomIC.n51xx.remapJoystick), "n51xx.remapJoystick");
++		BurnExtraStateAdd(&namcoCustomIC.n50xx.input, sizeof(namcoCustomIC.n50xx.input), "n50xx.input");
+ 		SCAN_VAR(namcoCustomIC.n06xx.buffer);
+ 		SCAN_VAR(input.ports);
+ 
+diff --git a/src/burn/drv/pre90s/d_gaplus.cpp b/src/burn/drv/pre90s/d_gaplus.cpp
+index 36db5dc..8778e25 100644
+--- a/src/burn/drv/pre90s/d_gaplus.cpp
++++ b/src/burn/drv/pre90s/d_gaplus.cpp
+@@ -930,6 +930,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/pre90s/d_goindol.cpp b/src/burn/drv/pre90s/d_goindol.cpp
+index 5387167..c613095 100644
+--- a/src/burn/drv/pre90s/d_goindol.cpp
++++ b/src/burn/drv/pre90s/d_goindol.cpp
+@@ -481,6 +481,8 @@ static INT32 DrvDraw()
+ 	return 0;
+ }
+ 
++static UINT8 rebit_d_goindol_lastcoin0_493 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_goindol_lastcoin0_493) // Rebit: was a static in the function below, kept by states
++static UINT8 rebit_d_goindol_lastcoin1_494 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_goindol_lastcoin1_494) // Rebit: was a static in the function below, kept by states
+ static INT32 DrvFrame()
+ {
+ 	if (DrvReset) {
+@@ -490,8 +492,6 @@ static INT32 DrvFrame()
+ 	ZetNewFrame();
+ 
+ 	{
+-		static UINT8 lastcoin0 = 0;
+-		static UINT8 lastcoin1 = 0;
+ 
+ 		DrvJoy1[4] |= DrvJoy2[4]; // shared controls - game only responds to player 1 inputs.
+ 		DrvJoy1[5] |= DrvJoy2[5];
+@@ -504,11 +504,11 @@ static INT32 DrvFrame()
+ 		}
+ 
+ 		// only 1 coin impulse per coin button
+-		if (!lastcoin0 && !(DrvInputs[0]&0x80)) { DrvInputs[0] |= 0x80; };
+-		lastcoin0 = DrvJoy1[7]^1;
++		if (!rebit_d_goindol_lastcoin0_493 && !(DrvInputs[0]&0x80)) { DrvInputs[0] |= 0x80; };
++		rebit_d_goindol_lastcoin0_493 = DrvJoy1[7]^1;
+ 
+-		if (!lastcoin1 && !(DrvInputs[1]&0x80)) { DrvInputs[1] |= 0x80; };
+-		lastcoin1 = DrvJoy2[7]^1;
++		if (!rebit_d_goindol_lastcoin1_494 && !(DrvInputs[1]&0x80)) { DrvInputs[1] |= 0x80; };
++		rebit_d_goindol_lastcoin1_494 = DrvJoy2[7]^1;
+ 
+ 		UINT8 Temp = ProcessAnalog(DrvAnalogPort0, 0, 1, 0x01, 0xff);
+ 		if (Temp > 0x90 || (DrvJoy1[3] | DrvJoy2[3])) PaddleX+=8;
+diff --git a/src/burn/drv/pre90s/d_invaders.cpp b/src/burn/drv/pre90s/d_invaders.cpp
+index c30ad02..537edd4 100644
+--- a/src/burn/drv/pre90s/d_invaders.cpp
++++ b/src/burn/drv/pre90s/d_invaders.cpp
+@@ -5081,12 +5081,12 @@ static INT32 DrvExit()
+ 	return 0;
+ }
+ 
++static UINT8 rebit_d_invaders_last_trigger_5086 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_invaders_last_trigger_5086) // Rebit: was a static in the function below, kept by states
+ static void claybust_update_gun()
+ {
+-	static UINT8 last_trigger = 0;
+ 	UINT8 trigger = DrvJoy1[1] & 1;
+ 
+-	if (trigger && !last_trigger)
++	if (trigger && !rebit_d_invaders_last_trigger_5086)
+ 	{
+ 		INT32 gunx = BurnGunReturnX(0);					// 0 - 255 across the screen
+ 		INT32 guny = BurnGunReturnY(0) * 224 / 256 + 0x20;	// 0x20 - 0xff
+@@ -5094,7 +5094,7 @@ static void claybust_update_gun()
+ 		claybust_gun_pos = (((gunx & 0xff) >> 3) | (guny << 5)) + 2;
+ 		claybust_gun_on = 15;	// ~250ms
+ 	}
+-	last_trigger = trigger;
++	rebit_d_invaders_last_trigger_5086 = trigger;
+ 
+ 	if (claybust_gun_on) {
+ 		if (--claybust_gun_on == 0) claybust_gun_pos = 0;
+diff --git a/src/burn/drv/pre90s/d_ladybug.cpp b/src/burn/drv/pre90s/d_ladybug.cpp
+index 3a82774..bcc50ed 100644
+--- a/src/burn/drv/pre90s/d_ladybug.cpp
++++ b/src/burn/drv/pre90s/d_ladybug.cpp
+@@ -1106,16 +1106,16 @@ static void draw_sprites()
+ 	}
+ }
+ 
++static INT32 rebit_d_ladybug_count_1111 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_ladybug_count_1111) // Rebit: was a static in the function below, kept by states
+ static void redclash_update_stars()
+ {
+-	static INT32 count = 0;
+ 
+ 	if (*enablestars == 0)
+ 		return;
+ 
+-	count = (count + 1) & 1;
++	rebit_d_ladybug_count_1111 = (rebit_d_ladybug_count_1111 + 1) & 1;
+ 
+-	if (count == 0)
++	if (rebit_d_ladybug_count_1111 == 0)
+ 	{
+ 		stars_offset += ((*starspeed << 1) - 0x09);
+ 		stars_offset &= 0xffff;
+diff --git a/src/burn/drv/pre90s/d_mappy.cpp b/src/burn/drv/pre90s/d_mappy.cpp
+index 7e334df..f99fb51 100644
+--- a/src/burn/drv/pre90s/d_mappy.cpp
++++ b/src/burn/drv/pre90s/d_mappy.cpp
+@@ -2024,6 +2024,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/pre90s/d_mystston.cpp b/src/burn/drv/pre90s/d_mystston.cpp
+index 80e83aa..c0179d4 100644
+--- a/src/burn/drv/pre90s/d_mystston.cpp
++++ b/src/burn/drv/pre90s/d_mystston.cpp
+@@ -521,21 +521,21 @@ static INT32 DrvDraw()
+ 	return 0;
+ }
+ 
++static INT32 rebit_d_mystston_coin_526; BURN_EXTRA_STATE_STATIC(rebit_d_mystston_coin_526) // Rebit: was a static in the function below, kept by states
+ static void mystston_interrupt_handler(INT32 scanline)
+ {
+-	static INT32 coin;
+ 	INT32 inp = (DrvJoy1[6] << 6) | (DrvJoy1[7] << 7);
+ 
+ 	if ((~inp & 0xc0) != 0xc0)
+ 	{
+-		if (coin == 0)
++		if (rebit_d_mystston_coin_526 == 0)
+ 		{
+-			coin = 1;
++			rebit_d_mystston_coin_526 = 1;
+ 			M6502SetIRQLine(M6502_INPUT_LINE_NMI, CPU_IRQSTATUS_AUTO);
+ 			return;
+ 		}
+ 	}
+-	else coin = 0;
++	else rebit_d_mystston_coin_526 = 0;
+ 
+ 	if (scanline == 8) vblank = 0;
+ 	if (scanline == 248) vblank = 0x80;
+diff --git a/src/burn/drv/pre90s/d_namcos1.cpp b/src/burn/drv/pre90s/d_namcos1.cpp
+index f611832..6880247 100644
+--- a/src/burn/drv/pre90s/d_namcos1.cpp
++++ b/src/burn/drv/pre90s/d_namcos1.cpp
+@@ -2041,6 +2041,7 @@ static void save_state_set_bank()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/pre90s/d_naughtyb.cpp b/src/burn/drv/pre90s/d_naughtyb.cpp
+index 993b907..c2d0ddc 100644
+--- a/src/burn/drv/pre90s/d_naughtyb.cpp
++++ b/src/burn/drv/pre90s/d_naughtyb.cpp
+@@ -553,6 +553,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&prevcoin, sizeof(prevcoin), "prevcoin"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/pre90s/d_pitnrun.cpp b/src/burn/drv/pre90s/d_pitnrun.cpp
+index 53e3122..f4ed53a 100644
+--- a/src/burn/drv/pre90s/d_pitnrun.cpp
++++ b/src/burn/drv/pre90s/d_pitnrun.cpp
+@@ -746,6 +746,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/pre90s/d_redclash.cpp b/src/burn/drv/pre90s/d_redclash.cpp
+index 667a086..92c67e5 100644
+--- a/src/burn/drv/pre90s/d_redclash.cpp
++++ b/src/burn/drv/pre90s/d_redclash.cpp
+@@ -750,16 +750,16 @@ static void draw_bullets()
+ 	}
+ }
+ 
++static INT32 rebit_d_redclash_count_755 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_redclash_count_755) // Rebit: was a static in the function below, kept by states
+ static void redclash_update_stars()
+ {
+-	static INT32 count = 0;
+ 
+ 	if (enablestars == 0)
+ 		return;
+ 
+-	count = (count + 1) & 1;
++	rebit_d_redclash_count_755 = (rebit_d_redclash_count_755 + 1) & 1;
+ 
+-	if (count == 0)
++	if (rebit_d_redclash_count_755 == 0)
+ 	{
+ 		stars_offset += ((starspeed << 1) - 0x09);
+ 		stars_offset &= 0xffff;
+diff --git a/src/burn/drv/pre90s/d_seicross.cpp b/src/burn/drv/pre90s/d_seicross.cpp
+index 0b5ee4a..7f7d4a5 100644
+--- a/src/burn/drv/pre90s/d_seicross.cpp
++++ b/src/burn/drv/pre90s/d_seicross.cpp
+@@ -730,6 +730,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/pre90s/d_skykid.cpp b/src/burn/drv/pre90s/d_skykid.cpp
+index ad968bc..a59bfb7 100644
+--- a/src/burn/drv/pre90s/d_skykid.cpp
++++ b/src/burn/drv/pre90s/d_skykid.cpp
+@@ -870,6 +870,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/pre90s/d_snk.cpp b/src/burn/drv/pre90s/d_snk.cpp
+index 5086748..ba192ec 100644
+--- a/src/burn/drv/pre90s/d_snk.cpp
++++ b/src/burn/drv/pre90s/d_snk.cpp
+@@ -2217,6 +2217,7 @@ static void snkwave_update_waveform(UINT32 offset, UINT8 data)
+ 	snkwave_waveform[SNKWAVE_WAVEFORM_LENGTH-1 - offset * 2] = ~snkwave_waveform[offset * 2];
+ }
+ 
++static UINT8 rebit_d_snk_lastplayer_2277[2][2] = { { 0, 0 }, { 0, 0 } }; BURN_EXTRA_STATE_STATIC(rebit_d_snk_lastplayer_2277) // Rebit: was a static in the function below, kept by states
+ static void snkwave_w(UINT32 offset, UINT8 data)
+ {
+ 	stream.update();
+@@ -2274,7 +2275,6 @@ static UINT8 Joy2Rotate(UINT8 *joy) { // ugly code, but the effect is awesome. -
+ static int dialRotation(INT32 playernum) {
+     // p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+     if ((playernum != 0) && (playernum != 1)) {
+         bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -2287,22 +2287,22 @@ static int dialRotation(INT32 playernum) {
+         player[0] = DrvFakeInput[2]; player[1] = DrvFakeInput[3];
+     }
+ 
+-    if (player[0] && (player[0] != lastplayer[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++    if (player[0] && (player[0] != rebit_d_snk_lastplayer_2277[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+ 		RotateLeft(&nRotate[playernum]);
+         //bprintf(PRINT_NORMAL, _T("Player %d Rotate Left => %06X\n"), playernum+1, nRotate[playernum]);
+ 		nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+     }
+ 
+-	if (player[1] && (player[1] != lastplayer[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++	if (player[1] && (player[1] != rebit_d_snk_lastplayer_2277[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+         RotateRight(&nRotate[playernum]);
+         //bprintf(PRINT_NORMAL, _T("Player %d Rotate Right => %06X\n"), playernum+1, nRotate[playernum]);
+         nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+ 	}
+ 
+-	lastplayer[playernum][0] = player[0];
+-	lastplayer[playernum][1] = player[1];
++	rebit_d_snk_lastplayer_2277[playernum][0] = player[0];
++	rebit_d_snk_lastplayer_2277[playernum][1] = player[1];
+ 
+     return (nRotate[playernum]);
+ }
+diff --git a/src/burn/drv/pre90s/d_snk68.cpp b/src/burn/drv/pre90s/d_snk68.cpp
+index 882a79b..7dbf010 100644
+--- a/src/burn/drv/pre90s/d_snk68.cpp
++++ b/src/burn/drv/pre90s/d_snk68.cpp
+@@ -440,6 +440,7 @@ static struct BurnDIPInfo SarDIPList[]=
+ 
+ STDDIPINFO(Sar)
+ 
++static UINT8 rebit_d_snk68_lastplayer_577[2][2] = { { 0, 0 }, { 0, 0 } }; BURN_EXTRA_STATE_STATIC(rebit_d_snk68_lastplayer_577) // Rebit: was a static in the function below, kept by states
+ static struct BurnDIPInfo IkariDIPList[]=
+ {
+ 
+@@ -574,7 +575,6 @@ static UINT8 Joy2Rotate(UINT8 *joy) { // ugly code, but the effect is awesome. -
+ static int dialRotation(INT32 playernum) {
+ 	// p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+ 	if ((playernum != 0) && (playernum != 1)) {
+ 		bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -587,22 +587,22 @@ static int dialRotation(INT32 playernum) {
+ 		player[0] = DrvFakeInput[2]; player[1] = DrvFakeInput[3];
+ 	}
+ 
+-	if (player[0] && (player[0] != lastplayer[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++	if (player[0] && (player[0] != rebit_d_snk68_lastplayer_577[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+ 		RotateLeft(&nRotate[playernum]);
+ 		//bprintf(PRINT_NORMAL, _T("Player %d Rotate Left => %06X\n"), playernum+1, nRotate[playernum]);
+ 		nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+ 	}
+ 
+-	if (player[1] && (player[1] != lastplayer[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++	if (player[1] && (player[1] != rebit_d_snk68_lastplayer_577[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+ 		RotateRight(&nRotate[playernum]);
+ 		//bprintf(PRINT_NORMAL, _T("Player %d Rotate Right => %06X\n"), playernum+1, nRotate[playernum]);
+ 		nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+ 	}
+ 
+-	lastplayer[playernum][0] = player[0];
+-	lastplayer[playernum][1] = player[1];
++	rebit_d_snk68_lastplayer_577[playernum][0] = player[0];
++	rebit_d_snk68_lastplayer_577[playernum][1] = player[1];
+ 
+ 	return (nRotate[playernum]);
+ }
+diff --git a/src/burn/drv/pre90s/d_ssozumo.cpp b/src/burn/drv/pre90s/d_ssozumo.cpp
+index 584994e..fa94e0d 100644
+--- a/src/burn/drv/pre90s/d_ssozumo.cpp
++++ b/src/burn/drv/pre90s/d_ssozumo.cpp
+@@ -636,6 +636,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&previous_coin, sizeof(previous_coin), "previous_coin"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/pre90s/d_suna8.cpp b/src/burn/drv/pre90s/d_suna8.cpp
+index 5ad5e0d..88d58ae 100644
+--- a/src/burn/drv/pre90s/d_suna8.cpp
++++ b/src/burn/drv/pre90s/d_suna8.cpp
+@@ -3126,6 +3126,7 @@ static INT32 BrickznFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 	
+ 	if (pnMin != NULL) {			// Return minimum compatible version
+diff --git a/src/burn/drv/pre90s/d_timelimt.cpp b/src/burn/drv/pre90s/d_timelimt.cpp
+index 09ae8b9..eed7b9d 100644
+--- a/src/burn/drv/pre90s/d_timelimt.cpp
++++ b/src/burn/drv/pre90s/d_timelimt.cpp
+@@ -504,6 +504,7 @@ static INT32 DrvDraw()
+ 	return 0;
+ }
+ 
++static UINT8 rebit_d_timelimt_oldj_519 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_timelimt_oldj_519) // Rebit: was a static in the function below, kept by states
+ static INT32 DrvFrame()
+ {
+ 	watchdog++;
+@@ -516,15 +517,14 @@ static INT32 DrvFrame()
+ 	}
+ 
+ 	/*  -- save until 100% sure colors jive well. --
+-	static UINT8 oldj = 0;
+ 	static INT32 selektor = 0;
+ 
+-	if (DrvJoy1[4] && oldj == 0) {
++	if (DrvJoy1[4] && rebit_d_timelimt_oldj_519 == 0) {
+ 		selektor++;
+ 	}
+ 	if (counter!=0) DrvColPROM[0x40 + selektor] = counter;
+ 	bprintf(0, _T("DrvColPROM[0x40 + %X] = %X.\n"), selektor, counter);
+-	oldj = DrvJoy1[4];
++	rebit_d_timelimt_oldj_519 = DrvJoy1[4];
+ 
+ 	//    0x40 + 2 = windows in police car
+ 	//         + 3 = tires
+diff --git a/src/burn/drv/pre90s/d_vastar.cpp b/src/burn/drv/pre90s/d_vastar.cpp
+index bd6ae37..20b4cdf 100644
+--- a/src/burn/drv/pre90s/d_vastar.cpp
++++ b/src/burn/drv/pre90s/d_vastar.cpp
+@@ -823,6 +823,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/pre90s/d_warpwarp.cpp b/src/burn/drv/pre90s/d_warpwarp.cpp
+index 6bcee8b..150db76 100644
+--- a/src/burn/drv/pre90s/d_warpwarp.cpp
++++ b/src/burn/drv/pre90s/d_warpwarp.cpp
+@@ -519,12 +519,12 @@ static void warpwarp_timer_tiktiktik(INT32 /*ticks*/)
+ 	}
+ }
+ 
++static int rebit_d_warpwarp_vcount_525 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_warpwarp_vcount_525) // Rebit: was a static in the function below, kept by states
++static int rebit_d_warpwarp_mcount_527 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_warpwarp_mcount_527) // Rebit: was a static in the function below, kept by states
+ static void warpwarp_sound_update(INT16 *buffer, INT32 length)
+ {
+     static int vcarry = 0;
+-    static int vcount = 0;
+     static int mcarry = 0;
+-	static int mcount = 0;
+ 
+ 	memset(buffer, 0, length * 2 * sizeof(INT16));
+ 
+@@ -537,8 +537,8 @@ static void warpwarp_sound_update(INT16 *buffer, INT32 length)
+ 		while( mcarry < 0 )
+ 		{
+ 			mcarry += nBurnSoundRate;
+-			mcount++;
+-			music_signal = (mcount & ~music2_latch & 15) ? decay[music_volume] : 0;
++			rebit_d_warpwarp_mcount_527++;
++			music_signal = (rebit_d_warpwarp_mcount_527 & ~music2_latch & 15) ? decay[music_volume] : 0;
+ 			/* override by noise gate? */
+ 			if( (music2_latch & 32) && (noise & 0x8000) )
+ 				music_signal = decay[music_volume];
+@@ -549,10 +549,10 @@ static void warpwarp_sound_update(INT16 *buffer, INT32 length)
+         while (vcarry < 0)
+         {
+             vcarry += nBurnSoundRate;
+-            vcount++;
++            rebit_d_warpwarp_vcount_525++;
+ 
+             /* noise is clocked with raising edge of 2V */
+-			if ((vcount & 3) == 2)
++			if ((rebit_d_warpwarp_vcount_525 & 3) == 2)
+ 			{
+ 				/* bit0 = bit0 ^ !bit10 */
+ 				if ((noise & 1) == ((noise >> 10) & 1))
+@@ -564,25 +564,25 @@ static void warpwarp_sound_update(INT16 *buffer, INT32 length)
+             switch (sound_latch & 7)
+             {
+             case 0: /* 4V */
+-				sound_signal = (vcount & 0x04) ? decay[sound_volume] : 0;
++				sound_signal = (rebit_d_warpwarp_vcount_525 & 0x04) ? decay[sound_volume] : 0;
+                 break;
+             case 1: /* 8V */
+-				sound_signal = (vcount & 0x08) ? decay[sound_volume] : 0;
++				sound_signal = (rebit_d_warpwarp_vcount_525 & 0x08) ? decay[sound_volume] : 0;
+                 break;
+             case 2: /* 16V */
+-				sound_signal = (vcount & 0x10) ? decay[sound_volume] : 0;
++				sound_signal = (rebit_d_warpwarp_vcount_525 & 0x10) ? decay[sound_volume] : 0;
+                 break;
+             case 3: /* 32V */
+-				sound_signal = (vcount & 0x20) ? decay[sound_volume] : 0;
++				sound_signal = (rebit_d_warpwarp_vcount_525 & 0x20) ? decay[sound_volume] : 0;
+                 break;
+             case 4: /* TONE1 */
+-				sound_signal = !(vcount & 0x01) && !(vcount & 0x10) ? decay[sound_volume] : 0;
++				sound_signal = !(rebit_d_warpwarp_vcount_525 & 0x01) && !(rebit_d_warpwarp_vcount_525 & 0x10) ? decay[sound_volume] : 0;
+                 break;
+             case 5: /* TONE2 */
+-				sound_signal = !(vcount & 0x02) && !(vcount & 0x20) ? decay[sound_volume] : 0;
++				sound_signal = !(rebit_d_warpwarp_vcount_525 & 0x02) && !(rebit_d_warpwarp_vcount_525 & 0x20) ? decay[sound_volume] : 0;
+                 break;
+             case 6: /* TONE3 */
+-				sound_signal = !(vcount & 0x04) && !(vcount & 0x40) ? decay[sound_volume] : 0;
++				sound_signal = !(rebit_d_warpwarp_vcount_525 & 0x04) && !(rebit_d_warpwarp_vcount_525 & 0x40) ? decay[sound_volume] : 0;
+                 break;
+ 			default: /* NOISE */
+ 				sound_signal = (noise & 0x8000) ? decay[sound_volume] : 0;
+diff --git a/src/burn/drv/pre90s/d_wc90b.cpp b/src/burn/drv/pre90s/d_wc90b.cpp
+index 2c7241f..d54ef50 100644
+--- a/src/burn/drv/pre90s/d_wc90b.cpp
++++ b/src/burn/drv/pre90s/d_wc90b.cpp
+@@ -611,13 +611,13 @@ inline static INT32 Wc90b1SynchroniseStream(INT32 nSoundRate)
+ 	return (INT64)(double)ZetTotalCycles() * nSoundRate / 5000000;
+ }
+ 
++static INT32 rebit_d_wc90b_Toggle_616 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_wc90b_Toggle_616) // Rebit: was a static in the function below, kept by states
+ static void Wc90b1MSM5205Vck0()
+ {
+-	static INT32 Toggle = 0;
+ 	
+-	Toggle ^= 1;
++	rebit_d_wc90b_Toggle_616 ^= 1;
+ 	
+-	if (Toggle) {
++	if (rebit_d_wc90b_Toggle_616) {
+ 		MSM5205DataWrite(0, (Wc90b1MSM5205Next & 0xf0) >> 4);
+ 		ZetNmi();
+ 	} else {
+diff --git a/src/burn/drv/pst90s/d_nmk16.cpp b/src/burn/drv/pst90s/d_nmk16.cpp
+index aba60f1..c406f4c 100644
+--- a/src/burn/drv/pst90s/d_nmk16.cpp
++++ b/src/burn/drv/pst90s/d_nmk16.cpp
+@@ -2268,26 +2268,27 @@ static void tdragon_mainram_w(INT32 offset)
+ 	}
+ }
+ 
++static UINT8 rebit_d_nmk16_input_pressed_2273; BURN_EXTRA_STATE_STATIC(rebit_d_nmk16_input_pressed_2273) // Rebit: was a static in the function below, kept by states
++static UINT16 rebit_d_nmk16_coin_input_2274; BURN_EXTRA_STATE_STATIC(rebit_d_nmk16_coin_input_2274) // Rebit: was a static in the function below, kept by states
++static UINT8 rebit_d_nmk16_start_helper_2276 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_nmk16_start_helper_2276) // Rebit: was a static in the function below, kept by states
++static UINT8 rebit_d_nmk16_coin_count_2277[2]; BURN_EXTRA_STATE_STATIC(rebit_d_nmk16_coin_count_2277) // Rebit: was a static in the function below, kept by states
++static UINT8 rebit_d_nmk16_coin_count_frac_2277[2]; BURN_EXTRA_STATE_STATIC(rebit_d_nmk16_coin_count_frac_2277) // Rebit: was a static in the function below, kept by states
+ static void mcu_run(UINT8 dsw_setting)
+ {
+-	static UINT8 input_pressed;
+-	static UINT16 coin_input;
+ 	UINT8 dsw[2];
+-	static UINT8 start_helper = 0;
+-	static UINT8 coin_count[2],coin_count_frac[2];
+ 	static UINT8 i;
+ 
+ 	UINT16 *nmk16_mainram = (UINT16*)Drv68KRAM;
+ 
+-	if(start_helper & 1 && BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0x9000/2]) & 0x0200) // start 1
++	if(rebit_d_nmk16_start_helper_2276 & 1 && BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0x9000/2]) & 0x0200) // start 1
+ 	{
+ 		nmk16_mainram[0xef00/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef00/2]) - 1);
+-		start_helper = start_helper & 2;
++		rebit_d_nmk16_start_helper_2276 = rebit_d_nmk16_start_helper_2276 & 2;
+ 	}
+-	if(start_helper & 2 && BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0x9000/2]) & 0x0100) // start 2
++	if(rebit_d_nmk16_start_helper_2276 & 2 && BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0x9000/2]) & 0x0100) // start 2
+ 	{
+ 		nmk16_mainram[0xef00/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef00/2]) - 1);
+-		start_helper = start_helper & 1;
++		rebit_d_nmk16_start_helper_2276 = rebit_d_nmk16_start_helper_2276 & 1;
+ 	}
+ 
+ 	if(dsw_setting) // Thunder Dragon
+@@ -2299,13 +2300,13 @@ static void mcu_run(UINT8 dsw_setting)
+ 			switch(dsw[i] & 7)
+ 			{
+ 				case 0: nmk16_mainram[0x9000/2]|=BURN_ENDIAN_SWAP_INT16(0x4000); break; // free play
+-				case 1: coin_count_frac[i] = 1; coin_count[i] = 4; break;
+-				case 2: coin_count_frac[i] = 1; coin_count[i] = 3; break;
+-				case 3: coin_count_frac[i] = 1; coin_count[i] = 2; break;
+-				case 4: coin_count_frac[i] = 4; coin_count[i] = 1; break;
+-				case 5: coin_count_frac[i] = 3; coin_count[i] = 1; break;
+-				case 6: coin_count_frac[i] = 2; coin_count[i] = 1; break;
+-				case 7: coin_count_frac[i] = 1; coin_count[i] = 1; break;
++				case 1: rebit_d_nmk16_coin_count_frac_2277[i] = 1; rebit_d_nmk16_coin_count_2277[i] = 4; break;
++				case 2: rebit_d_nmk16_coin_count_frac_2277[i] = 1; rebit_d_nmk16_coin_count_2277[i] = 3; break;
++				case 3: rebit_d_nmk16_coin_count_frac_2277[i] = 1; rebit_d_nmk16_coin_count_2277[i] = 2; break;
++				case 4: rebit_d_nmk16_coin_count_frac_2277[i] = 4; rebit_d_nmk16_coin_count_2277[i] = 1; break;
++				case 5: rebit_d_nmk16_coin_count_frac_2277[i] = 3; rebit_d_nmk16_coin_count_2277[i] = 1; break;
++				case 6: rebit_d_nmk16_coin_count_frac_2277[i] = 2; rebit_d_nmk16_coin_count_2277[i] = 1; break;
++				case 7: rebit_d_nmk16_coin_count_frac_2277[i] = 1; rebit_d_nmk16_coin_count_2277[i] = 1; break;
+ 			}
+ 		}
+ 	}
+@@ -2318,92 +2319,92 @@ static void mcu_run(UINT8 dsw_setting)
+ 			switch(dsw[i] & 7)
+ 			{
+ 				case 0: nmk16_mainram[0x9000/2]|=BURN_ENDIAN_SWAP_INT16(0x4000); break; // free play
+-				case 1: coin_count_frac[i] = 4; coin_count[i] = 1; break;
+-				case 2: coin_count_frac[i] = 3; coin_count[i] = 1; break;
+-				case 3: coin_count_frac[i] = 2; coin_count[i] = 1; break;
+-				case 4: coin_count_frac[i] = 1; coin_count[i] = 4; break;
+-				case 5: coin_count_frac[i] = 1; coin_count[i] = 3; break;
+-				case 6: coin_count_frac[i] = 1; coin_count[i] = 2; break;
+-				case 7: coin_count_frac[i] = 1; coin_count[i] = 1; break;
++				case 1: rebit_d_nmk16_coin_count_frac_2277[i] = 4; rebit_d_nmk16_coin_count_2277[i] = 1; break;
++				case 2: rebit_d_nmk16_coin_count_frac_2277[i] = 3; rebit_d_nmk16_coin_count_2277[i] = 1; break;
++				case 3: rebit_d_nmk16_coin_count_frac_2277[i] = 2; rebit_d_nmk16_coin_count_2277[i] = 1; break;
++				case 4: rebit_d_nmk16_coin_count_frac_2277[i] = 1; rebit_d_nmk16_coin_count_2277[i] = 4; break;
++				case 5: rebit_d_nmk16_coin_count_frac_2277[i] = 1; rebit_d_nmk16_coin_count_2277[i] = 3; break;
++				case 6: rebit_d_nmk16_coin_count_frac_2277[i] = 1; rebit_d_nmk16_coin_count_2277[i] = 2; break;
++				case 7: rebit_d_nmk16_coin_count_frac_2277[i] = 1; rebit_d_nmk16_coin_count_2277[i] = 1; break;
+ 			}
+ 		}
+ 	}
+ 
+ 	// read the coin port
+-	coin_input = (~(DrvInputs[0]));
++	rebit_d_nmk16_coin_input_2274 = (~(DrvInputs[0]));
+ 
+-	if(coin_input & 0x01) // coin 1
++	if(rebit_d_nmk16_coin_input_2274 & 0x01) // coin 1
+ 	{
+-		if((input_pressed & 0x01) == 0)
++		if((rebit_d_nmk16_input_pressed_2273 & 0x01) == 0)
+ 		{
+-			if(coin_count_frac[0] != 1)
++			if(rebit_d_nmk16_coin_count_frac_2277[0] != 1)
+ 			{
+-				nmk16_mainram[0xef02/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef02/2]) + coin_count[0]);
+-				if(coin_count_frac[0] == BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef02/2]))
++				nmk16_mainram[0xef02/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef02/2]) + rebit_d_nmk16_coin_count_2277[0]);
++				if(rebit_d_nmk16_coin_count_frac_2277[0] == BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef02/2]))
+ 				{
+-					nmk16_mainram[0xef00/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef00/2]) + coin_count[0]);
++					nmk16_mainram[0xef00/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef00/2]) + rebit_d_nmk16_coin_count_2277[0]);
+ 					nmk16_mainram[0xef02/2] = 0;
+ 				}
+ 			}
+ 			else
+-				nmk16_mainram[0xef00/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef00/2]) + coin_count[0]);
++				nmk16_mainram[0xef00/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef00/2]) + rebit_d_nmk16_coin_count_2277[0]);
+ 		}
+-		input_pressed = (input_pressed & 0xfe) | 1;
++		rebit_d_nmk16_input_pressed_2273 = (rebit_d_nmk16_input_pressed_2273 & 0xfe) | 1;
+ 	}
+ 	else
+-		input_pressed = (input_pressed & 0xfe);
++		rebit_d_nmk16_input_pressed_2273 = (rebit_d_nmk16_input_pressed_2273 & 0xfe);
+ 
+-	if(coin_input & 0x02) // coin 2
++	if(rebit_d_nmk16_coin_input_2274 & 0x02) // coin 2
+ 	{
+-		if((input_pressed & 0x02) == 0)
++		if((rebit_d_nmk16_input_pressed_2273 & 0x02) == 0)
+ 		{
+-			if(coin_count_frac[1] != 1)
++			if(rebit_d_nmk16_coin_count_frac_2277[1] != 1)
+ 			{
+-				nmk16_mainram[0xef02/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef02/2]) + coin_count[1]);
+-				if(coin_count_frac[1] == BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef02/2]))
++				nmk16_mainram[0xef02/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef02/2]) + rebit_d_nmk16_coin_count_2277[1]);
++				if(rebit_d_nmk16_coin_count_frac_2277[1] == BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef02/2]))
+ 				{
+-					nmk16_mainram[0xef00/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef00/2]) + coin_count[1]);
++					nmk16_mainram[0xef00/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef00/2]) + rebit_d_nmk16_coin_count_2277[1]);
+ 					nmk16_mainram[0xef02/2] = 0;
+ 				}
+ 			}
+ 			else
+-				nmk16_mainram[0xef00/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef00/2]) + coin_count[1]);
++				nmk16_mainram[0xef00/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef00/2]) + rebit_d_nmk16_coin_count_2277[1]);
+ 		}
+-		input_pressed = (input_pressed & 0xfd) | 2;
++		rebit_d_nmk16_input_pressed_2273 = (rebit_d_nmk16_input_pressed_2273 & 0xfd) | 2;
+ 	}
+ 	else
+-		input_pressed = (input_pressed & 0xfd);
++		rebit_d_nmk16_input_pressed_2273 = (rebit_d_nmk16_input_pressed_2273 & 0xfd);
+ 
+-	if(coin_input & 0x04) // service 1
++	if(rebit_d_nmk16_coin_input_2274 & 0x04) // service 1
+ 	{
+-		if((input_pressed & 0x04) == 0)
++		if((rebit_d_nmk16_input_pressed_2273 & 0x04) == 0)
+ 			nmk16_mainram[0xef00/2] = BURN_ENDIAN_SWAP_INT16(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0xef00/2]) + 1);
+-		input_pressed = (input_pressed & 0xfb) | 4;
++		rebit_d_nmk16_input_pressed_2273 = (rebit_d_nmk16_input_pressed_2273 & 0xfb) | 4;
+ 	}
+ 	else
+-		input_pressed = (input_pressed & 0xfb);
++		rebit_d_nmk16_input_pressed_2273 = (rebit_d_nmk16_input_pressed_2273 & 0xfb);
+ 
+ 	if(nmk16_mainram[0xef00/2] > 0 && BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0x9000/2]) & 0x8000) //enable start button
+ 	{
+-		if(coin_input & 0x08) // start 1
++		if(rebit_d_nmk16_coin_input_2274 & 0x08) // start 1
+ 		{
+-			if((input_pressed & 0x08) == 0 && (!(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0x9000/2]) & 0x0200))) // start 1
+-				start_helper = 1;
++			if((rebit_d_nmk16_input_pressed_2273 & 0x08) == 0 && (!(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0x9000/2]) & 0x0200))) // start 1
++				rebit_d_nmk16_start_helper_2276 = 1;
+ 
+-			input_pressed = (input_pressed & 0xf7) | 8;
++			rebit_d_nmk16_input_pressed_2273 = (rebit_d_nmk16_input_pressed_2273 & 0xf7) | 8;
+ 		}
+ 		else
+-			input_pressed = (input_pressed & 0xf7);
++			rebit_d_nmk16_input_pressed_2273 = (rebit_d_nmk16_input_pressed_2273 & 0xf7);
+ 
+-		if(coin_input & 0x10) // start 2
++		if(rebit_d_nmk16_coin_input_2274 & 0x10) // start 2
+ 		{
+-			if((input_pressed & 0x10) == 0 && (!(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0x9000/2]) & 0x0100))) // start 2
+-				start_helper = (BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0x9000/2]) == 0x8000) ? (3) : (2);
++			if((rebit_d_nmk16_input_pressed_2273 & 0x10) == 0 && (!(BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0x9000/2]) & 0x0100))) // start 2
++				rebit_d_nmk16_start_helper_2276 = (BURN_ENDIAN_SWAP_INT16(nmk16_mainram[0x9000/2]) == 0x8000) ? (3) : (2);
+ 
+-			input_pressed = (input_pressed & 0xef) | 0x10;
++			rebit_d_nmk16_input_pressed_2273 = (rebit_d_nmk16_input_pressed_2273 & 0xef) | 0x10;
+ 		}
+ 		else
+-			input_pressed = (input_pressed & 0xef);
++			rebit_d_nmk16_input_pressed_2273 = (rebit_d_nmk16_input_pressed_2273 & 0xef);
+ 	}
+ }
+ 
+diff --git a/src/burn/drv/pst90s/d_onetwo.cpp b/src/burn/drv/pst90s/d_onetwo.cpp
+index ee3e5fd..aed1f00 100644
+--- a/src/burn/drv/pst90s/d_onetwo.cpp
++++ b/src/burn/drv/pst90s/d_onetwo.cpp
+@@ -481,6 +481,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 	
+ 	if (pnMin != NULL) {
+diff --git a/src/burn/drv/pst90s/d_seta.cpp b/src/burn/drv/pst90s/d_seta.cpp
+index aca891c..5f658df 100644
+--- a/src/burn/drv/pst90s/d_seta.cpp
++++ b/src/burn/drv/pst90s/d_seta.cpp
+@@ -5007,17 +5007,18 @@ static INT32 zombraid_gun_read()
+ 	return (DrvAnalogInput[gun_input_src] >> gun_input_bit) & 1;
+ }
+ 
++static INT32 rebit_d_seta_bit_count_5012 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_seta_bit_count_5012) // Rebit: was a static in the function below, kept by states
++static INT32 rebit_d_seta_old_clock_5012 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_seta_old_clock_5012) // Rebit: was a static in the function below, kept by states
+ static void zombraid_gun_write(INT32 data)
+ {
+-	static INT32 bit_count = 0, old_clock = 0;
+ 
+-	if(data&4) { bit_count = 0; return; } // Reset
++	if(data&4) { rebit_d_seta_bit_count_5012 = 0; return; } // Reset
+ 
+-	if((data&1) == old_clock) return; // No change
++	if((data&1) == rebit_d_seta_old_clock_5012) return; // No change
+ 
+-	if (old_clock == 0) // Rising edge
++	if (rebit_d_seta_old_clock_5012 == 0) // Rising edge
+ 	{
+-		switch (bit_count)
++		switch (rebit_d_seta_bit_count_5012)
+ 		{
+ 			case 0:
+ 			case 1: // Starting sequence 2,3,2,3. Other inputs?
+@@ -5034,14 +5035,14 @@ static void zombraid_gun_write(INT32 data)
+ 			default:
+ 			//	"Player1_Gun_Recoil", (data & 0x10)>>4
+ 			//	"Player2_Gun_Recoil", (data & 0x08)>>3
+-				gun_input_bit = bit_count - 4;
++				gun_input_bit = rebit_d_seta_bit_count_5012 - 4;
+ 				gun_input_bit = 8 - gun_input_bit; // Reverse order
+ 				break;
+ 		}
+-		bit_count++;
++		rebit_d_seta_bit_count_5012++;
+ 	}
+ 
+-	old_clock = data & 1;
++	rebit_d_seta_old_clock_5012 = data & 1;
+ }
+ 
+ static void __fastcall zombraid_gun_write_word(UINT32 address, UINT16 data)
+@@ -5255,6 +5256,7 @@ static UINT16 __fastcall usclssic_read_word(UINT32 address)
+ 	return 0;
+ }
+ 
++static UINT8 rebit_d_seta_lastplayer_5362[2][2] = { { 0, 0 }, { 0, 0 } }; BURN_EXTRA_STATE_STATIC(rebit_d_seta_lastplayer_5362) // Rebit: was a static in the function below, kept by states
+ static UINT8 __fastcall usclssic_read_byte(UINT32 address)
+ {
+ 	switch (address)
+@@ -5359,7 +5361,6 @@ static UINT8 Joy2Rotate(UINT8 *joy) { // ugly code, but the effect is awesome. -
+ static int dialRotation(INT32 playernum) {
+ 	// p1 = 0, p2 = 1
+ 	UINT8 player[2] = { 0, 0 };
+-	static UINT8 lastplayer[2][2] = { { 0, 0 }, { 0, 0 } };
+ 
+ 	if ((playernum != 0) && (playernum != 1)) {
+ 		bprintf(PRINT_NORMAL, _T("Strange Rotation address => %06X\n"), playernum);
+@@ -5372,22 +5373,22 @@ static int dialRotation(INT32 playernum) {
+ 		player[0] = DrvFakeInput[2]; player[1] = DrvFakeInput[3];
+ 	}
+ 
+-	if (player[0] && (player[0] != lastplayer[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++	if (player[0] && (player[0] != rebit_d_seta_lastplayer_5362[playernum][0] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+ 		RotateLeft(&nRotate[playernum]);
+ 		bprintf(PRINT_NORMAL, _T("Player %d Rotate Left => %06X\n"), playernum+1, nRotate[playernum]);
+ 		nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+ 	}
+ 
+-	if (player[1] && (player[1] != lastplayer[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
++	if (player[1] && (player[1] != rebit_d_seta_lastplayer_5362[playernum][1] || (RotationTimer() > nRotateTime[playernum]+0xf))) {
+ 		RotateRight(&nRotate[playernum]);
+ 		bprintf(PRINT_NORMAL, _T("Player %d Rotate Right => %06X\n"), playernum+1, nRotate[playernum]);
+ 		nRotateTime[playernum] = RotationTimer();
+ 		nRotateTarget[playernum] = -1;
+ 	}
+ 
+-	lastplayer[playernum][0] = player[0];
+-	lastplayer[playernum][1] = player[1];
++	rebit_d_seta_lastplayer_5362[playernum][0] = player[0];
++	rebit_d_seta_lastplayer_5362[playernum][1] = player[1];
+ 
+ 	return (nRotate[playernum]);
+ }
+diff --git a/src/burn/drv/pst90s/d_ssv.cpp b/src/burn/drv/pst90s/d_ssv.cpp
+index 6fa4269..0c33842 100644
+--- a/src/burn/drv/pst90s/d_ssv.cpp
++++ b/src/burn/drv/pst90s/d_ssv.cpp
+@@ -3980,6 +3980,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+@@ -4033,6 +4034,7 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 
+ static INT32 eaglshtScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+diff --git a/src/burn/drv/pst90s/d_tetrisp2.cpp b/src/burn/drv/pst90s/d_tetrisp2.cpp
+index 2ebb90b..f3dd7b7 100644
+--- a/src/burn/drv/pst90s/d_tetrisp2.cpp
++++ b/src/burn/drv/pst90s/d_tetrisp2.cpp
+@@ -1301,6 +1301,7 @@ static INT32 RocknFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 	
+ 	if (pnMin != NULL) {			// Return minimum compatible version
+diff --git a/src/burn/drv/sega/d_segag80r.cpp b/src/burn/drv/sega/d_segag80r.cpp
+index 73f11cd..1935825 100644
+--- a/src/burn/drv/sega/d_segag80r.cpp
++++ b/src/burn/drv/sega/d_segag80r.cpp
+@@ -1375,6 +1375,7 @@ static INT32 MonsterbDraw()
+ 	return 0;
+ }
+ 
++static UINT8 rebit_d_segag80r_lastS_1387 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_segag80r_lastS_1387) // Rebit: was a static in the function below, kept by states
+ static INT32 DrvFrame()
+ {
+ 	if (DrvReset) {
+@@ -1384,7 +1385,6 @@ static INT32 DrvFrame()
+ 	ZetNewFrame();
+ 
+ 	{
+-		static UINT8 lastS = 0;
+ 		DrvInputs[0] = 0xff;
+ 		DrvInputs[1] = 0xff;
+ 		DrvInputs[2] = DrvDips[0];
+@@ -1405,10 +1405,10 @@ static INT32 DrvFrame()
+ 			hold_start.checklow(1, DrvInputs[1], 1 << 5, 50);
+ 		}
+ 
+-		if (lastS == 0 && DrvJoyS[0]) {
++		if (rebit_d_segag80r_lastS_1387 == 0 && DrvJoyS[0]) {
+ 			ZetNmi(0);
+ 		}
+-		lastS = DrvJoyS[0];
++		rebit_d_segag80r_lastS_1387 = DrvJoyS[0];
+ 	}
+ 
+ 	INT32 nInterleave = 262/2;
+diff --git a/src/burn/drv/sega/d_segag80v.cpp b/src/burn/drv/sega/d_segag80v.cpp
+index 14d33a2..f59a012 100644
+--- a/src/burn/drv/sega/d_segag80v.cpp
++++ b/src/burn/drv/sega/d_segag80v.cpp
+@@ -1281,6 +1281,9 @@ static INT32 DrvDraw()
+ 	return 0;
+ }
+ 
++static UINT8 rebit_d_segag80v_last_1302 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_segag80v_last_1302) // Rebit: was a static in the function below, kept by states
++static UINT8 rebit_d_segag80v_last_1307[2] = { 0, 0 }; BURN_EXTRA_STATE_STATIC(rebit_d_segag80v_last_1307) // Rebit: was a static in the function below, kept by states
++static UINT8 rebit_d_segag80v_OldDiag_1334 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_segag80v_OldDiag_1334) // Rebit: was a static in the function below, kept by states
+ static INT32 DrvFrame()
+ {
+ 	if (DrvReset) {
+@@ -1299,17 +1302,15 @@ static INT32 DrvFrame()
+ 		DrvInputs[5] = 0;  // elim4 fake coins input
+ 
+ 		if (dialmode == -1) { // eliminator 4, hold coin for 1 frame
+-			static UINT8 last = 0;
+ 			UINT8 coins = (DrvJoy5[0] | DrvJoy5[1] | DrvJoy5[2] | DrvJoy5[3]);
+-			DrvJoy1[0] = (last == 0 && coins);
+-			last = coins;
++			DrvJoy1[0] = (rebit_d_segag80v_last_1302 == 0 && coins);
++			rebit_d_segag80v_last_1302 = coins;
+ 		} else { // others, hold for 1 frame
+-			static UINT8 last[2] = { 0, 0 };
+ 			UINT8 coin[2] = { DrvJoy5[0], DrvJoy5[4] };
+-			DrvJoy1[0] = (last[0] == 0 && coin[0]);
+-			DrvJoy1[4] = (last[1] == 0 && coin[1]);
+-			last[0] = coin[0];
+-			last[1] = coin[1];
++			DrvJoy1[0] = (rebit_d_segag80v_last_1307[0] == 0 && coin[0]);
++			DrvJoy1[4] = (rebit_d_segag80v_last_1307[1] == 0 && coin[1]);
++			rebit_d_segag80v_last_1307[0] = coin[0];
++			rebit_d_segag80v_last_1307[1] = coin[1];
+ 		}
+ 
+ 		if (dialmode == 1) { // zektor, tacscan, startrek
+@@ -1331,13 +1332,12 @@ static INT32 DrvFrame()
+ 		}
+ 
+ 		{ // Service Mode (Diagnostics) NMI
+-			static UINT8 OldDiag = 0;
+-			if (DrvJoy6[0] == 0 && OldDiag == 1) {
++			if (DrvJoy6[0] == 0 && rebit_d_segag80v_OldDiag_1334 == 1) {
+ 				ZetOpen(0);
+ 				ZetNmi();
+ 				ZetClose();
+ 			}
+-			OldDiag = DrvJoy6[0];
++			rebit_d_segag80v_OldDiag_1334 = DrvJoy6[0];
+ 		}
+ 	}
+ 
+diff --git a/src/burn/drv/sega/d_sys16a.cpp b/src/burn/drv/sega/d_sys16a.cpp
+index e4f2d64..ffedd47 100644
+--- a/src/burn/drv/sega/d_sys16a.cpp
++++ b/src/burn/drv/sega/d_sys16a.cpp
+@@ -2915,6 +2915,8 @@ static void MjleagueMakeAnalogInputs()
+ 	MjleagueBat2 = ProcessAnalog(System16AnalogPort1, 1, INPUT_DEADZONE | INPUT_LINEAR, 0x00, 0x80);
+ }
+ 
++static UINT8 rebit_d_sys16a_last_buttons1_2948 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_sys16a_last_buttons1_2948) // Rebit: was a static in the function below, kept by states
++static UINT8 rebit_d_sys16a_last_buttons2_2949 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_sys16a_last_buttons2_2949) // Rebit: was a static in the function below, kept by states
+ static UINT8 __fastcall MjleagueReadByte(UINT32 a)
+ {
+ 	switch (a) {
+@@ -2945,30 +2947,28 @@ static UINT8 __fastcall MjleagueReadByte(UINT32 a)
+ 			if (System16VideoControl & 4) {
+ 				return (MjleagueBat1 >> 4) | (MjleagueBat2 & 0xf0);
+ 			} else {
+-				static UINT8 last_buttons1 = 0;
+-				static UINT8 last_buttons2 = 0;
+ 				UINT8 buttons1 = 0xff - System16Input[1];
+ 				UINT8 buttons2 = 0xff - System16Input[2];
+ 
+ 				if (!(buttons1 & 0x01))
+-					last_buttons1 = 0;
++					rebit_d_sys16a_last_buttons1_2948 = 0;
+ 				else if (!(buttons1 & 0x02))
+-					last_buttons1 = 1;
++					rebit_d_sys16a_last_buttons1_2948 = 1;
+ 				else if (!(buttons1 & 0x04))
+-					last_buttons1 = 2;
++					rebit_d_sys16a_last_buttons1_2948 = 2;
+ 				else if (!(buttons1 & 0x08))
+-					last_buttons1 = 3;
++					rebit_d_sys16a_last_buttons1_2948 = 3;
+ 
+ 				if (!(buttons2 & 0x01))
+-					last_buttons2 = 0;
++					rebit_d_sys16a_last_buttons2_2949 = 0;
+ 				else if (!(buttons2 & 0x02))
+-					last_buttons2 = 1;
++					rebit_d_sys16a_last_buttons2_2949 = 1;
+ 				else if (!(buttons2 & 0x04))
+-					last_buttons2 = 2;
++					rebit_d_sys16a_last_buttons2_2949 = 2;
+ 				else if (!(buttons2 & 0x08))
+-					last_buttons2 = 3;
++					rebit_d_sys16a_last_buttons2_2949 = 3;
+ 
+-				return last_buttons1 | (last_buttons2 << 4);
++				return rebit_d_sys16a_last_buttons1_2948 | (rebit_d_sys16a_last_buttons2_2949 << 4);
+ 			}
+ 		}
+ 
+diff --git a/src/burn/drv/sega/d_ybrd.cpp b/src/burn/drv/sega/d_ybrd.cpp
+index e94d101..06db231 100644
+--- a/src/burn/drv/sega/d_ybrd.cpp
++++ b/src/burn/drv/sega/d_ybrd.cpp
+@@ -2095,13 +2095,13 @@ static void YBoardSoundAddCommand(UINT8 cmd)
+ 	}
+ }
+ 
++static UINT8 rebit_d_ybrd_prev_cmd_2104 = 0; BURN_EXTRA_STATE_STATIC(rebit_d_ybrd_prev_cmd_2104) // Rebit: was a static in the function below, kept by states
+ static UINT8 YBoardSoundCommand(UINT8 cmd)
+ {
+ 	UINT8 played = cmd;
+ 
+ 	// Enable Female Voices - Power Drift only, dip switch dependent
+ 	if (strncmp(BurnDrvGetTextA(DRV_NAME), "pdrift", 6) == 0 && (System16Dip[2] & 0x08)) {
+-		static UINT8 prev_cmd = 0;
+ 		if (cmd < 0x40) return cmd; // Engine sounds, pass through
+ 		if (cmd == 0x80) return cmd; // Not a sound but interferes with analysis, pass through
+ 
+@@ -2113,10 +2113,10 @@ static UINT8 YBoardSoundCommand(UINT8 cmd)
+ 
+ 			// The game never sends "oh!" (0xbc) for a female driver; for a male driver it often
+ 			// comes with sound effects 0x89+0x87. So add the female equivalent to that case.
+-			if ((prev_cmd == 0x89 && cmd == 0x87) ||
+-				(prev_cmd == 0x87 && cmd == 0x89)) YBoardSoundAddCommand(0xaf);
++			if ((rebit_d_ybrd_prev_cmd_2104 == 0x89 && cmd == 0x87) ||
++				(rebit_d_ybrd_prev_cmd_2104 == 0x87 && cmd == 0x89)) YBoardSoundAddCommand(0xaf);
+ 		}
+-		prev_cmd = cmd;
++		rebit_d_ybrd_prev_cmd_2104 = cmd;
+ 	}
+ 
+ 	return played;
+diff --git a/src/burn/drv/sega/fd1094.cpp b/src/burn/drv/sega/fd1094.cpp
+index 6ba1d07..8a56e83 100644
+--- a/src/burn/drv/sega/fd1094.cpp
++++ b/src/burn/drv/sega/fd1094.cpp
+@@ -446,36 +446,37 @@ INT32 fd1094_decode(INT32 address,INT32 val,UINT8 *key,INT32 vector_fetch)
+ 	return decode(address,BURN_ENDIAN_SWAP_INT16(val),key,global_key1,global_key2,global_key3,vector_fetch);
+ }
+ 
++static INT32 rebit_fd1094_selected_state_451; BURN_EXTRA_STATE_STATIC(rebit_fd1094_selected_state_451) // Rebit: was a static in the function below, kept by states
++static INT32 rebit_fd1094_irq_mode_451; BURN_EXTRA_STATE_STATIC(rebit_fd1094_irq_mode_451) // Rebit: was a static in the function below, kept by states
+ INT32 fd1094_set_state(UINT8 *key,INT32 state)
+ {
+-	static INT32 selected_state,irq_mode;
+ 
+ 	if (!key) return 0;
+ 
+ 	switch (state & 0x300)
+ 	{
+ 		case 0x0000:				// 0x00xx: select state xx
+-			selected_state = state & 0xff;
++			rebit_fd1094_selected_state_451 = state & 0xff;
+ 			break;
+ 
+ 		case FD1094_STATE_RESET:	// 0x01xx: select state xx and exit irq mode
+-			selected_state = state & 0xff;
+-			irq_mode = 0;
++			rebit_fd1094_selected_state_451 = state & 0xff;
++			rebit_fd1094_irq_mode_451 = 0;
+ 			break;
+ 
+ 		case FD1094_STATE_IRQ:		// 0x02xx: enter irq mode
+-			irq_mode = 1;
++			rebit_fd1094_irq_mode_451 = 1;
+ 			break;
+ 
+ 		case FD1094_STATE_RTE:		// 0x03xx: exit irq mode
+-			irq_mode = 0;
++			rebit_fd1094_irq_mode_451 = 0;
+ 			break;
+ 	}
+ 
+-	if (irq_mode)
++	if (rebit_fd1094_irq_mode_451)
+ 		state = key[0];
+ 	else
+-		state = selected_state;
++		state = rebit_fd1094_selected_state_451;
+ 
+ 	global_key1 = key[1];
+ 	global_key2 = key[2];
+diff --git a/src/burn/drv/taito/d_bublbobl.cpp b/src/burn/drv/taito/d_bublbobl.cpp
+index 6b267ff..2d451a6 100644
+--- a/src/burn/drv/taito/d_bublbobl.cpp
++++ b/src/burn/drv/taito/d_bublbobl.cpp
+@@ -3069,6 +3069,9 @@ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ 		SCAN_VAR(DrvSoundNmiEnable);
+ 		SCAN_VAR(DrvSoundNmiPending);
+ 		SCAN_VAR(DrvSoundLatch);
++		// Rebit: the sound CPU reads both, so states keep them (appended, older states still load)
++		BurnExtraStateAdd(&DrvSoundStatusPending, sizeof(DrvSoundStatusPending), "DrvSoundStatusPending");
++		BurnExtraStateAdd(&DrvSoundLatchPending, sizeof(DrvSoundLatchPending), "DrvSoundLatchPending");
+ 		SCAN_VAR(ddr1);
+ 		SCAN_VAR(ddr2);
+ 		SCAN_VAR(ddr3);
+diff --git a/src/burn/drv/taito/d_retofinv.cpp b/src/burn/drv/taito/d_retofinv.cpp
+index 25daea6..c8be03f 100644
+--- a/src/burn/drv/taito/d_retofinv.cpp
++++ b/src/burn/drv/taito/d_retofinv.cpp
+@@ -851,6 +851,7 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction,INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/drv/taito/d_taitof3.cpp b/src/burn/drv/taito/d_taitof3.cpp
+index 324385d..7ba2473 100644
+--- a/src/burn/drv/taito/d_taitof3.cpp
++++ b/src/burn/drv/taito/d_taitof3.cpp
+@@ -1484,6 +1484,8 @@ static INT32 DrvFrame()
+ 
+ static INT32 DrvScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&previous_coin, sizeof(previous_coin), "previous_coin"); // Rebit: kept by states (rollback)
++	BurnExtraStateAdd(&watchdog, sizeof(watchdog), "watchdog"); // Rebit: kept by states (rollback)
+ 	struct BurnArea ba;
+ 
+ 	if (pnMin) {
+diff --git a/src/burn/snd/burn_y8950.cpp b/src/burn/snd/burn_y8950.cpp
+index 02eaa91..48d3518 100644
+--- a/src/burn/snd/burn_y8950.cpp
++++ b/src/burn/snd/burn_y8950.cpp
+@@ -354,6 +354,8 @@ void BurnY8950SetRoute(INT32 nChip, INT32 nIndex, double nVolume, INT32 nRouteDi
+ 
+ void BurnY8950Scan(INT32 nAction, INT32* pnMin)
+ {
++	BurnExtraStateAdd(&nY8950Position, sizeof(nY8950Position), "BurnY8950 nY8950Position");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "BurnY8950 nFractionalPosition");
+ 	#if defined FBNEO_DEBUG
+ 	if (!DebugSnd_Y8950Initted) bprintf(PRINT_ERROR, _T("BurnY8950Scan called without init\n"));
+ #endif
+diff --git a/src/burn/snd/burn_ym2203.cpp b/src/burn/snd/burn_ym2203.cpp
+index 38f0d7c..bc99d0b 100644
+--- a/src/burn/snd/burn_ym2203.cpp
++++ b/src/burn/snd/burn_ym2203.cpp
+@@ -749,6 +749,9 @@ void BurnYM2203SetRightVolume(INT32 nChip, INT32 nIndex, double nRightVolume)
+ 
+ void BurnYM2203Scan(INT32 nAction, INT32* pnMin)
+ {
++	BurnExtraStateAdd(&nYM2203Position, sizeof(nYM2203Position), "BurnYM2203 nYM2203Position");
++	BurnExtraStateAdd(&nAY8910Position, sizeof(nAY8910Position), "BurnYM2203 nAY8910Position");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "BurnYM2203 nFractionalPosition");
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_YM2203Initted) bprintf(PRINT_ERROR, _T("BurnYM2203Scan called without init\n"));
+ #endif
+diff --git a/src/burn/snd/burn_ym2413.cpp b/src/burn/snd/burn_ym2413.cpp
+index cfa6beb..79f5976 100644
+--- a/src/burn/snd/burn_ym2413.cpp
++++ b/src/burn/snd/burn_ym2413.cpp
+@@ -171,6 +171,8 @@ void BurnYM2413SetRoute(INT32 nIndex, double nVolume, INT32 nRouteDir)
+ 
+ void BurnYM2413Scan(INT32 nAction, INT32 *)
+ {
++	BurnExtraStateAdd(&nBurnPosition, sizeof(nBurnPosition), "BurnYM2413 nBurnPosition");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "BurnYM2413 nFractionalPosition");
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_YM2413Initted) bprintf(PRINT_ERROR, _T("BurnYM2413Scan called without init\n"));
+ #endif
+diff --git a/src/burn/snd/burn_ym2608.cpp b/src/burn/snd/burn_ym2608.cpp
+index caf2415..944da8a 100644
+--- a/src/burn/snd/burn_ym2608.cpp
++++ b/src/burn/snd/burn_ym2608.cpp
+@@ -405,6 +405,9 @@ void BurnYM2608SetRoute(INT32 nIndex, double nVolume, INT32 nRouteDir)
+ 
+ void BurnYM2608Scan(INT32 nAction, INT32* pnMin)
+ {
++	BurnExtraStateAdd(&nYM2608Position, sizeof(nYM2608Position), "BurnYM2608 nYM2608Position");
++	BurnExtraStateAdd(&nAY8910Position, sizeof(nAY8910Position), "BurnYM2608 nAY8910Position");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "BurnYM2608 nFractionalPosition");
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_YM2608Initted) bprintf(PRINT_ERROR, _T("BurnYM2608Scan called without init\n"));
+ #endif
+diff --git a/src/burn/snd/burn_ym2610.cpp b/src/burn/snd/burn_ym2610.cpp
+index 7966a5d..6c1b59c 100644
+--- a/src/burn/snd/burn_ym2610.cpp
++++ b/src/burn/snd/burn_ym2610.cpp
+@@ -509,9 +509,18 @@ void BurnYM2610Scan(INT32 nAction, INT32* pnMin)
+ 		SCAN_VAR(nFractionalPosition);
+ 		if (pBuffer) {
+ 			char szCarry[] = "YM2610 carry";
++			// Rebit: rollback states (slots, the state hash peers compare) hold zeros here and a load keeps the
++			// current samples: they are output only, and a console that loaded a state renders a slightly
++			// different tail than one that did not, so peers' hashes disagreed while the emulation stayed identical
++			static INT16 nRollbackCarry[64];
+ 			for (INT32 c = 0; c < 5; c++) {
+ 				// past the carried samples: rendered again next frame
+ 				INT32 used = 4 + (c < 2 ? nYM2610Position : nAY8910Position);
++				if (nAction & ACB_NET_OPT) {
++					memset(nRollbackCarry, 0, sizeof(nRollbackCarry));
++					ScanVar(nRollbackCarry, 64 * sizeof(INT16), szCarry);
++					continue;
++				}
+ 				if (used < 64) memset(pBuffer + c * 4096 + (used < 0 ? 0 : used), 0, (64 - (used < 0 ? 0 : used)) * sizeof(INT16));
+ 				ScanVar(pBuffer + c * 4096, 64 * sizeof(INT16), szCarry);
+ 			}
+diff --git a/src/burn/snd/burn_ym2612.cpp b/src/burn/snd/burn_ym2612.cpp
+index 3f96f41..0782915 100644
+--- a/src/burn/snd/burn_ym2612.cpp
++++ b/src/burn/snd/burn_ym2612.cpp
+@@ -381,6 +381,8 @@ void BurnYM2612SetRoute(INT32 nChip, INT32 nIndex, double nVolume, INT32 nRouteD
+ 
+ void BurnYM2612Scan(INT32 nAction, INT32* pnMin)
+ {
++	BurnExtraStateAdd(&nYM2612Position, sizeof(nYM2612Position), "BurnYM2612 nYM2612Position");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "BurnYM2612 nFractionalPosition");
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_YM2612Initted) bprintf(PRINT_ERROR, _T("BurnYM2612Scan called without init\n"));
+ #endif
+diff --git a/src/burn/snd/burn_ym3526.cpp b/src/burn/snd/burn_ym3526.cpp
+index c794a70..5c767ac 100644
+--- a/src/burn/snd/burn_ym3526.cpp
++++ b/src/burn/snd/burn_ym3526.cpp
+@@ -285,6 +285,8 @@ void BurnYM3526SetRoute(INT32 nIndex, double nVolume, INT32 nRouteDir)
+ 
+ void BurnYM3526Scan(INT32 nAction, INT32* pnMin)
+ {
++	BurnExtraStateAdd(&nYM3526Position, sizeof(nYM3526Position), "BurnYM3526 nYM3526Position");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "BurnYM3526 nFractionalPosition");
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_YM3526Initted) bprintf(PRINT_ERROR, _T("BurnYM3526Scan called without init\n"));
+ #endif
+diff --git a/src/burn/snd/burn_ym3812.cpp b/src/burn/snd/burn_ym3812.cpp
+index 1828863..c7e01a5 100644
+--- a/src/burn/snd/burn_ym3812.cpp
++++ b/src/burn/snd/burn_ym3812.cpp
+@@ -346,6 +346,8 @@ void BurnYM3812SetRoute(INT32 nChip, INT32 nIndex, double nVolume, INT32 nRouteD
+ 
+ void BurnYM3812Scan(INT32 nAction, INT32* pnMin)
+ {
++	BurnExtraStateAdd(&nYM3812Position, sizeof(nYM3812Position), "BurnYM3812 nYM3812Position");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "BurnYM3812 nFractionalPosition");
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_YM3812Initted) bprintf(PRINT_ERROR, _T("BurnYM3812Scan called without init\n"));
+ #endif
+diff --git a/src/burn/snd/burn_ymf262.cpp b/src/burn/snd/burn_ymf262.cpp
+index 22e9e6c..74858f0 100644
+--- a/src/burn/snd/burn_ymf262.cpp
++++ b/src/burn/snd/burn_ymf262.cpp
+@@ -249,6 +249,8 @@ void BurnYMF262SetRoute(INT32 nIndex, double nVolume, INT32 nRouteDir)
+ 
+ void BurnYMF262Scan(INT32 nAction, INT32* pnMin)
+ {
++	BurnExtraStateAdd(&nYMF262Position, sizeof(nYMF262Position), "BurnYMF262 nYMF262Position");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "BurnYMF262 nFractionalPosition");
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_YMF262Initted) bprintf(PRINT_ERROR, _T("BurnYMF262Scan called without init\n"));
+ #endif
+diff --git a/src/burn/snd/burn_ymf271.cpp b/src/burn/snd/burn_ymf271.cpp
+index fb4bfb9..009fe4a 100644
+--- a/src/burn/snd/burn_ymf271.cpp
++++ b/src/burn/snd/burn_ymf271.cpp
+@@ -267,6 +267,8 @@ void BurnYMF271SetRoute(INT32 nIndex, double nVolume, INT32 nRouteDir)
+ 
+ void BurnYMF271Scan(INT32 nAction, INT32* pnMin)
+ {
++	BurnExtraStateAdd(&nYMF271Position, sizeof(nYMF271Position), "BurnYMF271 nYMF271Position");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "BurnYMF271 nFractionalPosition");
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_YMF271Initted) bprintf(PRINT_ERROR, _T("BurnYMF271Scan called without init\n"));
+ #endif
+diff --git a/src/burn/snd/burn_ymf278b.cpp b/src/burn/snd/burn_ymf278b.cpp
+index 77dc500..cb91696 100644
+--- a/src/burn/snd/burn_ymf278b.cpp
++++ b/src/burn/snd/burn_ymf278b.cpp
+@@ -309,6 +309,8 @@ void BurnYMF278BSetRoute(INT32 nIndex, double nVolume, INT32 nRouteDir)
+ 
+ void BurnYMF278BScan(INT32 nAction, INT32* pnMin)
+ {
++	BurnExtraStateAdd(&nYMF278BPosition, sizeof(nYMF278BPosition), "BurnYMF278B nYMF278BPosition");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "BurnYMF278B nFractionalPosition");
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_YMF278BInitted) bprintf(PRINT_ERROR, _T("BurnYMF278BScan called without init\n"));
+ #endif
+diff --git a/src/burn/snd/es5506.cpp b/src/burn/snd/es5506.cpp
+index 0611965..a20bc62 100644
+--- a/src/burn/snd/es5506.cpp
++++ b/src/burn/snd/es5506.cpp
+@@ -1015,6 +1015,8 @@ void ES5506Init(INT32 clock, UINT8* region0, UINT8* region1, UINT8* region2, UIN
+ 
+ void ES5506Scan(INT32 nAction, INT32* pnMin)
+ {
++	BurnExtraStateAdd(&nPosition, sizeof(nPosition), "ES5506 nPosition");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "ES5506 nFractionalPosition");
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_ES5506Initted) bprintf(PRINT_ERROR, _T("ES5506Scan called without init\n"));
+ #endif
+diff --git a/src/burn/snd/i5000.cpp b/src/burn/snd/i5000.cpp
+index 8ecacb0..2d8d9b4 100644
+--- a/src/burn/snd/i5000.cpp
++++ b/src/burn/snd/i5000.cpp
+@@ -442,6 +442,8 @@ UINT16 i5000sndRead(INT32 offset)
+ 
+ void i5000sndScan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&nPosition, sizeof(nPosition), "i5000snd nPosition");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "i5000snd nFractionalPosition");
+ 	if (pnMin) {
+ 		*pnMin = 0x029702;
+ 	}
+diff --git a/src/burn/snd/k054539.cpp b/src/burn/snd/k054539.cpp
+index 3debdf1..e4c7285 100644
+--- a/src/burn/snd/k054539.cpp
++++ b/src/burn/snd/k054539.cpp
+@@ -788,6 +788,8 @@ void K054539Update(INT32 chip, INT16 *outputs, INT32 samples_len)
+ 
+ void K054539Scan(INT32 nAction, INT32 *)
+ {
++	BurnExtraStateAdd(&nPosition, sizeof(nPosition), "K054539 nPosition");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "K054539 nFractionalPosition");
+ #if defined FBNEO_DEBUG
+ 	if (!DebugSnd_K054539Initted) bprintf(PRINT_ERROR, _T("K054539Scan called without init\n"));
+ #endif
+diff --git a/src/burn/snd/rf5c68.cpp b/src/burn/snd/rf5c68.cpp
+index dd1267d..5c7ec1b 100644
+--- a/src/burn/snd/rf5c68.cpp
++++ b/src/burn/snd/rf5c68.cpp
+@@ -233,6 +233,8 @@ void RF5C68PCMExit()
+ 
+ void RF5C68PCMScan(INT32 nAction, INT32 *)
+ {
++	BurnExtraStateAdd(&nPosition, sizeof(nPosition), "RF5C68PCM nPosition");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "RF5C68PCM nFractionalPosition");
+ 	struct BurnArea ba;
+ 
+ 	if (nAction & ACB_DRIVER_DATA) {
+diff --git a/src/burn/snd/stream.h b/src/burn/snd/stream.h
+index df9fbef..deea41b 100644
+--- a/src/burn/snd/stream.h
++++ b/src/burn/snd/stream.h
+@@ -332,12 +332,28 @@ struct Stream {
+ 
+ 		nPosition = 0;
+ 
++		// Rebit: the stream's position and re-sampler carry into the next frame, so states keep them
++		BurnExtraStateAdd(&nPosition, sizeof(nPosition), "Stream position");
++		BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "Stream fractional position");
++		BurnExtraStateAdd(&nSampleSize, sizeof(nSampleSize), "Stream sample size");
++		BurnExtraStateAdd(&nSampleSize_Otherway, sizeof(nSampleSize_Otherway), "Stream sample size (host)");
++		BurnExtraStateAdd(&nSampleRateFrom, sizeof(nSampleRateFrom), "Stream rate");
++		BurnExtraStateAdd(&bRateChange, sizeof(bRateChange), "Stream rate change");
++		BurnExtraStateAdd(&nNewRate, sizeof(nNewRate), "Stream new rate");
++
+ 		set_volume(1.00);
+ 		set_route(BURN_SND_ROUTE_BOTH);
+ 		set_debug(0);
+ 	}
+ 
+ 	void stream_exit() {
++		BurnExtraStateRemove(&nPosition);
++		BurnExtraStateRemove(&nFractionalPosition);
++		BurnExtraStateRemove(&nSampleSize);
++		BurnExtraStateRemove(&nSampleSize_Otherway);
++		BurnExtraStateRemove(&nSampleRateFrom);
++		BurnExtraStateRemove(&bRateChange);
++		BurnExtraStateRemove(&nNewRate);
+ 		for (INT32 ch = 0; ch < nChannels; ch++) {
+ 			BurnFree(soundbuf[ch]);
+ 		}
+diff --git a/src/burn/snd/t6w28.cpp b/src/burn/snd/t6w28.cpp
+index 5ca2cce..f2c5dcc 100644
+--- a/src/burn/snd/t6w28.cpp
++++ b/src/burn/snd/t6w28.cpp
+@@ -470,6 +470,8 @@ void t6w28Enable(bool enable)
+ 
+ void t6w28Scan(INT32 nAction, INT32 *pnMin)
+ {
++	BurnExtraStateAdd(&nPosition, sizeof(nPosition), "t6w28 nPosition");
++	BurnExtraStateAdd(&nFractionalPosition, sizeof(nFractionalPosition), "t6w28 nFractionalPosition");
+ 	SCAN_VAR(m_register);
+ 	SCAN_VAR(m_last_register);
+ 	SCAN_VAR(m_volume);
+diff --git a/src/burn/state.h b/src/burn/state.h
+index c4d9bd8..7c4a7c5 100644
+--- a/src/burn/state.h
++++ b/src/burn/state.h
+@@ -15,6 +15,19 @@
+ /* Scan driver data */
+ INT32 BurnAreaScan(INT32 nAction, INT32* pnMin); // burn.cpp
+ 
++/* Rebit: resampler positions the drivers' scans leave out (sound wrappers and Stream objects register them).
++   BurnAreaScan appends them after everything else, so states made before them still load (they end early). */
++void BurnExtraStateAdd(void* pData, INT32 nLen, const char* szName); // burn.cpp
++void BurnExtraStateRemove(void* pData);
++void BurnExtraStateReset();
++void BurnExtraStateAddPermanent(void* pData, INT32 nLen, const char* szName);
++#ifdef __cplusplus
++// Rebit: keeps a file-scope variable (a function's former static) in states from startup, for every game
++struct BurnExtraStateStatic { BurnExtraStateStatic(void* pData, INT32 nLen, const char* szName) { BurnExtraStateAddPermanent(pData, nLen, szName); } };
++#define BURN_EXTRA_STATE_STATIC(var) static BurnExtraStateStatic rebit_extra_state_##var(&var, sizeof(var), #var);
++#endif
++extern INT32 bBurnExtraStateScanning; // set while the appended areas are scanned
++
+ /* ReWind */
+ void StateRewindInit();
+ void StateRewindExit();
+diff --git a/src/burner/libretro/retro_input.cpp b/src/burner/libretro/retro_input.cpp
+index d0ec9b2..c04fe76 100644
+--- a/src/burner/libretro/retro_input.cpp
++++ b/src/burner/libretro/retro_input.cpp
+@@ -2898,6 +2898,14 @@ INT32 GameInpDefault()
+ 	return 0;
+ }
+ 
++// Rebit: the service-menu hold combo carries from frame to frame, so states keep it (called from the state scan,
++// so every peer registers it at the same point)
++void RebitDiagInputStateRegister()
++{
++	BurnExtraStateAdd(&nDiagInputHoldCounter, sizeof(nDiagInputHoldCounter), "nDiagInputHoldCounter");
++	BurnExtraStateAdd(&bDiagComboActivated, sizeof(bDiagComboActivated), "bDiagComboActivated");
++}
++
+ static bool PollDiagInput()
+ {
+ 	if (pgi_diag && diag_input)
+diff --git a/src/burner/libretro/retro_memory.cpp b/src/burner/libretro/retro_memory.cpp
+index 45d7b9c..be93d20 100644
+--- a/src/burner/libretro/retro_memory.cpp
++++ b/src/burner/libretro/retro_memory.cpp
+@@ -240,6 +240,9 @@ static int StateWriteAcb(BurnArea *pba)
+ 
+ static int StateReadAcb(BurnArea *pba)
+ {
++	// Rebit: a state made before the appended areas (BurnExtraStateAdd) ends before them; keep the current values
++	if (bBurnExtraStateScanning && nStateTmpLen[nSavestateContext] + pba->nLen > nTempSize)
++		return 1;
+ 	nStateTmpLen[nSavestateContext] += pba->nLen;
+ 	// size is bigger than the buffer we are loading from, abort
+ 	if (nStateTmpLen[nSavestateContext] > nTempSize)
+@@ -263,6 +266,8 @@ static int StateLenAcb(BurnArea *pba)
+ 	return 0;
+ }
+ 
++void RebitDiagInputStateRegister();
++
+ static INT32 LibretroAreaScan(INT32 nAction)
+ {
+ 	nStateTmpLen[nSavestateContext] = 0;
+@@ -276,6 +281,7 @@ static INT32 LibretroAreaScan(INT32 nAction)
+ 	// but it needs to stay synced between multiple iterations of a given frame
+ 	SCAN_VAR(nCurrentFrame);
+ 
++	RebitDiagInputStateRegister();
+ 	BurnAreaScan(nAction, 0);
+ 
+ 	// We want to serialize this for single-instance runahead, otherwise the counter increases faster

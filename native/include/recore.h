@@ -139,6 +139,8 @@ RECORE_API uint32_t recore_state_size(void);
 RECORE_API uint32_t recore_state_save(void *out, uint32_t size);
 RECORE_API int recore_state_load(const void *in, uint32_t size);
 RECORE_API uint64_t recore_state_hash(uint64_t seed);
+/* 1: this runtime's states and state hash use the rollback netplay savestate context, as its slots do (rooms). */
+RECORE_API void recore_set_state_context(uint32_t rollback);
 RECORE_API int recore_slots_configure(uint32_t count);
 RECORE_API int recore_slot_save(uint32_t slot);
 RECORE_API int recore_slot_load(uint32_t slot);

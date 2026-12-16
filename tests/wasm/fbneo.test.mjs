@@ -161,3 +161,34 @@ for (const [set, label] of [['gridlee', 'Gridlee'], ['robby', 'Robby Roto']]) {
         assert.equal(one.stateHash(), two.stateHash());
     });
 }
+
+// Rollback rooms (Retro Rollback) save a slot every frame and load one to replay corrected inputs: the
+// console that rolls back over mispredicted inputs, coin included, must land on the same state as one
+// that never did. Gridlee and Robby Roto render through FBNeo's Stream re-sampler, whose position the
+// rollback-state patch keeps in states.
+for (const [set, label] of [['gridlee', 'Gridlee'], ['robby', 'Robby Roto']]) {
+    const zip = freeRom(`${set}.zip`);
+    const skipFree = !existsSync(artifact('fbneo_pre90s')) || !zip || !existsSync(zip);
+
+    test(`fbneo_pre90s ${label}: a console that rolls back stays identical to one that does not`, { skip: skipFree }, async (t) => {
+        const files = { [`/content/${set}.zip`]: readFileSync(zip) };
+        const host = await boot(t, 'fbneo_pre90s', set, files);
+        const coin = (i) => (i % 300 < 6 ? 1 << 2 : i % 300 > 100 && i % 300 < 106 ? 1 << 3 : 0);
+        frames(host, 600, coin);
+        const guest = await boot(t, 'fbneo_pre90s', set, files);
+        guest.loadState(host.saveState());
+        for (const core of [host, guest]) assert.equal(core.call('recore_slots_configure', 8), 0);
+        const real = (i) => coin(i) | (i % 20 < 10 ? 1 << 8 : 0) | (i % 60 < 30 ? 1 << 6 : 1 << 7);
+        for (let i = 0; i < 1500; i++) {
+            for (const core of [host, guest]) assert.equal(core.call('recore_slot_save', i % 8), 0);
+            if (i % 7 === 0) {
+                // mispredicted: the opposite buttons, a coin where there is none
+                for (let ahead = 0; ahead <= i % 5; ahead++) frames(guest, 1, (real(i + ahead) ^ 0x1f4) & 0xfff);
+                assert.equal(guest.call('recore_slot_load', i % 8), 0);
+            }
+            frames(host, 1, real(i));
+            frames(guest, 1, real(i));
+            if (i % 30 === 29) assert.equal(guest.stateHash(), host.stateHash(), `frame ${i + 1}`);
+        }
+    });
+}

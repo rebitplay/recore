@@ -139,6 +139,7 @@ handled by the host.
 | `uint32_t recore_state_save(void *out, uint32_t size)` | Returns bytes written, 0 on failure |
 | `int recore_state_load(const void *in, uint32_t size)` | Clears queued audio and the rollback slots |
 | `uint64_t recore_state_hash(uint64_t seed)` | XXH3-64 of the current state (fceumm hashes its audio-filter blocks as zeros) |
+| `void recore_set_state_context(uint32_t rollback)` | 1: the state calls above use the rollback netplay savestate context, as slots always do (room runtimes: the join state, spectators and the hash peers compare then match the slots; FBNeo keeps its EEPROM there and leaves the YM2610's output-only carried samples out). Optional: older artifacts lack it |
 | `int recore_slots_configure(uint32_t count)` | ≤ 64 slots of `recore_slot_size()` bytes |
 | `int recore_slot_save(uint32_t slot)` / `int recore_slot_load(uint32_t slot)` | `RETRO_SAVESTATE_CONTEXT_ROLLBACK_NETPLAY` |
 | `uint64_t recore_slot_hash(uint32_t slot, uint64_t seed)` | State and frame number |
