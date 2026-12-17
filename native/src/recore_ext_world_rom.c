@@ -17,17 +17,49 @@
 #include <mgba/internal/arm/arm.h>
 #include <mgba/internal/gba/gba.h>
 #include <mgba/internal/gba/memory.h>
+#include <mgba/internal/gb/gb.h>
+#include <mgba/internal/gb/memory.h>
+#include <mgba/internal/sm83/sm83.h>
 
 #include <stdint.h>
 
 struct mCore *recoreMgbaLibretroCore(void);
+
+/*
+ * Game Boy and Game Boy Color: the same copy (_pristineCow, through GBPatch8), which also points the bank pointers
+ * the CPU reads at it. The map's ROM entries (bank 0, the fixed bank 1, and the whole cartridge Recore adds at
+ * 0x200000) were made over the file as mapped: they are pointed at the copy.
+ */
+static int recoreWorldGbRomWritable(struct GB *gb) {
+    if (!gb->memory.rom) {
+        return RECORE_E_STATE;
+    }
+    void *before = gb->memory.rom;
+    if (gb->isPristine) {
+        int8_t old = 0;
+        GBPatch8(gb->cpu, 0x0000, ((int8_t *)gb->memory.rom)[0], &old, 0);
+    }
+    for (size_t i = 0; i < R.memory_map.num_descriptors; i += 1) {
+        struct retro_memory_descriptor *descriptor = &R.memory_descriptors[i];
+        if (descriptor->ptr == before) {
+            descriptor->ptr = gb->memory.rom;
+        }
+    }
+    return RECORE_OK;
+}
 
 RECORE_API int recore_ext_world_rom_writable(void) {
     if (!R.loaded) {
         return RECORE_E_STATE;
     }
     struct mCore *core = recoreMgbaLibretroCore();
-    if (!core || core->platform(core) != mPLATFORM_GBA) {
+    if (!core) {
+        return RECORE_E_UNSUPPORTED;
+    }
+    if (core->platform(core) == mPLATFORM_GB) {
+        return recoreWorldGbRomWritable((struct GB *)core->board);
+    }
+    if (core->platform(core) != mPLATFORM_GBA) {
         return RECORE_E_UNSUPPORTED;
     }
     struct GBA *gba = (struct GBA *)core->board;

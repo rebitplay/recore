@@ -1,6 +1,6 @@
 {
     "emulatorCore": "mgba",
-    "build": 12,
+    "build": 13,
     "system": "game-boy-advance",
     "source": {
         "repository": "https://github.com/rebitplay/mgba_dual.git",
@@ -23,6 +23,11 @@
             "file": "patches/mgba-gen3-link-core.patch",
             "sha256": "36638c22374d54c16ac910ff7b13be79664c3407d20a7efc6bccc46583a49c54",
             "why": "Exposes the libretro single-player core instance (recoreMgbaLibretroCore) so Recore's gen3-link extension can attach its serial driver to that console during a Gen 3 Link room. No behaviour change: nothing calls it unless a Gen 3 Link room opens the extension."
+        },
+        {
+            "file": "patches/mgba-world-gb-memory.patch",
+            "sha256": "a3591f6f43983bcf591e5c3b52594d0a39ca513ed4cfe5bd68b8b6debbc6988f",
+            "why": "The World on Game Boy / Game Boy Color: the GB memory map adds the whole cartridge at 0x200000 (the console maps only banks 0 and 1) and, on CGB, VRAM bank 1 at 0x1C000, so the host can read every bank and draw with both tile banks; recore_ext_world_rom_writable points the ROM entries at the core copy-on-write ROM for GB too."
         }
     ],
     "make": {

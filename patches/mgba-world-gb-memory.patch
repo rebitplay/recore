@@ -1,0 +1,35 @@
+--- a/src/platform/libretro/libretro.c	2026-12-17 15:59:41.451242713 +0700
++++ b/src/platform/libretro/libretro.c	2026-12-17 15:59:41.452324449 +0700
+@@ -2332,7 +2332,7 @@
+ #ifdef M_CORE_GB
+ 	if (core->platform(core) == mPLATFORM_GB) {
+ 		struct GB* gb = core->board;
+-		struct retro_memory_descriptor descs[12];
++		struct retro_memory_descriptor descs[14];
+ 		struct retro_memory_map mmaps;
+ 
+ 		memset(descs, 0, sizeof(descs));
+@@ -2426,8 +2426,23 @@
+ 			descs[i].len    = GB_SIZE_WORKING_RAM - 0x2000;
+ 			descs[i].flags  = RETRO_MEMDESC_SYSTEM_RAM; // Allow RetroArch to access this memory for cheats
+ 			i++;
++
++			/* Recore (The World): VRAM bank 1 in a virtual address, past the save's extra banks (0x16000+0x6000) */
++			descs[i].ptr    = gb->video.vram;
++			descs[i].offset = GB_SIZE_VRAM_BANK0;
++			descs[i].start  = 0x1C000;
++			descs[i].len    = GB_SIZE_VRAM_BANK0;
++			i++;
+ 		}
+ 
++		/* Recore (The World): the whole cartridge in a virtual address (the console maps only two banks of it), so
++		 * the host can read every bank's data and code; recore_ext_world_rom_writable points it at the core's copy */
++		descs[i].ptr    = gb->memory.rom;
++		descs[i].start  = 0x200000;
++		descs[i].len    = gb->memory.romSize;
++		descs[i].flags  = RETRO_MEMDESC_CONST;
++		i++;
++
+ 		mmaps.descriptors = descs;
+ 		mmaps.num_descriptors = i;
+ 
