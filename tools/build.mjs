@@ -284,7 +284,8 @@ const linkFlags = [
     '-sFORCE_FILESYSTEM=1',
     '-sUSE_ZLIB=1',
     '-sEXIT_RUNTIME=0',
-    `-sEXPORTED_FUNCTIONS=${JSON.stringify(['_malloc', '_free', ...exports])}`,
+    // a crashed thread calls __emscripten_thread_crashed; unexported, that call's own ReferenceError hid the crash
+    `-sEXPORTED_FUNCTIONS=${JSON.stringify(['_malloc', '_free', ...(threaded ? ['__emscripten_thread_crashed'] : []), ...exports])}`,
     `-sEXPORTED_RUNTIME_METHODS=${JSON.stringify(['FS', 'HEAPU8', 'UTF8ToString', 'stringToUTF8', 'lengthBytesUTF8'])}`,
     // hardware rendering: the emulator core's GL calls run on the host's WebGL2 context (§6.4)
     ...(recipe.hwRender

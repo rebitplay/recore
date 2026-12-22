@@ -1,6 +1,6 @@
 {
     "emulatorCore": "ppsspp",
-    "build": 3,
+    "build": 4,
     "system": "psp",
     "source": {
         "repository": "https://github.com/rebitplay/ppsspp.git",
@@ -17,8 +17,8 @@
         },
         {
             "file": "patches/ppsspp-rebit.patch",
-            "sha256": "0d000244510bba95c000fbda84a0c605151e9400ffd926b5b1abcfd54897cdba",
-            "why": "The libretro port forced PPSSPP's plain interpreter on Emscripten: the IR interpreter is the default instead (about twice as fast; ppsspp_cpu_core=Interpreter still picks the plain one). vfpu_dot gets a WebAssembly SIMD version (the NEON one's method; Emscripten's emulation of the SSE2 one is slow), bit-exact with the reference over 20M random inputs. sleep_ms and friends used emscripten_sleep, which needs Asyncify and aborted save states: with pthreads they sleep normally. The libretro Makefile left FFmpeg out on Emscripten; PPSSPP's vendored FFmpeg is plain C (no assembly) and builds, so PSP movies (PSMF, H.264) play."
+            "sha256": "2eceb15e298ba128cdb7bf9d55071bd0f4cdb62beb7ab1527556f1479c303f8e",
+            "why": "The libretro port forced PPSSPP's plain interpreter on Emscripten: the IR interpreter is the default instead (about twice as fast; ppsspp_cpu_core=Interpreter still picks the plain one). vfpu_dot gets a WebAssembly SIMD version (the NEON one's method; Emscripten's emulation of the SSE2 one is slow), bit-exact with the reference over 20M random inputs. sleep_ms and friends used emscripten_sleep, which needs Asyncify and aborted save states: with pthreads they sleep normally. The libretro Makefile left FFmpeg out on Emscripten; PPSSPP's vendored FFmpeg is plain C (no assembly) and builds, so PSP movies (PSMF, H.264) play. The memory block (Emscripten has no mmap views) always ended after 32 MB of RAM: a game that asks for the PSP-2000's 64 MB (MEMSIZE in PARAM.SFO; homebrew gets it too) cleared 32 MB of the heap at boot, its own executable included, and crashed. The block is now sized from the RAM."
         }
     ],
     "make": {

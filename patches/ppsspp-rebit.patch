@@ -1,3 +1,51 @@
+diff --git a/Common/MemArenaPosix.cpp b/Common/MemArenaPosix.cpp
+index 8db293a..6b93d3f 100644
+--- a/Common/MemArenaPosix.cpp
++++ b/Common/MemArenaPosix.cpp
+@@ -24,6 +24,7 @@
+ #include <fcntl.h>
+ #include <unistd.h>
+ #include <cerrno>
++#include <cstdlib>
+ #include <cstring>
+ #include <string>
+ 
+@@ -103,6 +104,11 @@ bool MemArena::GrabMemSpace(size_t size) {
+ 		fd = -1;
+ 		return false;
+ 	}
++#else
++	// Rebit: without mmap every view is a plain address in one block, so the block must reach the end of RAM,
++	// which starts at 0x08000000: 32 MB of it, or 64 MB for the games and homebrew that ask for a PSP-2000's.
++	// `size` is all the views together, so at least the RAM.
++	reserved_size = 0x08000000 + size;
+ #endif
+ 	return true;
+ }
+@@ -115,6 +121,10 @@ void MemArena::ReleaseSpace() {
+ 		reserved_mem = nullptr;
+ 		reserved_size = 0;
+ 	}
++#else
++	std::free(reserved_mem);
++	reserved_mem = nullptr;
++	reserved_size = 0;
+ #endif
+ }
+ 
+@@ -174,8 +184,10 @@ u8* MemArena::Find4GBBase() {
+ 		return hardcoded_ptr;
+ 	}
+ #elif defined(NO_MMAP)
+-    void* base = std::malloc(0x0A000000);
+-    return static_cast<u8*>(base);
++	// Rebit: a fixed 160 MB ended at 32 MB of RAM; clearing 64 MB of it wiped the heap (the game's own executable)
++	std::free(reserved_mem);
++	reserved_mem = std::malloc(reserved_size);
++	return static_cast<u8*>(reserved_mem);
+ #else
+ 	// Keep the range reserved and map the views over it, so nothing else can be allocated in the gaps
+ 	// between them, or where a view is about to go (see MemArenaAndroid.cpp).
 diff --git a/Common/TimeUtil.cpp b/Common/TimeUtil.cpp
 index f47de58..9d55ed1 100644
 --- a/Common/TimeUtil.cpp
