@@ -437,3 +437,15 @@ scenes (checked by screenshot), 1.x vs 1.x by alternating A/B on the same states
   the cartridge owns it: 612 MB after load with the same Boundless Black 2 ROM. melonDS still pads a
   ROM that is not a power of two, briefly holding both sizes. Content readers after load
   (RetroAchievements) see no data, which is fine while DS has no achievements.
+
+- 2026-12-24: **Build 21: a game that runs off its own code no longer stops the core.** Two players hit
+  `Assertion failed` in `ARMJIT::CompileBlock` nine times (Harbor #1687, a cheat; #2266, Platinum). Compiled
+  blocks never ask the ARM9's protection unit, but the front end's interpreted passes did: an abort there
+  switched the CPU to abort mode, lost its jump to the handler (the pass goes on with its own PC) and left the
+  game derailed, and the next static branch failed `r15 == cpu->R[15]`. In JIT mode those passes now reach the
+  bus as the blocks do; the interpreter still raises every abort. Code in memory that cannot be tracked
+  (`translatedAddr >> 27`) and branches that land elsewhere (a prefetch abort) run as an interpreted pass and
+  do not become a block. Generated garbage programs with the protection unit on (`ndsGarbageRom`,
+  `GARBAGE_SEEDS=1-500` runs a range): build 20 stopped in 82 of 442, the candidate in 0 of 407. Against build
+  20, video, sound, RAM samples and final states matched over 1,200-1,500 frames: Platinum from a boot and two
+  states and Boundless Black 2, at sync 64 and 512, and Platinum on the interpreter; frame cost unchanged.

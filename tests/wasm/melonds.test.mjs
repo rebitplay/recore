@@ -20,6 +20,7 @@ import {
     NDS_TEST_SHARED,
     NDS_TEST_SHARED_OFFSET,
     NDS_TEST_TOP,
+    ndsGarbageRom,
     ndsTestRom,
 } from '../fixtures/nds-test-rom.mjs';
 import { decodeRetroArchState } from '../local/retroarch-state.mjs';
@@ -42,6 +43,11 @@ const CAP_EXT_MIC = 1n << 33n;
 const PORT_BYTES = 44;
 /** What production passes as BIOS files (core-utils.ts MELONDS_BIOS), under the same names. */
 const PRODUCTION_BIOS = ['biosnds7.rom', 'biosnds9.rom', 'firmware.bin', 'BIOSGBA.ROM', 'key.cfg'];
+
+// garbage programs that stopped build 20 (GARBAGE_SEEDS=1-500 runs a range)
+const GARBAGE_SEEDS = /^\d+-\d+$/.test(process.env.GARBAGE_SEEDS ?? '')
+    ? ((from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i))(...process.env.GARBAGE_SEEDS.split('-').map(Number))
+    : [7, 9, 28, 83, 1002, 1016];
 
 /** BGR555 → the XRGB8888 melonDS shows (5-bit channels widened by melonDS's 6-bit path). */
 function rgb(bgr555) {
@@ -403,6 +409,26 @@ test('ARM9: a hot I/O load can switch to RAM, with all ARM conditions after CMP'
         assert.deepEqual(actual, tests.flatMap((ok) => [Number(ok), Number(!ok)]), `CMP ${word.toString(16)}, #1`);
     }
     core.call('recore_deinit');
+});
+
+test('ARM9: a read the protection unit refuses does not derail a compiled game', { skip: !existsSync(artifact) || !is1x || (process.env.MELONDS_OPTIONS ?? '').includes('melonds_jit=disabled') }, async () => {
+    const core = await melonds();
+    core.load(ndsTestRom({ idle: true, blockedRead: true }));
+    core.frames(60);
+    const shared = new DataView(core.module.HEAPU8.buffer, core.call('recore_memory_data', 2) + NDS_TEST_SHARED_OFFSET);
+    const passed = shared.getUint32(0xe8, true);
+    assert.ok(passed >= 50, `the code after the read ran ${passed} times in 60 frames`);
+    assert.ok(core.shared().frames >= 50, 'and the frame loop with it');
+    core.call('recore_deinit');
+});
+
+test('ARM9: running garbage never stops the core', { skip: !existsSync(artifact) || !is1x }, async () => {
+    for (const seed of GARBAGE_SEEDS) {
+        const core = await melonds();
+        core.load(ndsGarbageRom(seed));
+        assert.doesNotThrow(() => core.frames(12), `seed ${seed}`);
+        core.call('recore_deinit');
+    }
 });
 
 test('arm9 extension: game calls between frames, the CPU left as it was, code the host writes runs', { skip: !existsSync(artifact) || !is1x }, async () => {

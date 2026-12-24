@@ -31,6 +31,10 @@ export const NDS_TEST_PRESSED = (4 << 10) | (31 << 5) | 6; // green
 export const NDS_TEST_SHARED = 0x02300000;
 export const NDS_TEST_SHARED_OFFSET = NDS_TEST_SHARED - 0x02000000;
 export const NDS_TEST_SAVE_BYTES = 8192;
+/** An address the ARM9's protection unit refuses once it is on (a data abort on the console). */
+export const NDS_TEST_BLOCKED = 0x30000000;
+/** CP15 control after a direct boot, with the protection unit on as games have it. */
+const CP15_PROTECTED = 0x00052079;
 export const NDS_TEST_GAME_CODE = 'RCRT';
 
 const AL = 0xe;
@@ -176,7 +180,7 @@ function mathHook(a, shared) {
 }
 
 /** ARM9: picture, keys, save memory over AUXSPI (idle: halts for each VBlank, with the call targets). */
-function arm9Program(idle = false, mathUnits = false, remapTCM = false) {
+function arm9Program(idle = false, mathUnits = false, remapTCM = false, blockedRead = false) {
     return assemble((a) => {
         const io = 10, io100 = 9, io300 = 8, palette = 7, shared = 11, startHeld = 5, counter = 1;
         a.const(io, 0x04000000);
@@ -227,6 +231,10 @@ function arm9Program(idle = false, mathUnits = false, remapTCM = false) {
             if (remapTCM) {
                 a.const(0, 0x0220000a); // start with 16 KiB DTCM away from the test words
                 a.str(0, shared, 0xd0);
+            }
+            if (blockedRead) {
+                a.const(0, CP15_PROTECTED);
+                a.raw(0xee010f10); // mcr p15, 0, r0, c1, c0, 0
             }
             a.const(0, 0x04000130); // start the hook's indirect load at KEYINPUT
             a.str(0, shared, 0x34);
@@ -307,6 +315,14 @@ function arm9Program(idle = false, mathUnits = false, remapTCM = false) {
             a.mov(0, 0x11);
             a.strb(0, shared, 0x20);
             if (mathUnits) mathHook(a, shared);
+            if (blockedRead) {
+                // no protection region covers this address; what follows the read must run either way
+                a.const(3, NDS_TEST_BLOCKED);
+                a.ldr(0, 3);
+                a.ldr(1, shared, 0xe8);
+                a.add(1, 1, 1);
+                a.str(1, shared, 0xe8);
+            }
             if (remapTCM) {
                 // Move DTCM over or away from the same two words while this block is hot.
                 a.const(3, 0x02100000);
@@ -506,10 +522,10 @@ export const NDS_TEST_CALLS = (() => {
 })();
 
 /** The cartridge as bytes; `idle`: the ARM9 halts for each VBlank and has the call targets. */
-export function ndsTestRom({ idle = false, timerWake = false, mathUnits = false, remapTCM = false } = {}) {
+export function ndsTestRom({ idle = false, timerWake = false, mathUnits = false, remapTCM = false, blockedRead = false } = {}) {
     const rom = new Uint8Array(ROM_SIZE);
     const view = new DataView(rom.buffer);
-    const arm9 = arm9Program(idle, mathUnits, remapTCM);
+    const arm9 = arm9Program(idle, mathUnits, remapTCM, blockedRead);
     const arm7 = timerWake ? arm7TimerProgram() : arm7Program();
     const text = (offset, value) => [...value].forEach((char, i) => (rom[offset + i] = char.charCodeAt(0)));
     text(0x000, 'RECORE TEST');
@@ -531,5 +547,68 @@ export function ndsTestRom({ idle = false, timerWake = false, mathUnits = false,
     view.setUint16(0x15e, crc16(rom.subarray(0, 0x15e)), true);
     arm9.forEach((word, i) => view.setUint32(ARM9_OFFSET + i * 4, word, true));
     arm7.forEach((word, i) => view.setUint32(ARM7_OFFSET + i * 4, word, true));
+    return rom;
+}
+
+const GARBAGE_WORDS = 0x2000;
+
+/**
+ * The test cartridge with an ARM9 program of garbage (odd seeds: Thumb), mostly loads, branches and arithmetic, its
+ * registers pointing at RAM, I/O, TCM and nothing at all: what the CPU meets once a bad cheat or a broken patch has
+ * sent a game off its own code. It may do anything except stop the emulator.
+ */
+export function ndsGarbageRom(seed) {
+    const base = ndsTestRom();
+    const rom = new Uint8Array(base.length + GARBAGE_WORDS * 4);
+    rom.set(base);
+    const view = new DataView(rom.buffer);
+    let state = Math.imul(seed, 0x9e3779b1) >>> 0 || 1;
+    const random = () => {
+        state = (state ^ (state << 13)) >>> 0;
+        state ^= state >>> 17;
+        state = (state ^ (state << 5)) >>> 0;
+        return state;
+    };
+    const thumb = seed & 1;
+    const thumbOp = (word) => {
+        const kind = random() % 8;
+        if (kind < 3) return 0x4800 | (word & 0x7ff); // ldr rd, [pc, #]
+        if (kind === 3) return 0xd000 | (word & 0xdff); // b<cond>
+        if (kind === 4) return 0x6800 | (word & 0x7ff); // ldr rd, [rb, #]
+        if (kind === 5) return 0x2000 | (word & 0x1fff); // mov, cmp, add, sub
+        return word & 0xffff;
+    };
+    const armOp = (word) => {
+        const kind = random() % 16;
+        const op = ((word & 0x0fffffff) | (random() % 4 ? 0xe0000000 : word & 0xf0000000)) >>> 0;
+        if (kind < 4) return (op & 0xf0ffffff) | 0x05000000; // ldr, str with an immediate offset
+        if (kind === 4) return (op & 0xf0000fff) | 0x0a000000; // b
+        if (kind < 9) return (op & 0xf1ffffff) | 0x02000000; // data processing with an immediate
+        return op;
+    };
+    for (let i = 0; i < GARBAGE_WORDS; i += 1) {
+        const word = random();
+        view.setUint32(base.length + i * 4, thumb ? (thumbOp(word & 0xffff) | (thumbOp(word >>> 16) << 16)) >>> 0 : armOp(word) >>> 0, true);
+    }
+    const registers = [
+        ARM9_ADDRESS + 0x4000, 0x04000000, NDS_TEST_BLOCKED + (random() & 0xffffff), NDS_TEST_SHARED, random(),
+        0x05000000, 0x06800000, 0x01000000, 0x027c0000, 0xffff0000, random() & 0x02ffffff, 0x03000000, 0x08000000,
+        0x02200000, ARM9_ADDRESS + 0x2000,
+    ];
+    const entry = (ARM9_ADDRESS + 0x200 + (random() & 0x1ffc)) | thumb;
+    const start = [
+        0xe59f0084, // ldr r0, the last word here
+        0xee010f10, // mcr p15, 0, r0, c1, c0, 0: the protection unit on
+        ...registers.map((_, i) => 0xe59f0000 | (i << 12) | 60), // ldr r<i>, the word 17 further on
+        0xe59ff000 | 60, // ldr pc: into the garbage
+        0xe1a00000,
+        ...registers,
+        entry,
+        CP15_PROTECTED,
+    ];
+    start.forEach((word, i) => view.setUint32(base.length + i * 4, word >>> 0, true));
+    view.setUint32(0x020, base.length, true);
+    view.setUint32(0x024, ARM9_ADDRESS, true);
+    view.setUint32(0x02c, GARBAGE_WORDS * 4, true);
     return rom;
 }
