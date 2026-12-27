@@ -111,7 +111,7 @@ Targets to confirm during the wave 0 spike.
 - `rebit-client` has one emulator runtime: Recore. Nostalgist, the RetroArch fork and
   the separate lockstep, link cable and NDS runtimes are retired.
 - Each emulator core is one artifact under `cores/recore/`, described by one manifest.
-- Laravel, Signal and the client read one identity (`recore-abi-<n>` plus the
+- The API, Signal and the client read one identity (`recore-abi-<n>` plus the
   artifact hash) instead of hand-copied constants.
 - New features (real analog, mouse, rumble, local multiplayer, rewind, RA hardcore once
   approved) are added once and work in every mode.

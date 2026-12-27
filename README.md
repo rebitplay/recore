@@ -57,6 +57,6 @@ recore/
 | --- | --- |
 | `rebit-client` | Main consumer. Today: RetroArch via `src/console/runtime/nostalgist/`, netplay via `src/console/lib/retro-lockstep/` |
 | `build-cores` | Current RetroArch builds and `src/retro_lockstep/retro_lockstep.c`, the starting point of Recore |
-| `rebit` | Laravel: system → emulator core config, play config, netplay identities |
+| `rebit-crab` | The API: system → emulator core config, play config, netplay identities |
 | `rebit-signal` | Room capabilities and netplay identities |
 | `edge-link` | Lockstep and rollback transport |

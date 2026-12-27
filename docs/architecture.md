@@ -631,12 +631,12 @@ CORS, content type, size and SHA-256 after upload.
 - **Netplay identity** = ABI version + emulator core + artifact SHA-256 + option set hash.
   Two peers can play only if all four match.
 - **Catalog:** a reviewed `catalog.json` lists the current artifact per emulator core and
-  its manifest hash. It is **served at runtime** (through Laravel's play config), never
+  its manifest hash. It is **served at runtime** (through the API's play config), never
   bundled into the client: app users get client updates through OTA later than the web
   does, and a bundled artifact reference would let web and app peers disagree on the
-  netplay identity. Laravel, Signal and the client read the identity from the catalog
+  netplay identity. The API, Signal and the client read the identity from the catalog
   instead of hand-copied constants. Until then, changing an identity follows the existing
-  multi-repo rule (Laravel config, Signal capability, client references, reviewed manifest
+  multi-repo rule (`rebit-crab` config, Signal capability, client references, reviewed manifest
   together).
 
 ## 18. Loading, integrity and caching
