@@ -1,0 +1,102 @@
+--- a/mupen64plus-core/src/memory/memory.c
++++ b/mupen64plus-core/src/memory/memory.c
+@@ -27,6 +27,7 @@
+ #include "main/main.h"
+ #include "pi/pi_controller.h"
+ #include "r4300/new_dynarec/new_dynarec.h"
++#include "r4300/r4300.h"
+ #include "r4300/r4300_core.h"
+ #include "rdp/rdp_core.h"
+ #include "ri/ri_controller.h"
+@@ -1414,6 +1415,17 @@
+     map_region_w(region, write8, write16, write32, write64);
+ }
+ 
++/* Rebit: a reserved major opcode. The interpreter fetches every instruction through fast_mem_access and
++ * did not check for NULL; a check there costs up to 10% of a frame. Reading this word instead costs
++ * nothing until it is run, and its case then looks at where it came from (pure_interp.c). */
++uint32_t no_memory_opcode = UINT32_C(0xffffffff) & ~(UINT32_C(0x20) << 26);
++
++static uint32_t *no_memory(void)
++{
++    /* the cached interpreter compiles whole blocks from the pointer and checks for NULL */
++    return r4300emu == CORE_PURE_INTERPRETER ? &no_memory_opcode : NULL;
++}
++
+ uint32_t *fast_mem_access(uint32_t address)
+ {
+     /* This code is performance critical, specially on pure interpreter mode.
+@@ -1427,9 +1439,16 @@
+     if (address < RDRAM_MAX_SIZE)
+         return (uint32_t*) ((uint8_t*) g_dev.ri.rdram.dram + address);
+     else if (address >= UINT32_C(0x10000000))
+-        return (uint32_t*) ((uint8_t*) g_dev.pi.cart_rom.rom + (address - UINT32_C(0x10000000)));
++    {
++        address -= UINT32_C(0x10000000);
++        /* Rebit: nothing past the end of the ROM, or a game that jumps there takes the emulator outside
++         * its own memory */
++        if (address >= (g_dev.pi.cart_rom.rom_size & ~(size_t) 3))
++            return no_memory();
++        return (uint32_t*) ((uint8_t*) g_dev.pi.cart_rom.rom + address);
++    }
+     else if ((address & UINT32_C(0xffffe000)) == UINT32_C(0x04000000))
+         return (uint32_t*) ((uint8_t*) g_dev.sp.mem + (address & UINT32_C(0x1ffc)));
+     else
+-        return NULL;
++        return no_memory();
+ }
+--- a/mupen64plus-core/src/memory/memory.h
++++ b/mupen64plus-core/src/memory/memory.h
+@@ -113,6 +113,9 @@
+  * Useful for getting fast access to a zone with executable code. */
+ uint32_t *fast_mem_access(uint32_t address);
+ 
++/* Rebit: what the pure interpreter fetches where there is no memory (see fast_mem_access). */
++extern uint32_t no_memory_opcode;
++
+ #ifdef DBG
+ void activate_memory_break_read(uint32_t address);
+ void deactivate_memory_break_read(uint32_t address);
+--- a/mupen64plus-core/src/r4300/pure_interp.c
++++ b/mupen64plus-core/src/r4300/pure_interp.c
+@@ -175,6 +175,31 @@
+ 
+ #include "interpreter.def"
+ 
++/* Rebit: the game jumped to an address with no memory behind it (past the end of the ROM, say). It gets
++ * the CPU's instruction bus error, as an unmapped address already gives it a TLB exception: its own
++ * handler runs, and Reset still works. A handler can come straight back here (it returns to the same
++ * address, or there is none), so the attempt takes the time of an instruction and due interrupts are
++ * taken here too, or the frame would never end. */
++static __attribute__((noinline, cold)) void reserved_or_no_memory(uint32_t op)
++{
++   static int reported = 0;
++   if (fast_mem_access(PC->addr) != &no_memory_opcode)
++   {
++      RESERVED(op);
++      return;
++   }
++   if (!reported)
++   {
++      reported = 1;
++      DebugMessage(M64MSG_ERROR, "no memory at the program counter: %" PRIX32, PC->addr);
++   }
++   g_cp0_regs[CP0_CAUSE_REG] = CP0_CAUSE_EXCCODE_IBE;
++   exception_general();
++   g_cp0_regs[CP0_COUNT_REG] += count_per_op;
++   /* in a delay slot, the jump that owns it does this */
++   if (!delay_slot && next_interupt <= g_cp0_regs[CP0_COUNT_REG]) gen_interupt();
++}
++
+ void InterpretOpcode()
+ {
+ 	uint32_t op = *fast_mem_access(PC->addr);
+@@ -719,7 +744,7 @@
+ 	case 63: SD(op); break;
+ 	default: /* Major opcodes 18..19, 28..31, 50..51, 54, 58..59, 62:
+ 	            Reserved Instructions */
+-		RESERVED(op);
++		reserved_or_no_memory(op);
+ 		break;
+ 	} /* switch ((op >> 26) & 0x3F) */
+ }

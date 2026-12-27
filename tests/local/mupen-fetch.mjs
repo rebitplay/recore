@@ -1,0 +1,310 @@
+#!/usr/bin/env node
+/*
+ * mupen64plus instruction fetch past the end of the ROM, and the same frames as the build before it.
+ * Needs a browser with WebGL2, so it is run by hand:
+ *
+ *   REBIT_CLIENT_DIR=../rebit-client node tests/local/mupen-fetch.mjs [new.js] [old.js]
+ *
+ * Bounds: generated cartridges (tests/fixtures/n64-test-rom.mjs). Same frames: ROMs in $N64_ROMS
+ * (<name>/rom.z64, optional *.bin production states), never committed: state hashes of the two builds
+ * with the same inputs and a Reset, states each way between them. N64_BENCH=20 measures frame cost.
+ */
+import assert from 'node:assert/strict';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
+
+import { DONE, JR_RA, LOOP, n64FetchRom, NOP, WORDS } from '../fixtures/n64-test-rom.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const next = path.resolve(process.argv[2] ?? path.join(root, 'build/out/mupen64plus_recore_4.js'));
+const previous = process.argv[3] ? path.resolve(process.argv[3]) : null;
+const clientDir = path.resolve(root, process.env.REBIT_CLIENT_DIR ?? '../rebit-client');
+const { chromium } = createRequire(path.join(clientDir, 'package.json'))('@playwright/test');
+const FRAMES = Number(process.env.N64_FRAMES ?? 900);
+
+let rom = null;
+const server = http.createServer((request, response) => {
+    const { pathname } = new URL(request.url, 'http://127.0.0.1');
+    const send = (body, type) => (response.writeHead(200, { 'content-type': type }), response.end(body));
+    if (pathname === '/') return send('<!doctype html><body></body>', 'text/html');
+    if (pathname === '/bytes') return send(Buffer.from(rom), 'application/octet-stream');
+    const [, which, file] = pathname.split('/');
+    const from = which === 'next' ? next : which === 'previous' ? previous : null;
+    if (!from || !file) return response.writeHead(404), response.end();
+    send(readFileSync(path.join(path.dirname(from), file)), file.endsWith('.wasm') ? 'application/wasm' : 'text/javascript');
+});
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+const base = `http://127.0.0.1:${server.address().port}`;
+// the full browser: the headless shell crashes on a WASM trap instead of throwing
+const browser = await chromium.launch({
+    channel: 'chromium',
+    args: process.env.N64_GL === 'software'
+        ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader']
+        : ['--use-angle=gl-egl', '--ignore-gpu-blocklist', '--enable-gpu'],
+});
+
+async function boot(which, bytes) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(60_000);
+    await page.goto(base);
+    rom = bytes;
+    await page.evaluate(async ([which, file]) => {
+        const { default: create } = await import(`/${which}/${file}`);
+        const canvas = document.createElement('canvas');
+        const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false });
+        const M = await create({ print() {}, printErr() {} });
+        const call = (name, ...args) => M[`_${name}`](...args);
+        const str = (value) => {
+            const n = M.lengthBytesUTF8(value) + 1;
+            const p = call('recore_alloc', n);
+            M.stringToUTF8(value, p, n);
+            return p;
+        };
+        const view = () => new DataView(M.HEAPU8.buffer);
+        const put = (bytes) => {
+            const p = call('recore_alloc', bytes.length);
+            M.HEAPU8.set(bytes, p);
+            return p;
+        };
+        const check = (name, result) => {
+            if (result !== 0) throw new Error(`${name} ${result}`);
+        };
+        check('init', call('recore_init'));
+        M.recoreWebGL = gl;
+        check('attach', call('recore_hw_attach'));
+        const options = {
+            'mupen64plus-cpucore': 'pure_interpreter',
+            'mupen64plus-rspmode': 'HLE',
+            'mupen64plus-43screensize': '320x240',
+            'mupen64plus-169screensize': '640x360',
+            'mupen64plus-aspect': '4:3',
+        };
+        for (const [key, value] of Object.entries(options)) call('recore_option_set', str(key), str(value));
+        const fetchBytes = async () => new Uint8Array(await (await fetch('/bytes')).arrayBuffer());
+        const game = await fetchBytes();
+        check('load', call('recore_load_game', str('/content/rom.z64'), put(game), game.length));
+        window.n64 = {
+            /** Same inputs for the same frame numbers; returns ms per frame and the slowest frame. */
+            run(frames, from = 0, press = false) {
+                let worst = 0;
+                const t0 = performance.now();
+                for (let i = from; i < from + frames; i += 1) {
+                    const b = call('recore_input_block');
+                    const buttons = press ? (i % 90 < 6 ? 1 << 3 : i % 40 < 5 ? 1 << 8 : 0) : 0;
+                    view().setUint32(b + 4, buttons, true);
+                    view().setInt16(b + 8, press ? ((i % 60) - 30) * 900 : 0, true);
+                    const t = performance.now();
+                    check('run', call('recore_run_frame', 7));
+                    worst = Math.max(worst, performance.now() - t);
+                }
+                return { ms: (performance.now() - t0) / frames, worst };
+            },
+            word: (offset) => view().getUint32(call('recore_memory_data', 2) + offset, true),
+            hash: () => call('recore_state_hash', 0n).toString(16),
+            reset: () => call('recore_reset'),
+            save() {
+                const size = call('recore_state_size');
+                const p = call('recore_alloc', size);
+                const written = call('recore_state_save', p, size);
+                const bytes = M.HEAPU8.slice(p, p + written);
+                call('recore_free', p);
+                return bytes;
+            },
+            load(bytes) {
+                const p = put(bytes);
+                const result = call('recore_state_load', p, bytes.length);
+                call('recore_free', p);
+                return result;
+            },
+            fetchBytes,
+        };
+    }, [which, path.basename(which === 'next' ? next : previous)]);
+    return page;
+}
+
+/** N64_BENCH=<rounds>: only frame cost, both builds from the same point, the order swapped every round. */
+if (process.env.N64_BENCH) {
+    const rounds = Number(process.env.N64_BENCH);
+    const middle = (list) => list.sort((a, b) => a - b)[list.length >> 1];
+    for (const name of readdirSync(process.env.N64_ROMS).sort()) {
+        if (process.env.N64_ONLY && !process.env.N64_ONLY.split(',').includes(name)) continue;
+        const bytes = readFileSync(path.join(process.env.N64_ROMS, name, 'rom.z64'));
+        const pages = { previous: await boot('previous', bytes), next: await boot('next', bytes) };
+        const cost = { previous: [], next: [] };
+        for (const page of Object.values(pages)) await page.evaluate(() => (window.n64.run(900, 0, true), (window.at = window.n64.save()), 0));
+        for (let round = 0; round < rounds; round += 1)
+            for (const which of round % 2 ? ['next', 'previous'] : ['previous', 'next'])
+                cost[which].push(await pages[which].evaluate(() => (window.n64.load(window.at), window.n64.run(120, 0, true).ms)));
+        const ratio = middle(cost.next.map((ms, i) => ms / cost.previous[i]));
+        console.log(`${name}: ${middle(cost.previous).toFixed(3)} -> ${middle(cost.next).toFixed(3)} ms/frame, median ratio ${ratio.toFixed(3)}`);
+        for (const page of Object.values(pages)) await page.close();
+    }
+    await browser.close();
+    server.close();
+    process.exit(0);
+}
+
+let failures = 0;
+const inTime = (work) => Promise.race([work, new Promise((_, reject) => setTimeout(() => reject(new Error('hung for 90 s')), 90_000).unref())]);
+async function check(label, body) {
+    try {
+        console.log(`ok   ${label}${await inTime(body()).then((v) => (v ? `: ${v}` : ''))}`);
+    } catch (error) {
+        failures += 1;
+        console.log(`FAIL ${label}: ${error.message.split('\n').slice(0, 6).join(' | ')}`);
+    }
+}
+
+const read = (page) =>
+    page.evaluate((words) => Object.fromEntries(Object.entries(words).map(([k, o]) => [k, window.n64.word(o)])), WORDS);
+const MB = 1 << 20;
+const IBE = 6;
+/** target, the exception it must raise (null: it returns), its EPC, and whether it was in a delay slot. */
+const BOUNDS = [
+    ['the last two words run', { target: 0x90000000 + MB - 8, tail: [JR_RA, NOP] }, null],
+    ['the first word past the end', { target: 0x90000000 + MB }, 0x90000000 + MB],
+    ['running off the end', { target: 0x90000000 + MB - 4, tail: [NOP] }, 0x90000000 + MB],
+    ['a delay slot past the end', { target: 0x90000000 + MB - 4, tail: [JR_RA] }, 0x90000000 + MB - 4, true],
+    ['a self-loop on the last word', { target: 0x90000000 + MB - 4, tail: [LOOP] }, 0x90000000 + MB - 4, true],
+    ['uncached, past the end', { target: 0xb0000000 + MB }, 0xb0000000 + MB],
+    ['far past the end', { target: 0x9f000000 }, 0x9f000000],
+    ['the last address', { target: 0xbffffffc }, 0xbffffffc],
+    ['no memory after RDRAM', { target: 0x80800000 }, 0x80800000],
+    ['a size that is not whole words', { target: 0x90000000 + MB, size: MB + 2 }, 0x90000000 + MB],
+    ['a 64 MB cartridge, last words', { target: 0x94000000 - 8, size: 64 * MB, tail: [JR_RA, NOP] }, null],
+    ['a 64 MB cartridge, past the end', { target: 0x94000000, size: 64 * MB }, 0x94000000],
+];
+for (const [label, options, epc, delaySlot = false] of BOUNDS) {
+    await check(label, async () => {
+        const page = await boot('next', n64FetchRom(options));
+        try {
+            const { worst } = await page.evaluate(() => window.n64.run(60));
+            const before = await read(page);
+            if (epc === null) assert.deepEqual([before.returns, before.exceptions], [1, 0], 'returned, no exception');
+            else {
+                assert.equal(before.exceptions, 1, 'one exception');
+                assert.equal((before.cause >>> 2) & 31, IBE, 'instruction bus error');
+                assert.equal(before.cause >>> 31, delaySlot ? 1 : 0, 'delay slot bit');
+                assert.equal(before.epc, epc >>> 0, 'EPC');
+            }
+            await page.evaluate(() => window.n64.run(30));
+            const alive = await read(page);
+            assert.ok(alive.heartbeat > before.heartbeat, 'the CPU goes on');
+            // Reset (the core raises it about a second later): the cartridge boots again and gets the same result
+            await page.evaluate(() => (window.n64.reset(), window.n64.run(150)));
+            const again = await read(page);
+            assert.equal(again.boots, 2, 'Reset boots again');
+            if (epc !== null) assert.equal(again.exceptions, 2, 'the same exception after Reset');
+            return `slowest frame ${worst.toFixed(0)} ms`;
+        } finally {
+            await page.close();
+        }
+    });
+}
+for (const [label, options] of [
+    ['a game without a handler', { target: 0x9f000000, handler: 'none' }],
+    ['a handler that returns to the bad address', { target: 0x9f000000, handler: 'return' }],
+    ['the same from a delay slot', { target: 0x90000000 + MB - 4, tail: [JR_RA], handler: 'return' }],
+]) await check(`${label}: frames still end, Reset still works, states load`, async () => {
+    const page = await boot('next', n64FetchRom(options));
+    try {
+        const { ms, worst } = await page.evaluate(() => window.n64.run(120));
+        assert.ok(worst < 1000, `slowest frame ${worst.toFixed(0)} ms`);
+        assert.equal(await page.evaluate(() => window.n64.load(window.n64.save())), 0);
+        await page.evaluate(() => (window.n64.reset(), window.n64.run(150)));
+        assert.equal((await read(page)).boots, 2);
+        return `${ms.toFixed(1)} ms/frame, slowest ${worst.toFixed(0)} ms`;
+    } finally {
+        await page.close();
+    }
+});
+if (previous) {
+    await check('control: the previous build stops on the same cartridge', async () => {
+        const page = await boot('previous', n64FetchRom({ target: 0x9f000000 }));
+        try {
+            const message = await page.evaluate(() => {
+                try {
+                    window.n64.run(60);
+                    return 'ran';
+                } catch (error) {
+                    return error.message;
+                }
+            });
+            assert.match(message, /out of bounds/);
+            return message;
+        } finally {
+            await page.close();
+        }
+    });
+}
+
+/** RetroArch RZIP / RASTATE to the core's own state bytes. */
+function coreState(bytes) {
+    let data = Buffer.from(bytes);
+    if (data.subarray(0, 6).toString('latin1') === '#RZIPv') {
+        const parts = [];
+        for (let o = 20; o < data.length; o += 4 + data.readUInt32LE(o)) parts.push(zlib.inflateSync(data.subarray(o + 4, o + 4 + data.readUInt32LE(o))));
+        data = Buffer.concat(parts);
+    }
+    if (data.subarray(0, 7).toString('latin1') !== 'RASTATE') return data;
+    for (let o = 8; o + 8 <= data.length; o += 8 + ((data.readUInt32LE(o + 4) + 7) & ~7))
+        if (data.subarray(o, o + 4).toString('latin1') === 'MEM ') return data.subarray(o + 8, o + 8 + data.readUInt32LE(o + 4));
+    throw new Error('RASTATE without a MEM block');
+}
+
+const roms = process.env.N64_ROMS;
+if (previous && roms && existsSync(roms)) {
+    for (const name of readdirSync(roms).sort()) {
+        const file = path.join(roms, name, 'rom.z64');
+        if (!existsSync(file)) continue;
+        const bytes = readFileSync(file);
+        const pages = {};
+        await check(`${name}: same frames, Reset, states both ways`, async () => {
+            for (const which of ['previous', 'next']) pages[which] = await boot(which, bytes);
+            const both = async (fn, arg) => [await pages.previous.evaluate(fn, arg), await pages.next.evaluate(fn, arg)];
+            const same = async (at) => {
+                const [a, b] = await both(() => window.n64.hash());
+                assert.equal(b, a, `state hash ${at}`);
+            };
+            const times = [];
+            for (let from = 0; from < FRAMES; from += FRAMES / 3) {
+                times.push(await both(([n, f]) => window.n64.run(n, f, true).ms, [FRAMES / 3, from]));
+                await same(`after ${from + FRAMES / 3} frames`);
+            }
+            await both(() => window.n64.reset());
+            times.push(await both((n) => window.n64.run(n, 0, true).ms, FRAMES / 3));
+            await same('after Reset');
+            for (const [from, to] of [['previous', 'next'], ['next', 'previous']]) {
+                const state = Buffer.from(await pages[from].evaluate(() => {
+                    const bytes = window.n64.save();
+                    let text = '';
+                    for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+                    return btoa(text);
+                }), 'base64');
+                rom = state;
+                for (const page of [pages.previous, pages.next])
+                    assert.equal(await page.evaluate(async () => window.n64.load(await window.n64.fetchBytes())), 0, `${from} state in ${to}`);
+                await both(() => window.n64.run(120, 0, true).ms);
+                await same(`120 frames after a ${from} state`);
+            }
+            const stored = readdirSync(path.join(roms, name)).filter((f) => f.startsWith('state-'));
+            for (const f of stored) {
+                rom = coreState(readFileSync(path.join(roms, name, f)));
+                for (const page of [pages.previous, pages.next])
+                    assert.equal(await page.evaluate(async () => window.n64.load(await window.n64.fetchBytes())), 0, f);
+                times.push(await both(() => window.n64.run(180, 0, true).ms));
+                await same(`after ${f}`);
+            }
+            const median = (i) => times.map((t) => t[i]).sort((a, b) => a - b)[times.length >> 1].toFixed(2);
+            return `${median(0)} -> ${median(1)} ms/frame, ${stored.length} stored states`;
+        });
+        for (const page of Object.values(pages)) await page.close();
+    }
+}
+await browser.close();
+server.close();
+process.exit(failures ? 1 : 0);

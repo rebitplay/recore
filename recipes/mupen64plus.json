@@ -1,6 +1,6 @@
 {
     "emulatorCore": "mupen64plus",
-    "build": 3,
+    "build": 4,
     "system": "nintendo-64",
     "source": {
         "repository": "https://github.com/rebitplay/mupen64plus-libretro.git",
@@ -13,6 +13,11 @@
             "file": "patches/mupen64plus-glsm-program-uniforms.patch",
             "sha256": "72bfc4552ec23fcfcc59edab3e40b55803aa0bed790b5013ee4ec4e7c336625f",
             "why": "glsm cached uniforms in a fixed [1024][1024] table indexed by the GL program name; Emscripten never reuses GL names (one counter for every object), so after minutes of play a new program's name passed 1024 and its rows were written past the table (heap corruption, then \"memory access out of bounds\", Harbor #1311). Keyed by name in a map instead; drops the 80 MiB static table."
+        },
+        {
+            "file": "patches/mupen64plus-fetch-bounds.patch",
+            "sha256": "ada4b5efb31f3ac2c2cd245f64c1a2bd23feb7f48a2d98656d86b81a83d52470",
+            "why": "the interpreter fetched instructions from the ROM without checking its size, so a game that jumped past its end read outside the emulator's memory and stopped it (\"memory access out of bounds\"). Such a fetch is now the CPU's instruction bus error, handled by the game as a TLB miss already is."
         }
     ],
     "make": {
