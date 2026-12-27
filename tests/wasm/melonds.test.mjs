@@ -431,6 +431,35 @@ test('ARM9: running garbage never stops the core', { skip: !existsSync(artifact)
     }
 });
 
+test('a game that branches off its code: the core goes on, says so once, and a reset clears it', { skip: !existsSync(artifact) || !is1x }, async () => {
+    // rebit-client's game-crash.ts reads this log and the CPU mode in the state, to keep the crashed game out of autosave
+    const aborts = (core) => core.drainEvents().filter((event) => /^ARM9: prefetch abort \(01000004\)/.test(event.text ?? '')).length;
+    const arm9Mode = (state) => {
+        const view = new DataView(state.buffer, state.byteOffset, state.byteLength);
+        let offset = 16;
+        while (String.fromCharCode(...state.subarray(offset, offset + 4)) !== 'ARM9') offset += view.getUint32(offset + 4, true);
+        return view.getUint32(offset + 16 + 18 * 4, true) & 0x1f;
+    };
+    const core = await melonds();
+    core.load(ndsTestRom({ crashTo: 0x01000000 }));
+    core.frames(60);
+    assert.equal(aborts(core), 0);
+    assert.notEqual(arm9Mode(core.saveState()), 0x17);
+    core.press('select');
+    core.frames(60);
+    assert.equal(aborts(core), 1);
+    assert.equal(arm9Mode(core.saveState()), 0x17);
+    const { frames } = core.shared();
+    core.press();
+    core.frames(60);
+    assert.equal(core.shared().frames, frames, 'the game stands still');
+    core.call('recore_reset');
+    core.frames(60);
+    assert.equal(aborts(core), 0);
+    assert.notEqual(arm9Mode(core.saveState()), 0x17);
+    core.call('recore_deinit');
+});
+
 test('arm9 extension: game calls between frames, the CPU left as it was, code the host writes runs', { skip: !existsSync(artifact) || !is1x }, async () => {
     const CAP_EXT_ARM9 = 1n << 37n;
     const RECORE_ARM9_HALTED = 2;

@@ -180,7 +180,7 @@ function mathHook(a, shared) {
 }
 
 /** ARM9: picture, keys, save memory over AUXSPI (idle: halts for each VBlank, with the call targets). */
-function arm9Program(idle = false, mathUnits = false, remapTCM = false, blockedRead = false) {
+function arm9Program(idle = false, mathUnits = false, remapTCM = false, blockedRead = false, crashTo = null) {
     return assemble((a) => {
         const io = 10, io100 = 9, io300 = 8, palette = 7, shared = 11, startHeld = 5, counter = 1;
         a.const(io, 0x04000000);
@@ -301,6 +301,16 @@ function arm9Program(idle = false, mathUnits = false, remapTCM = false, blockedR
         a.add(0, 0, 1);
         a.strb(0, shared, 0x0a);
         a.label('after_save');
+        if (crashTo !== null) {
+            // SELECT: the game branches off its own code (protection unit on, as games have it)
+            a.tst(2, 4);
+            a.b('no_crash', NE);
+            a.const(0, CP15_PROTECTED);
+            a.raw(0xee010f10); // mcr p15, 0, r0, c1, c0, 0
+            const from = ARM9_ADDRESS + a.label('crash') + 8;
+            a.raw((0xea000000 | (((crashTo - from) >> 2) & 0xffffff)) >>> 0); // b crashTo
+            a.label('no_crash');
+        }
         if (!idle) {
             a.label('wait_end');
             a.ldrh(0, io, 6);
@@ -521,11 +531,11 @@ export const NDS_TEST_CALLS = (() => {
     };
 })();
 
-/** The cartridge as bytes; `idle`: the ARM9 halts for each VBlank and has the call targets. */
-export function ndsTestRom({ idle = false, timerWake = false, mathUnits = false, remapTCM = false, blockedRead = false } = {}) {
+/** The cartridge as bytes; `idle`: the ARM9 halts for each VBlank and has the call targets; `crashTo`: SELECT branches there. */
+export function ndsTestRom({ idle = false, timerWake = false, mathUnits = false, remapTCM = false, blockedRead = false, crashTo = null } = {}) {
     const rom = new Uint8Array(ROM_SIZE);
     const view = new DataView(rom.buffer);
-    const arm9 = arm9Program(idle, mathUnits, remapTCM, blockedRead);
+    const arm9 = arm9Program(idle, mathUnits, remapTCM, blockedRead, crashTo);
     const arm7 = timerWake ? arm7TimerProgram() : arm7Program();
     const text = (offset, value) => [...value].forEach((char, i) => (rom[offset + i] = char.charCodeAt(0)));
     text(0x000, 'RECORE TEST');
