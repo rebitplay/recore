@@ -1,6 +1,6 @@
 {
     "emulatorCore": "mupen64plus",
-    "build": 4,
+    "build": 5,
     "system": "nintendo-64",
     "source": {
         "repository": "https://github.com/rebitplay/mupen64plus-libretro.git",
@@ -16,8 +16,8 @@
         },
         {
             "file": "patches/mupen64plus-fetch-bounds.patch",
-            "sha256": "ada4b5efb31f3ac2c2cd245f64c1a2bd23feb7f48a2d98656d86b81a83d52470",
-            "why": "the interpreter fetched instructions from the ROM without checking its size, so a game that jumped past its end read outside the emulator's memory and stopped it (\"memory access out of bounds\"). Such a fetch is now the CPU's instruction bus error, handled by the game as a TLB miss already is."
+            "sha256": "de9b5618ab8251f82fc36cc03bd6aea0061219de011fe8749bc82133e4c73124",
+            "why": "the interpreter fetched instructions from the ROM without checking its size, so a game that jumped past its end read outside the emulator's memory and stopped it (\"memory access out of bounds\"). Such a fetch is now the CPU's instruction bus error, handled by the game as a TLB miss already is, and logged once per boot or loaded state so the client can keep the crashed game out of the automatic saves."
         }
     ],
     "make": {

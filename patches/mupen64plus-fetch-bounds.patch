@@ -1,3 +1,21 @@
+--- a/mupen64plus-core/src/main/savestates.c
++++ b/mupen64plus-core/src/main/savestates.c
+@@ -47,6 +47,7 @@
+ #include "osd/osd.h"
+ #include "pi/pi_controller.h"
+ #include "plugin/plugin.h"
++#include "r4300/pure_interp.h"
+ #include "r4300/r4300_core.h"
+ #include "rdp/rdp_core.h"
+ #include "ri/ri_controller.h"
+@@ -546,6 +547,7 @@
+ #endif
+ 
+     *r4300_last_addr() = *r4300_pc();
++    no_memory_reported = 0;
+ 
+     free(savestateData);
+ #ifndef __LIBRETRO__
 --- a/mupen64plus-core/src/memory/memory.c
 +++ b/mupen64plus-core/src/memory/memory.c
 @@ -27,6 +27,7 @@
@@ -57,9 +75,35 @@
  #ifdef DBG
  void activate_memory_break_read(uint32_t address);
  void deactivate_memory_break_read(uint32_t address);
+--- a/mupen64plus-core/src/r4300/interupt.c
++++ b/mupen64plus-core/src/r4300/interupt.c
+@@ -38,6 +38,7 @@
+ #include "mi_controller.h"
+ #include "new_dynarec/new_dynarec.h"
+ #include "pi/pi_controller.h"
++#include "pure_interp.h"
+ #include "r4300.h"
+ #include "r4300_core.h"
+ #include "rdp/rdp_core.h"
+@@ -455,6 +456,7 @@
+     g_cp0_regs[CP0_CAUSE_REG]  = 0x00000000;
+     // simulate the soft reset code which would run from the PIF ROM
+     r4300_reset_soft();
++    no_memory_reported = 0;
+     // clear all interrupts, reset interrupt counters back to 0
+     g_cp0_regs[CP0_COUNT_REG] = 0;
+     g_gs_vi_counter = 0;
 --- a/mupen64plus-core/src/r4300/pure_interp.c
 +++ b/mupen64plus-core/src/r4300/pure_interp.c
-@@ -175,6 +175,31 @@
+@@ -37,6 +37,7 @@
+ #include "main/main.h"
+ #include "memory/memory.h"
+ #include "osal/preproc.h"
++#include "pure_interp.h"
+ #include "r4300.h"
+ #include "tlb.h"
+ 
+@@ -175,6 +176,32 @@
  
  #include "interpreter.def"
  
@@ -68,17 +112,18 @@
 + * handler runs, and Reset still works. A handler can come straight back here (it returns to the same
 + * address, or there is none), so the attempt takes the time of an instruction and due interrupts are
 + * taken here too, or the frame would never end. */
++int no_memory_reported = 0;
++
 +static __attribute__((noinline, cold)) void reserved_or_no_memory(uint32_t op)
 +{
-+   static int reported = 0;
 +   if (fast_mem_access(PC->addr) != &no_memory_opcode)
 +   {
 +      RESERVED(op);
 +      return;
 +   }
-+   if (!reported)
++   if (!no_memory_reported)
 +   {
-+      reported = 1;
++      no_memory_reported = 1;
 +      DebugMessage(M64MSG_ERROR, "no memory at the program counter: %" PRIX32, PC->addr);
 +   }
 +   g_cp0_regs[CP0_CAUSE_REG] = CP0_CAUSE_EXCCODE_IBE;
@@ -91,7 +136,7 @@
  void InterpretOpcode()
  {
  	uint32_t op = *fast_mem_access(PC->addr);
-@@ -719,7 +744,7 @@
+@@ -719,7 +746,7 @@
  	case 63: SD(op); break;
  	default: /* Major opcodes 18..19, 28..31, 50..51, 54, 58..59, 62:
  	            Reserved Instructions */
@@ -100,3 +145,14 @@
  		break;
  	} /* switch ((op >> 26) & 0x3F) */
  }
+--- a/mupen64plus-core/src/r4300/pure_interp.h
++++ b/mupen64plus-core/src/r4300/pure_interp.h
+@@ -25,4 +25,8 @@
+ void pure_interpreter(void);
+ void pure_interpreter_continue(void);
+ 
++/* Rebit: the game ran where there is no memory, and that was logged (the client keeps the crashed game
++ * out of the automatic saves). Cleared when a reset or a loaded state replaces the CPU's state. */
++extern int no_memory_reported;
++
+ #endif /* M64P_R4300_PURE_INTERP_H */

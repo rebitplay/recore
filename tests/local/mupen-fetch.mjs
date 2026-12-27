@@ -20,7 +20,7 @@ import zlib from 'node:zlib';
 import { DONE, JR_RA, LOOP, n64FetchRom, NOP, WORDS } from '../fixtures/n64-test-rom.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const next = path.resolve(process.argv[2] ?? path.join(root, 'build/out/mupen64plus_recore_4.js'));
+const next = path.resolve(process.argv[2] ?? path.join(root, 'build/out/mupen64plus_recore_5.js'));
 const previous = process.argv[3] ? path.resolve(process.argv[3]) : null;
 const clientDir = path.resolve(root, process.env.REBIT_CLIENT_DIR ?? '../rebit-client');
 const { chromium } = createRequire(path.join(clientDir, 'package.json'))('@playwright/test');
@@ -102,6 +102,15 @@ async function boot(which, bytes) {
                     worst = Math.max(worst, performance.now() - t);
                 }
                 return { ms: (performance.now() - t0) / frames, worst };
+            },
+            /** How often the core reported the fault since the last call (the client reads this log line). */
+            faults() {
+                let count = 0;
+                for (let p = call('recore_event_next'); p; p = call('recore_event_next')) {
+                    if (/no memory at the program counter: [0-9A-F]+$/.test(M.UTF8ToString(p + 20))) count += 1;
+                    call('recore_event_pop');
+                }
+                return count;
             },
             word: (offset) => view().getUint32(call('recore_memory_data', 2) + offset, true),
             hash: () => call('recore_state_hash', 0n).toString(16),
@@ -214,9 +223,15 @@ for (const [label, options] of [
     try {
         const { ms, worst } = await page.evaluate(() => window.n64.run(120));
         assert.ok(worst < 1000, `slowest frame ${worst.toFixed(0)} ms`);
+        const faults = () => page.evaluate(() => window.n64.faults());
+        assert.equal(await faults(), 1, 'the fault is reported once, not every time around');
         assert.equal(await page.evaluate(() => window.n64.load(window.n64.save())), 0);
+        await page.evaluate(() => window.n64.run(60));
+        // without a handler this cartridge has slid back into its own program by then
+        assert.equal(await faults(), options.handler === 'none' ? 0 : 1, 'reported again when a loaded state runs into it');
         await page.evaluate(() => (window.n64.reset(), window.n64.run(150)));
         assert.equal((await read(page)).boots, 2);
+        assert.equal(await faults(), 1, 'reported again after Reset');
         return `${ms.toFixed(1)} ms/frame, slowest ${worst.toFixed(0)} ms`;
     } finally {
         await page.close();
