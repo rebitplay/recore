@@ -29,4 +29,18 @@ core="$source/mupen64plus-core/src"
 cxd4="$source/mupen64plus-rsp-cxd4"
 "$cc" "${flags[@]}" -DTEST_CXD4 -I"$cxd4" "$root/tests/native/test_n64_sp_dma.c" "$cxd4/su.c" -o "$out/cxd4"
 "$out/cxd4" || status=1
+# the same as WASM with AddressSanitizer, which also sees a read whose value is thrown away
+if command -v emcc >/dev/null && command -v node >/dev/null; then
+    wasm=(-O2 -g -w -ffunction-sections -fdata-sections -Wl,--gc-sections -fsanitize=address -sINITIAL_MEMORY=268435456 -sENVIRONMENT=node -sEXIT_RUNTIME=1)
+    echo "WASM + AddressSanitizer:"
+    emcc "${wasm[@]}" -DM64P_PLUGIN_API -I"$core" -I"$core/api" -I"$source/libretro-common/include" -I"$source/custom" "$root/tests/native/test_n64_sp_dma.c" -o "$out/core.js" &
+    # ASan keeps su.c's other instructions, so its vector unit is linked too
+    emcc "${wasm[@]}" -DTEST_CXD4 -I"$cxd4" "$root/tests/native/test_n64_sp_dma.c" "$cxd4/su.c" "$cxd4"/vu/*.c -o "$out/cxd4.js" || status=1
+    wait $! || status=1
+    node "$out/core.js" &
+    node "$out/cxd4.js" || status=1
+    wait $! || status=1
+else
+    echo "WASM + AddressSanitizer: skipped (emcc not on PATH)"
+fi
 exit $status

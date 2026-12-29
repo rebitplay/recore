@@ -1,0 +1,73 @@
+--- a/mupen64plus-core/src/rsp/rsp_core.c
++++ b/mupen64plus-core/src/rsp/rsp_core.c
+@@ -32,7 +32,8 @@
+ #include "ri/ri_controller.h"
+ 
+ /* Rebit: a transfer stays in the 4 KB bank (DMEM or IMEM) it starts in and wraps around there, as on the
+- * hardware. Without the wrap it went on into the other bank, then into this struct's registers and pointers. */
++ * hardware. Without the wrap it went on into the other bank, then into this struct's registers and pointers.
++ * No RDRAM chip answers past the installed memory: reads there are 0 and writes are ignored, never a mirror. */
+ static void dma_sp_write(struct rsp_core* sp)
+ {
+     unsigned int i,j;
+@@ -48,10 +49,11 @@
+ 
+     unsigned char *spmem = (unsigned char*)sp->mem + (sp->regs[SP_MEM_ADDR_REG] & 0x1000);
+     unsigned char *dram = (unsigned char*)sp->ri->rdram.dram;
++    const size_t dram_size = sp->ri->rdram.dram_size;
+ 
+     for(j=0; j<count; j++) {
+         for(i=0; i<length; i++) {
+-            spmem[(memaddr^S8) & 0xfff] = dram[dramaddr^S8];
++            spmem[(memaddr^S8) & 0xfff] = (dramaddr < dram_size) ? dram[dramaddr^S8] : 0;
+             memaddr++;
+             dramaddr++;
+         }
+@@ -74,10 +76,12 @@
+ 
+     unsigned char *spmem = (unsigned char*)sp->mem + (sp->regs[SP_MEM_ADDR_REG] & 0x1000);
+     unsigned char *dram = (unsigned char*)sp->ri->rdram.dram;
++    const size_t dram_size = sp->ri->rdram.dram_size;
+ 
+     for(j=0; j<count; j++) {
+         for(i=0; i<length; i++) {
+-            dram[dramaddr^S8] = spmem[(memaddr^S8) & 0xfff];
++            if (dramaddr < dram_size)
++                dram[dramaddr^S8] = spmem[(memaddr^S8) & 0xfff];
+             memaddr++;
+             dramaddr++;
+         }
+--- a/mupen64plus-rsp-cxd4/su.c
++++ b/mupen64plus-rsp-cxd4/su.c
+@@ -205,7 +205,8 @@
+ MT_CMD_CLOCK       ,MT_READ_ONLY       ,MT_READ_ONLY       ,MT_READ_ONLY
+ };
+ 
+-/* Rebit: a transfer wraps around in the 4 KB bank (DMEM or IMEM) it starts in, as on the hardware. */
++/* Rebit: a transfer wraps around in the 4 KB bank (DMEM or IMEM) it starts in, as on the hardware.
++ * No RDRAM chip answers past the installed memory: reads there are 0 and writes are ignored. */
+ void SP_DMA_READ(void)
+ {
+     unsigned int offC, offD; /* SP cache and dynamic DMA pointers */
+@@ -232,10 +233,7 @@
+             offC = (count*length + *CR[0x0] + i) & 0x00000FF8ul;
+             offC |= *CR[0x0] & 0x00001000ul; /* the bank never changes */
+             offD = (count*skip + *CR[0x1] + i) & 0x00FFFFF8ul;
+-            *(pi64)(DMEM + offC) =
+-                *(pi64)(DRAM + offD)
+-              & (offD & ~MAX_DRAM_DMA_ADDR ? 0 : ~0) /* 0 if (addr > limit) */
+-            ;
++            *(pi64)(DMEM + offC) = (offD > MAX_DRAM_DMA_ADDR) ? 0 : *(pi64)(DRAM + offD);
+             i += 0x008;
+         } while (i < length);
+     } while (++count < rows);
+@@ -270,7 +268,8 @@
+             offC = (count*length + *CR[0x0] + i) & 0x00000FF8ul;
+             offC |= *CR[0x0] & 0x00001000ul; /* the bank never changes */
+             offD = (count*skip + *CR[0x1] + i) & 0x00FFFFF8ul;
+-            *(pi64)(DRAM + offD) = *(pi64)(DMEM + offC);
++            if (offD <= MAX_DRAM_DMA_ADDR)
++                *(pi64)(DRAM + offD) = *(pi64)(DMEM + offC);
+             i += 0x000008;
+         } while (i < length);
+     } while (count);

@@ -28,6 +28,11 @@
             "file": "patches/mupen64plus-sp-dma-wrap.patch",
             "sha256": "cf3eaa57f4fe8394bd81dd8f9de987019297be9e7efd14a9b1d688e7af07dc1c",
             "why": "an SP DMA did not wrap around in the 4 KB bank (DMEM or IMEM) it starts in, as the hardware does, in either direction: from the CPU's registers it ran on into the other bank, then into the core's own SP registers and pointers; the LLE RSP (cxd4) wrapped at 8 KB, into the other bank. Both now stay in the bank, and a transfer longer than 4 KB leaves its last rows there. Transfers that end inside the bank are unchanged."
+        },
+        {
+            "file": "patches/mupen64plus-sp-dma-rdram.patch",
+            "sha256": "586d18961350616d5c48fb74e5eb6c8c2fda9023ecc732f566eb7b9ddbebe3eb",
+            "why": "an SP DMA took any 24-bit RDRAM address, and rows past it, over an array of 8 MB, so a bad pointer read or wrote other memory of the emulator (rsp_core.c both ways, cxd4 its writes; cxd4 also loaded the word it then replaced by 0). On the hardware no RDRAM chip answers there: reads give 0 and writes are ignored (n64brew.dev, RDRAM Interface), as ares and today's cxd4 do. Checked before each access; transfers inside RDRAM are unchanged."
         }
     ],
     "make": {
