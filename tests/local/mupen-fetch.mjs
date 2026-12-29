@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * mupen64plus instruction fetch past the end of the ROM, audio that leaves the game's memory alone, and the
+ * mupen64plus instruction fetch past the end of the ROM, instructions that crash a game, audio that leaves the game's memory alone, and the
  * same frames as the build before it (state hashes differ between builds 5 and 6: 5 swapped played audio in RDRAM).
  * Needs a browser with WebGL2, so it is run by hand:
  *
@@ -21,7 +21,7 @@ import zlib from 'node:zlib';
 import { AUDIO, DONE, JR_RA, LOOP, n64AudioRom, n64FetchRom, NOP, WORDS } from '../fixtures/n64-test-rom.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const next = path.resolve(process.argv[2] ?? path.join(root, 'build/out/mupen64plus_recore_7.js'));
+const next = path.resolve(process.argv[2] ?? path.join(root, 'build/out/mupen64plus_recore_8.js'));
 const previous = process.argv[3] ? path.resolve(process.argv[3]) : null;
 const clientDir = path.resolve(root, process.env.REBIT_CLIENT_DIR ?? '../rebit-client');
 const { chromium } = createRequire(path.join(clientDir, 'package.json'))('@playwright/test');
@@ -104,11 +104,15 @@ async function boot(which, bytes) {
                 }
                 return { ms: (performance.now() - t0) / frames, worst };
             },
-            /** How often the core reported the fault since the last call (the client reads this log line). */
+            /** How often the core reported the fault since the last call (the client reads these log lines). */
+            again: 0,
             faults() {
                 let count = 0;
+                window.n64.again = 0;
                 for (let p = call('recore_event_next'); p; p = call('recore_event_next')) {
-                    if (/no memory at the program counter: [0-9A-F]+$/.test(M.UTF8ToString(p + 20))) count += 1;
+                    const line = M.UTF8ToString(p + 20);
+                    if (/^mupen64plus: (no memory at the program counter: [0-9A-F]+|the game crashed at: [0-9A-F]{8} \([0-9A-F]{8}\))$/.test(line)) count += 1;
+                    if (/^mupen64plus: the game (started again|goes on)$/.test(line)) window.n64.again += 1;
                     call('recore_event_pop');
                 }
                 return count;
@@ -257,6 +261,27 @@ for (const [label, options] of [
         await page.close();
     }
 });
+// builds before 8 stopped the CPU here for good: Reset did nothing, and the client saved the dead game over good states
+for (const [name, word, code] of [['BREAK', 0x0000000d, 9], ['a reserved SPECIAL', 0x0000000e, 10], ['a reserved major opcode', 0x4c000000, 10], ['LLD, not implemented', 0xd0000000, 10]])
+    for (const handler of ['record', 'repair', 'return', 'none']) await check(`${name}, handler: ${handler}`, async () => {
+        const target = 0x90000000 + MB - 16;
+        const page = await boot('next', n64FetchRom({ target, tail: [word, JR_RA, NOP, NOP], handler }));
+        try {
+            const { worst } = await page.evaluate(() => window.n64.run(60));
+            assert.ok(worst < 1000, `slowest frame ${worst.toFixed(0)} ms`);
+            const state = await read(page);
+            if (handler === 'record') assert.deepEqual([state.exceptions, (state.cause >>> 2) & 31, state.epc, state.returns], [1, code, target, 0]);
+            if (handler === 'repair') assert.equal(state.returns, 1, 'the program goes on after it');
+            const told = await page.evaluate(() => window.n64.faults());
+            assert.equal(told, handler === 'repair' ? 0 : 1, 'a crash is told once, a repaired one never');
+            await page.evaluate(() => (window.n64.reset(), window.n64.run(150)));
+            assert.equal((await read(page)).boots, 2, 'Reset boots again');
+            const after = await page.evaluate(() => [window.n64.faults(), window.n64.again]);
+            assert.deepEqual(after, [told, 1], 'the start is told, then the same crash');
+        } finally {
+            await page.close();
+        }
+    });
 const playAudio = async (which) => {
     const page = await boot(which, n64AudioRom());
     try {

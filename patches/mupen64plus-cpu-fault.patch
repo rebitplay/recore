@@ -1,0 +1,227 @@
+--- a/mupen64plus-core/src/main/savestates.c
++++ b/mupen64plus-core/src/main/savestates.c
+@@ -547,7 +547,7 @@
+ #endif
+ 
+     *r4300_last_addr() = *r4300_pc();
+-    no_memory_reported = 0;
++    cpu_fault_clear();
+ 
+     free(savestateData);
+ #ifndef __LIBRETRO__
+--- a/mupen64plus-core/src/r4300/interpreter_tlb.def
++++ b/mupen64plus-core/src/r4300/interpreter_tlb.def
+@@ -235,8 +235,9 @@
+    cp0_update_count();
+    if (g_cp0_regs[CP0_STATUS_REG] & CP0_STATUS_ERL)
+    {
+-     DebugMessage(M64MSG_ERROR, "error in ERET");
+-     stop=1;
++     /* Rebit: back from a reset or cache error, as on the hardware (it stopped the CPU for good) */
++     g_cp0_regs[CP0_STATUS_REG] &= ~CP0_STATUS_ERL;
++     generic_jump_to(g_cp0_regs[CP0_ERROREPC_REG]);
+    }
+    else
+    {
+--- a/mupen64plus-core/src/r4300/interupt.c
++++ b/mupen64plus-core/src/r4300/interupt.c
+@@ -456,7 +456,7 @@
+     g_cp0_regs[CP0_CAUSE_REG]  = 0x00000000;
+     // simulate the soft reset code which would run from the PIF ROM
+     r4300_reset_soft();
+-    no_memory_reported = 0;
++    cpu_fault_reset();
+     // clear all interrupts, reset interrupt counters back to 0
+     g_cp0_regs[CP0_COUNT_REG] = 0;
+     g_gs_vi_counter = 0;
+--- a/mupen64plus-core/src/r4300/pure_interp.c
++++ b/mupen64plus-core/src/r4300/pure_interp.c
+@@ -176,32 +176,87 @@
+ 
+ #include "interpreter.def"
+ 
+-/* Rebit: the game jumped to an address with no memory behind it (past the end of the ROM, say). It gets
+- * the CPU's instruction bus error, as an unmapped address already gives it a TLB exception: its own
+- * handler runs, and Reset still works. A handler can come straight back here (it returns to the same
+- * address, or there is none), so the attempt takes the time of an instruction and due interrupts are
+- * taken here too, or the frame would never end. */
+-int no_memory_reported = 0;
++/* Rebit: the game ran an instruction it cannot go on from: a BREAK, a reserved one, or one at an address with
++ * no memory behind it (past the end of the ROM, say). BREAK and reserved instructions stopped the emulated CPU
++ * for good, without even Reset. They raise the CPU's own exception now, so the game's handler runs as on the
++ * console: it may repair the fault and go on, or leave the crashed thread stopped. */
++enum { NO_FAULT, FAULT, FAULT_REPORTED };
++static int fault = NO_FAULT;
++static uint32_t fault_pc;
++static uint32_t fault_op;
++static int fault_ended_loop;
+ 
+-static __attribute__((noinline, cold)) void reserved_or_no_memory(uint32_t op)
++static __attribute__((noinline, cold)) void cpu_fault(uint32_t op, uint32_t cause)
+ {
+-   if (fast_mem_access(PC->addr) != &no_memory_opcode)
++   if (fault == NO_FAULT)
+    {
+-      RESERVED(op);
+-      return;
++      fault = FAULT;
++      fault_pc = PC->addr;
++      fault_op = op;
++      /* the frame goes on in the careful loop (run_after_fault) */
++      fault_ended_loop = 1;
++      stop = 1;
+    }
+-   if (!no_memory_reported)
++   g_cp0_regs[CP0_CAUSE_REG] = cause;
++   exception_general();
++}
++
++static __attribute__((noinline, cold)) void reserved_or_no_memory(uint32_t op)
++{
++   cpu_fault(op, fast_mem_access(PC->addr) == &no_memory_opcode ? CP0_CAUSE_EXCCODE_IBE : CP0_CAUSE_EXCCODE_RI);
++}
++
++/* Told between frames, before a state can be made: the client keeps the crashed game out of the automatic saves
++ * until the game goes on, a Reset or a loaded state. A handler that repaired the fault within the frame is not a crash. */
++static void report_fault(void)
++{
++   if (fault != FAULT) return;
++   fault = FAULT_REPORTED;
++   if (fast_mem_access(fault_pc) == &no_memory_opcode)
++      DebugMessage(M64MSG_ERROR, "no memory at the program counter: %" PRIX32, fault_pc);
++   else
++      DebugMessage(M64MSG_ERROR, "the game crashed at: %08" PRIX32 " (%08" PRIX32 ")", fault_pc, fault_op);
++}
++
++/* a loaded state replaced the CPU's */
++void cpu_fault_clear(void)
++{
++   fault = NO_FAULT;
++}
++
++/* Reset reached the CPU (about a second after the button). Always told: the crash may have been an earlier core's. */
++void cpu_fault_reset(void)
++{
++   fault = NO_FAULT;
++   DebugMessage(M64MSG_INFO, "the game started again");
++}
++
++/* The handler returns to the instruction after the one that failed: the game goes on. A return to anywhere else is
++ * most likely another thread, with the crashed one stopped. */
++static __attribute__((noinline)) void return_from_exception(uint32_t op)
++{
++   if (fault && g_cp0_regs[CP0_EPC_REG] == fault_pc + 4 && fast_mem_access(fault_pc) != &no_memory_opcode)
+    {
+-      no_memory_reported = 1;
+-      DebugMessage(M64MSG_ERROR, "no memory at the program counter: %" PRIX32, PC->addr);
++      if (fault == FAULT_REPORTED) DebugMessage(M64MSG_INFO, "the game goes on");
++      fault = NO_FAULT;
+    }
+-   g_cp0_regs[CP0_CAUSE_REG] = CP0_CAUSE_EXCCODE_IBE;
+-   exception_general();
+-   g_cp0_regs[CP0_COUNT_REG] += count_per_op;
+-   /* in a delay slot, the jump that owns it does this */
+-   if (!delay_slot && next_interupt <= g_cp0_regs[CP0_COUNT_REG]) gen_interupt();
++   ERET(op);
+ }
+ 
++static __attribute__((noinline, cold)) void break_instruction(uint32_t op)
++{
++   cpu_fault(op, CP0_CAUSE_EXCCODE_BP);
++}
++
++static __attribute__((noinline, cold)) void reserved_instruction(uint32_t op)
++{
++   cpu_fault(op, CP0_CAUSE_EXCCODE_RI);
++}
++
++/* what interpreter.def does for these only stops the CPU */
++#define NI reserved_instruction
++#define RESERVED reserved_instruction
++
+ void InterpretOpcode()
+ {
+ 	uint32_t op = *fast_mem_access(PC->addr);
+@@ -240,8 +295,8 @@
+ 			JALR(op);
+ 			break;
+ 		case 12: SYSCALL(op); break;
+-		case 13: /* SPECIAL opcode 13: BREAK (Not implemented) */
+-			NI(op);
++		case 13: /* SPECIAL opcode 13: BREAK */
++			break_instruction(op);
+ 			break;
+ 		case 15: SYNC(op); break;
+ 		case 16: /* SPECIAL opcode 16: MFHI */
+@@ -487,7 +542,7 @@
+ 			case 2: TLBWI(op); break;
+ 			case 6: TLBWR(op); break;
+ 			case 8: TLBP(op); break;
+-			case 24: ERET(op); break;
++			case 24: return_from_exception(op); break;
+ 			default: /* TLB sub-opcodes 0, 3..5, 7, 9..23, 25..63:
+ 			            Reserved Instructions */
+ 				RESERVED(op);
+@@ -756,12 +811,41 @@
+    stop = 0;
+    PC = &interp_PC;
+    PC->addr = last_addr = 0xa4000040;
++   cpu_fault_clear();
+ 
+    pure_interpreter_continue();
+ }
+ 
++/* The rest of a crashed game's frame, and its next ones. Such a game can go round without a jump, where interrupts
++ * are taken (no handler, or one that fails too): they are taken after every instruction here, or the frame would
++ * never end. Apart from the loop below, which must stay as fast as it was. */
++static __attribute__((noinline, cold)) void run_after_fault(void)
++{
++   do
++   {
++      stop = 0;
++      fault_ended_loop = 0;
++      while (!stop)
++      {
++         const uint32_t address = PC->addr;
++         const uint32_t count = g_cp0_regs[CP0_COUNT_REG];
++         InterpretOpcode();
++         /* going elsewhere takes time: a fault at the vector, or a lone ERET back to it, would take none */
++         if (PC->addr != address + 4 && g_cp0_regs[CP0_COUNT_REG] == count) g_cp0_regs[CP0_COUNT_REG] += count_per_op;
++         if (!stop && next_interupt <= g_cp0_regs[CP0_COUNT_REG]) gen_interupt();
++      }
++   } while (fault_ended_loop);
++   report_fault();
++}
++
+ void pure_interpreter_continue(void)
+ {
++   if (fault)
++   {
++      run_after_fault();
++      return;
++   }
++
+    stop = 0;
+ 
+    while (!stop)
+@@ -774,4 +858,6 @@
+ #endif
+      InterpretOpcode();
+    }
++
++   if (fault) run_after_fault();
+ }
+--- a/mupen64plus-core/src/r4300/pure_interp.h
++++ b/mupen64plus-core/src/r4300/pure_interp.h
+@@ -25,8 +25,8 @@
+ void pure_interpreter(void);
+ void pure_interpreter_continue(void);
+ 
+-/* Rebit: the game ran where there is no memory, and that was logged (the client keeps the crashed game
+- * out of the automatic saves). Cleared when a reset or a loaded state replaces the CPU's state. */
+-extern int no_memory_reported;
++/* Rebit: a loaded state or a Reset replaced the CPU's state, so a crash before it is over (pure_interp.c). */
++void cpu_fault_clear(void);
++void cpu_fault_reset(void);
+ 
+ #endif /* M64P_R4300_PURE_INTERP_H */

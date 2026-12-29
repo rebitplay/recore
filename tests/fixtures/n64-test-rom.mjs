@@ -27,7 +27,8 @@ export const JR_RA = jr(RA);
 export const LOOP = 0x1000ffff;
 const count = (offset) => [lw(T1, offset, T0), addiu(T1, T1, 1), sw(T1, offset, T0)];
 
-/** `tail` holds the cartridge's last words. `handler`: 'record', 'return' (straight back to the bad address) or 'none'. */
+/** `tail` holds the cartridge's last words. `handler`: 'record' (then runs the heartbeat, as another thread would),
+ * 'repair' (goes on after the bad instruction), 'return' (straight back to the bad address) or 'none'. */
 export function n64FetchRom({ target, size = 1 << 20, tail = [], handler = 'record' }) {
     // counts forever: the CPU is alive
     const heartbeat = [lui(T0, BASE >>> 16), ...count(WORDS.heartbeat), 0x1000fffc, NOP];
@@ -40,12 +41,13 @@ export function n64FetchRom({ target, size = 1 << 20, tail = [], handler = 'reco
     ];
     // the soft reset's own interrupt also comes here: only the jump's exception is recorded
     const interruptFirst = [mfc0(T5, 13), (0x31ad0000 | 0x7c) >>> 0, 0x15a00003, NOP, ERET, NOP];
+    const repair = [...interruptFirst, mfc0(T3, 14), addiu(T3, T3, 4), mtc0(T3, 14), NOP, ERET, NOP];
     const copy = (words, address) => words.flatMap((word, i) => [...li(T2, word), sw(T2, address + i * 4, T0)]);
     const program = [
         lui(T0, BASE >>> 16),
         ...count(WORDS.boots),
         ...copy(heartbeat, 0x300),
-        ...copy({ record: [...interruptFirst, ...onException], return: [ERET, NOP], none: [] }[handler], 0x180),
+        ...copy({ record: [...interruptFirst, ...onException], repair, return: [ERET, NOP], none: [] }[handler], 0x180),
         ...li(T3, target),
         jalr(T3), NOP,
         ...count(WORDS.returns),
