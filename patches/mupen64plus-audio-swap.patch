@@ -1,0 +1,41 @@
+--- a/custom/mupen64plus-core/plugin/audio_libretro/audio_backend_libretro.c
++++ b/custom/mupen64plus-core/plugin/audio_libretro/audio_backend_libretro.c
+@@ -127,19 +127,8 @@ static void aiLenChanged(void* user_data, const void* buffer, size_t size)
+    double ratio;
+    struct resampler_data data = {0};
+    int16_t *out      = NULL;
+-   int16_t *raw_data = (int16_t*)buffer;
++   const int16_t *raw_data = (const int16_t*)buffer;
+    size_t frames     = size / 4;
+-   uint8_t *p        = (uint8_t*)buffer;
+-
+-   for (i = 0; i < size; i += 4)
+-   {
+-      p[i ] ^= p[i + 2];
+-      p[i + 2] ^= p[i ];
+-      p[i ] ^= p[i + 2];
+-      p[i + 1] ^= p[i + 3];
+-      p[i + 3] ^= p[i + 1];
+-      p[i + 1] ^= p[i + 3];
+-   }
+ 
+ audio_batch:
+    out               = NULL;
+@@ -158,7 +147,16 @@ audio_batch:
+    data.input_frames = frames;
+    data.ratio        = ratio;
+ 
+-   convert_s16_to_float(audio_in_buffer_float, raw_data, frames * 2, 1.0f);
++   /* Rebit: left and right are swapped in a copy (the output buffer is free until the conversion below).
++    * The buffer is the game's own memory, which the hardware only reads: a game that has already reused the
++    * end of it for something else had that swapped too, and crashed (Mario Party 2). */
++   for (i = 0; i < frames * 2; i += 2)
++   {
++      audio_out_buffer_s16[i]     = raw_data[i + 1];
++      audio_out_buffer_s16[i + 1] = raw_data[i];
++   }
++
++   convert_s16_to_float(audio_in_buffer_float, audio_out_buffer_s16, frames * 2, 1.0f);
+    resampler->process(resampler_audio_data, &data);
+    convert_float_to_s16(audio_out_buffer_s16, audio_out_buffer_float, data.output_frames * 2);
+ 

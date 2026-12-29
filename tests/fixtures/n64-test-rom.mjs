@@ -62,3 +62,32 @@ export function n64FetchRom({ target, size = 1 << 20, tail = [], handler = 'reco
     tail.forEach((word, i) => view.setUint32(end - (tail.length - i) * 4, word));
     return rom;
 }
+
+/** Where the audio cartridge keeps its samples, and how many bytes the AI is told to play. */
+export const AUDIO = { address: 0x2000, bytes: 0x400, left: 0x1000, right: 0xf800 };
+
+/** Queues two buffers on the audio interface, then counts for ever: RDRAM must stay as the program wrote it. */
+export function n64AudioRom() {
+    const AI = 0xa4500000;
+    const { address, bytes, left, right } = AUDIO;
+    const program = [
+        lui(T0, BASE >>> 16),
+        ...li(T1, BASE + address),
+        ...li(T2, ((left << 16) | right) >>> 0),
+        ...li(T3, BASE + address + bytes * 2),
+        sw(T2, 0, T1), addiu(T1, T1, 4), ((5 << 26) | (T1 << 21) | (T3 << 16) | 0xfffd) >>> 0, NOP, // bne
+        ...li(T1, AI),
+        ...li(T2, 1), sw(T2, 8, T1), // DMA on
+        ...li(T2, 0x5ff), sw(T2, 0x10, T1), ...li(T2, 15), sw(T2, 0x14, T1), // about 32 kHz, 16 bits
+        ...li(T2, address), sw(T2, 0, T1), ...li(T2, bytes), sw(T2, 4, T1), // played at once
+        ...li(T2, address + bytes), sw(T2, 0, T1), ...li(T2, bytes), sw(T2, 4, T1), // queued behind it
+        ...count(WORDS.heartbeat), 0x1000fffc, NOP,
+    ];
+    const rom = new Uint8Array(1 << 20);
+    const view = new DataView(rom.buffer);
+    [0x80371240, 0x0000000f, 0x80000400].forEach((word, i) => view.setUint32(i * 4, word));
+    rom.set(new TextEncoder().encode('REBIT AUDIO TEST    '), 0x20);
+    rom[0x3e] = 0x45;
+    program.forEach((word, i) => view.setUint32(0x40 + i * 4, word));
+    return rom;
+}

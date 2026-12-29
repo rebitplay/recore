@@ -1,6 +1,6 @@
 {
     "emulatorCore": "mupen64plus",
-    "build": 5,
+    "build": 6,
     "system": "nintendo-64",
     "source": {
         "repository": "https://github.com/rebitplay/mupen64plus-libretro.git",
@@ -18,6 +18,11 @@
             "file": "patches/mupen64plus-fetch-bounds.patch",
             "sha256": "de9b5618ab8251f82fc36cc03bd6aea0061219de011fe8749bc82133e4c73124",
             "why": "the interpreter fetched instructions from the ROM without checking its size, so a game that jumped past its end read outside the emulator's memory and stopped it (\"memory access out of bounds\"). Such a fetch is now the CPU's instruction bus error, handled by the game as a TLB miss already is, and logged once per boot or loaded state so the client can keep the crashed game out of the automatic saves."
+        },
+        {
+            "file": "patches/mupen64plus-audio-swap.patch",
+            "sha256": "ff1900ae1b3e641d71c92f87f707490de2073b11f03a1c73735289e5109eae3c",
+            "why": "the audio output swapped left and right in the game's own RDRAM before playing it; the hardware only reads there. Mario Party 2 reuses the end of a buffer that is still queued for the next RSP task, so the swap broke that task's pointers and the game crashed on a screen change after Start (Harbor #2701). The swap is made in a copy; the sound is the same."
         }
     ],
     "make": {

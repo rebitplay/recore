@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /*
- * mupen64plus instruction fetch past the end of the ROM, and the same frames as the build before it.
+ * mupen64plus instruction fetch past the end of the ROM, audio that leaves the game's memory alone, and the
+ * same frames as the build before it (state hashes differ between builds 5 and 6: 5 swapped played audio in RDRAM).
  * Needs a browser with WebGL2, so it is run by hand:
  *
  *   REBIT_CLIENT_DIR=../rebit-client node tests/local/mupen-fetch.mjs [new.js] [old.js]
@@ -17,10 +18,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-import { DONE, JR_RA, LOOP, n64FetchRom, NOP, WORDS } from '../fixtures/n64-test-rom.mjs';
+import { AUDIO, DONE, JR_RA, LOOP, n64AudioRom, n64FetchRom, NOP, WORDS } from '../fixtures/n64-test-rom.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const next = path.resolve(process.argv[2] ?? path.join(root, 'build/out/mupen64plus_recore_5.js'));
+const next = path.resolve(process.argv[2] ?? path.join(root, 'build/out/mupen64plus_recore_6.js'));
 const previous = process.argv[3] ? path.resolve(process.argv[3]) : null;
 const clientDir = path.resolve(root, process.env.REBIT_CLIENT_DIR ?? '../rebit-client');
 const { chromium } = createRequire(path.join(clientDir, 'package.json'))('@playwright/test');
@@ -113,6 +114,25 @@ async function boot(which, bytes) {
                 return count;
             },
             word: (offset) => view().getUint32(call('recore_memory_data', 2) + offset, true),
+            /** Runs and returns the sound: how many stereo frames, a hash, and the loudest left and right sample. */
+            sound(frames, from = 0, press = false) {
+                call('recore_audio_clear');
+                let count = 0;
+                let hash = 0;
+                const loudest = [0, 0];
+                for (let f = from; f < from + frames; f += 1) {
+                    window.n64.run(1, f, press);
+                    for (let n = call('recore_audio_read', 8192); n; n = call('recore_audio_read', 8192)) {
+                        const pcm = new Int16Array(M.HEAPU8.buffer, call('recore_audio_buffer'), n * 2);
+                        count += n;
+                        pcm.forEach((v, i) => {
+                            hash = (Math.imul(hash, 31) + v) | 0;
+                            if (Math.abs(v) > Math.abs(loudest[i & 1])) loudest[i & 1] = v;
+                        });
+                    }
+                }
+                return { count, hash, loudest };
+            },
             hash: () => call('recore_state_hash', 0n).toString(16),
             reset: () => call('recore_reset'),
             save() {
@@ -237,6 +257,26 @@ for (const [label, options] of [
         await page.close();
     }
 });
+const playAudio = async (which) => {
+    const page = await boot(which, n64AudioRom());
+    try {
+        const sound = await page.evaluate(() => window.n64.sound(60));
+        const words = await page.evaluate(({ address, bytes }) => Array.from({ length: bytes / 2 }, (_, i) => window.n64.word(address + i * 4)), AUDIO);
+        assert.ok((await read(page)).heartbeat > 0, 'the cartridge runs');
+        return { sound, changed: words.filter((word) => word !== ((AUDIO.left << 16) | AUDIO.right) >>> 0).length };
+    } finally {
+        await page.close();
+    }
+};
+await check('playing sound leaves the memory it is played from as the game wrote it', async () => {
+    const { sound, changed } = await playAudio('next');
+    assert.equal(changed, 0, `${changed} words changed`);
+    assert.ok(sound.loudest[0] > 0x800 && sound.loudest[1] < -0x400, `left and right in place: ${sound.loudest}`);
+    if (!previous) return null;
+    const before = await playAudio('previous');
+    assert.deepEqual(sound, before.sound, 'the same sound as the previous build');
+    return `the same sound as the previous build, which changed ${before.changed} words`;
+});
 if (previous) {
     await check('control: the previous build stops on the same cartridge', async () => {
         const page = await boot('previous', n64FetchRom({ target: 0x9f000000 }));
@@ -249,7 +289,7 @@ if (previous) {
                     return error.message;
                 }
             });
-            assert.match(message, /out of bounds/);
+            assert.match(message, /out of bounds|^ran$/); // builds before 4 stopped here
             return message;
         } finally {
             await page.close();
