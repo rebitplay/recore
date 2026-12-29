@@ -9,6 +9,8 @@
   `REBIT_FIXTURES=/tmp/rt-fixtures` it also tests the `link-mgba` extension against the real mGBA
   core: natively (the mgba recipe's source built by `native-core.mjs`) and, after `build.mjs
   recipes/mgba.json`, as WASM with the sanitizers.
+- `test-n64-sp-dma.sh [source folder]`: the mupen64plus recipe's SP DMA (CPU registers and LLE RSP)
+  on local arrays against the hardware's 4 KB wrap (gcc or clang, no cartridge).
 - `native-core.mjs recipes/<emulator-core>.json <dir> [cc]`: the recipe's emulator core built
   natively with its `nativeTest` make arguments, for `test-native.sh`.
 - Headless artifact tests: `node --test 'tests/wasm/*.test.mjs'` (after building). The link test

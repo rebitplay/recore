@@ -1,6 +1,6 @@
 {
     "emulatorCore": "mupen64plus",
-    "build": 6,
+    "build": 7,
     "system": "nintendo-64",
     "source": {
         "repository": "https://github.com/rebitplay/mupen64plus-libretro.git",
@@ -23,6 +23,11 @@
             "file": "patches/mupen64plus-audio-swap.patch",
             "sha256": "ff1900ae1b3e641d71c92f87f707490de2073b11f03a1c73735289e5109eae3c",
             "why": "the audio output swapped left and right in the game's own RDRAM before playing it; the hardware only reads there. Mario Party 2 reuses the end of a buffer that is still queued for the next RSP task, so the swap broke that task's pointers and the game crashed on a screen change after Start (Harbor #2701). The swap is made in a copy; the sound is the same."
+        },
+        {
+            "file": "patches/mupen64plus-sp-dma-wrap.patch",
+            "sha256": "cf3eaa57f4fe8394bd81dd8f9de987019297be9e7efd14a9b1d688e7af07dc1c",
+            "why": "an SP DMA did not wrap around in the 4 KB bank (DMEM or IMEM) it starts in, as the hardware does, in either direction: from the CPU's registers it ran on into the other bank, then into the core's own SP registers and pointers; the LLE RSP (cxd4) wrapped at 8 KB, into the other bank. Both now stay in the bank, and a transfer longer than 4 KB leaves its last rows there. Transfers that end inside the bank are unchanged."
         }
     ],
     "make": {

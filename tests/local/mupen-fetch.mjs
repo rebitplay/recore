@@ -21,7 +21,7 @@ import zlib from 'node:zlib';
 import { AUDIO, DONE, JR_RA, LOOP, n64AudioRom, n64FetchRom, NOP, WORDS } from '../fixtures/n64-test-rom.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const next = path.resolve(process.argv[2] ?? path.join(root, 'build/out/mupen64plus_recore_6.js'));
+const next = path.resolve(process.argv[2] ?? path.join(root, 'build/out/mupen64plus_recore_7.js'));
 const previous = process.argv[3] ? path.resolve(process.argv[3]) : null;
 const clientDir = path.resolve(root, process.env.REBIT_CLIENT_DIR ?? '../rebit-client');
 const { chromium } = createRequire(path.join(clientDir, 'package.json'))('@playwright/test');

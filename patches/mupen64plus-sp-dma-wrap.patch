@@ -1,0 +1,98 @@
+--- a/mupen64plus-core/src/rsp/rsp_core.c
++++ b/mupen64plus-core/src/rsp/rsp_core.c
+@@ -31,6 +31,8 @@
+ #include "rdp/rdp_core.h"
+ #include "ri/ri_controller.h"
+ 
++/* Rebit: a transfer stays in the 4 KB bank (DMEM or IMEM) it starts in and wraps around there, as on the
++ * hardware. Without the wrap it went on into the other bank, then into this struct's registers and pointers. */
+ static void dma_sp_write(struct rsp_core* sp)
+ {
+     unsigned int i,j;
+@@ -49,7 +51,7 @@ static void dma_sp_write(struct rsp_core* sp)
+ 
+     for(j=0; j<count; j++) {
+         for(i=0; i<length; i++) {
+-            spmem[memaddr^S8] = dram[dramaddr^S8];
++            spmem[(memaddr^S8) & 0xfff] = dram[dramaddr^S8];
+             memaddr++;
+             dramaddr++;
+         }
+@@ -75,7 +77,7 @@ static void dma_sp_read(struct rsp_core* sp)
+ 
+     for(j=0; j<count; j++) {
+         for(i=0; i<length; i++) {
+-            dram[dramaddr^S8] = spmem[memaddr^S8];
++            dram[dramaddr^S8] = spmem[(memaddr^S8) & 0xfff];
+             memaddr++;
+             dramaddr++;
+         }
+--- a/mupen64plus-rsp-cxd4/su.c
++++ b/mupen64plus-rsp-cxd4/su.c
+@@ -205,29 +205,32 @@ MT_CMD_START       ,MT_CMD_END         ,MT_READ_ONLY       ,MT_CMD_STATUS,
+ MT_CMD_CLOCK       ,MT_READ_ONLY       ,MT_READ_ONLY       ,MT_READ_ONLY
+ };
+ 
++/* Rebit: a transfer wraps around in the 4 KB bank (DMEM or IMEM) it starts in, as on the hardware. */
+ void SP_DMA_READ(void)
+ {
+     unsigned int offC, offD; /* SP cache and dynamic DMA pointers */
+     register unsigned int length;
+     register unsigned int count;
++    register unsigned int rows;
+     register unsigned int skip;
+ 
+     length = (GET_RCP_REG(SP_RD_LEN_REG) & 0x00000FFFul) >>  0;
+-    count  = (GET_RCP_REG(SP_RD_LEN_REG) & 0x000FF000ul) >> 12;
++    rows   = (GET_RCP_REG(SP_RD_LEN_REG) & 0x000FF000ul) >> 12;
+     skip   = (GET_RCP_REG(SP_RD_LEN_REG) & 0xFFF00000ul) >> 20;
+ #ifdef _DEBUG
+     length |= 07; /* already corrected by mtc0 */
+ #endif
+     ++length;
+-    ++count;
++    ++rows;
++    count = 0; /* first row first: past 4 KB, later rows replace earlier ones */
+     skip += length;
+     do {
+         register unsigned int i;
+ 
+         i = 0;
+-        --count;
+         do {
+-            offC = (count*length + *CR[0x0] + i) & 0x00001FF8ul;
++            offC = (count*length + *CR[0x0] + i) & 0x00000FF8ul;
++            offC |= *CR[0x0] & 0x00001000ul; /* the bank never changes */
+             offD = (count*skip + *CR[0x1] + i) & 0x00FFFFF8ul;
+             *(pi64)(DMEM + offC) =
+                 *(pi64)(DRAM + offD)
+@@ -235,10 +238,8 @@ void SP_DMA_READ(void)
+             ;
+             i += 0x008;
+         } while (i < length);
+-    } while (count);
++    } while (++count < rows);
+ 
+-    if ((*CR[0x0] & 0x1000) ^ (offC & 0x1000))
+-        message("DMA over the DMEM-to-IMEM gap.");
+     GET_RCP_REG(SP_DMA_BUSY_REG)  =  0x00000000;
+     GET_RCP_REG(SP_STATUS_REG)   &= ~SP_STATUS_DMA_BUSY;
+     return;
+@@ -266,15 +267,14 @@ void SP_DMA_WRITE(void)
+         i = 0;
+         --count;
+         do {
+-            offC = (count*length + *CR[0x0] + i) & 0x00001FF8ul;
++            offC = (count*length + *CR[0x0] + i) & 0x00000FF8ul;
++            offC |= *CR[0x0] & 0x00001000ul; /* the bank never changes */
+             offD = (count*skip + *CR[0x1] + i) & 0x00FFFFF8ul;
+             *(pi64)(DRAM + offD) = *(pi64)(DMEM + offC);
+             i += 0x000008;
+         } while (i < length);
+     } while (count);
+ 
+-    if ((*CR[0x0] & 0x1000) ^ (offC & 0x1000))
+-        message("DMA over the DMEM-to-IMEM gap.");
+     GET_RCP_REG(SP_DMA_BUSY_REG)  =  0x00000000;
+     GET_RCP_REG(SP_STATUS_REG)   &= ~SP_STATUS_DMA_BUSY;
+     return;
