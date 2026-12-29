@@ -8,6 +8,7 @@
 const BASE = 0xa0000000;
 export const WORDS = { boots: 0x400, heartbeat: 0x404, exceptions: 0x408, cause: 0x40c, epc: 0x410, returns: 0x414 };
 export const DONE = 0xa0000300;
+export const CODE = 0xa0000500;
 
 const [T0, T1, T2, T3, T5, RA] = [8, 9, 10, 11, 13, 31];
 const lui = (rt, v) => (0x3c000000 | (rt << 16) | (v & 0xffff)) >>> 0;
@@ -27,9 +28,9 @@ export const JR_RA = jr(RA);
 export const LOOP = 0x1000ffff;
 const count = (offset) => [lw(T1, offset, T0), addiu(T1, T1, 1), sw(T1, offset, T0)];
 
-/** `tail` holds the cartridge's last words. `handler`: 'record' (then runs the heartbeat, as another thread would),
- * 'repair' (goes on after the bad instruction), 'return' (straight back to the bad address) or 'none'. */
-export function n64FetchRom({ target, size = 1 << 20, tail = [], handler = 'record' }) {
+/** `tail` holds the cartridge's last words, `code` words the program puts in RDRAM at CODE first. `handler`: 'record' (then runs the heartbeat, as another thread would),
+ * 'repair' (goes on after the bad instruction), 'patch' (puts a nop in its place and runs it again), 'return' (straight back to the bad address) or 'none'. */
+export function n64FetchRom({ target, size = 1 << 20, tail = [], code = [], handler = 'record' }) {
     // counts forever: the CPU is alive
     const heartbeat = [lui(T0, BASE >>> 16), ...count(WORDS.heartbeat), 0x1000fffc, NOP];
     const onException = [
@@ -42,12 +43,14 @@ export function n64FetchRom({ target, size = 1 << 20, tail = [], handler = 'reco
     // the soft reset's own interrupt also comes here: only the jump's exception is recorded
     const interruptFirst = [mfc0(T5, 13), (0x31ad0000 | 0x7c) >>> 0, 0x15a00003, NOP, ERET, NOP];
     const repair = [...interruptFirst, mfc0(T3, 14), addiu(T3, T3, 4), mtc0(T3, 14), NOP, ERET, NOP];
+    const patch = [...interruptFirst, mfc0(T3, 14), sw(0, 0, T3), ERET, NOP];
     const copy = (words, address) => words.flatMap((word, i) => [...li(T2, word), sw(T2, address + i * 4, T0)]);
     const program = [
         lui(T0, BASE >>> 16),
         ...count(WORDS.boots),
         ...copy(heartbeat, 0x300),
-        ...copy({ record: [...interruptFirst, ...onException], repair, return: [ERET, NOP], none: [] }[handler], 0x180),
+        ...copy({ record: [...interruptFirst, ...onException], repair, patch, return: [ERET, NOP], none: [] }[handler], 0x180),
+        ...copy(code, CODE - BASE),
         ...li(T3, target),
         jalr(T3), NOP,
         ...count(WORDS.returns),

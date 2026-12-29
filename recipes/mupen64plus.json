@@ -36,8 +36,8 @@
         },
         {
             "file": "patches/mupen64plus-cpu-fault.patch",
-            "sha256": "2aa7e911fdd125a62002b176eedfa0e68f9624012b2f01cd9fc58588d2e21651",
-            "why": "a BREAK, a reserved or an unimplemented instruction stopped the emulated CPU for good: Reset said it worked and did nothing, and the client went on saving the dead game over good states. They raise the CPU's own exception now (breakpoint, reserved instruction), so the game's handler runs as on the hardware. A crash the game does not come back from is logged between frames, and so is the game going on or starting again, for the client's automatic saves. A crashed game that goes round without a jump still ends its frames; ERET with ERL set returns to ErrorEPC instead of stopping the CPU."
+            "sha256": "b407e5c99ff44d05eba2f6923c62a818e60aabad01763f9df506835b90fb97d3",
+            "why": "a BREAK, a reserved or an unimplemented instruction stopped the emulated CPU for good: Reset said it worked and did nothing, and the client went on saving the dead game over good states. They raise the CPU's own exception now (breakpoint, reserved instruction; TGE to TNEI the trap one, only when their condition holds), so the game's handler runs as on the hardware. A crash the game does not come back from is logged between frames (it comes back when an ERET takes the crashed thread on, by all its registers: another thread can be interrupted at the same address), and so is the game going on or starting again, for the client's automatic saves. A crashed game that goes round without a jump still ends its frames; ERET with ERL set returns to ErrorEPC instead of stopping the CPU."
         }
     ],
     "make": {

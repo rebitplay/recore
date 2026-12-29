@@ -36,7 +36,15 @@
      g_gs_vi_counter = 0;
 --- a/mupen64plus-core/src/r4300/pure_interp.c
 +++ b/mupen64plus-core/src/r4300/pure_interp.c
-@@ -176,32 +176,87 @@
+@@ -23,6 +23,7 @@
+ 
+ #define __STDC_FORMAT_MACROS
+ #include <inttypes.h>
++#include <string.h>
+ 
+ #include "api/callbacks.h"
+ #include "api/debugger.h"
+@@ -176,32 +177,137 @@
  
  #include "interpreter.def"
  
@@ -54,31 +62,39 @@
 +static int fault = NO_FAULT;
 +static uint32_t fault_pc;
 +static uint32_t fault_op;
++static uint32_t fault_epc;
++static int fault_no_memory;
++static int64_t fault_reg[32];
 +static int fault_ended_loop;
- 
--static __attribute__((noinline, cold)) void reserved_or_no_memory(uint32_t op)
++
 +static __attribute__((noinline, cold)) void cpu_fault(uint32_t op, uint32_t cause)
- {
--   if (fast_mem_access(PC->addr) != &no_memory_opcode)
-+   if (fault == NO_FAULT)
-    {
--      RESERVED(op);
--      return;
++{
++   const int first = fault == NO_FAULT;
++   if (first)
++   {
 +      fault = FAULT;
 +      fault_pc = PC->addr;
 +      fault_op = op;
 +      /* the frame goes on in the careful loop (run_after_fault) */
 +      fault_ended_loop = 1;
 +      stop = 1;
-    }
--   if (!no_memory_reported)
++   }
 +   g_cp0_regs[CP0_CAUSE_REG] = cause;
 +   exception_general();
++   if (first)
++   {
++      fault_epc = g_cp0_regs[CP0_EPC_REG];
++      fault_no_memory = cause == CP0_CAUSE_EXCCODE_IBE;
++      memcpy(fault_reg, reg, sizeof(fault_reg));
++   }
 +}
-+
-+static __attribute__((noinline, cold)) void reserved_or_no_memory(uint32_t op)
-+{
-+   cpu_fault(op, fast_mem_access(PC->addr) == &no_memory_opcode ? CP0_CAUSE_EXCCODE_IBE : CP0_CAUSE_EXCCODE_RI);
+ 
+ static __attribute__((noinline, cold)) void reserved_or_no_memory(uint32_t op)
+ {
+-   if (fast_mem_access(PC->addr) != &no_memory_opcode)
++   /* PC was just fetched from: looking again cannot miss in the TLB */
++   const int no_memory = op == no_memory_opcode && fast_mem_access(PC->addr) == &no_memory_opcode;
++   cpu_fault(op, no_memory ? CP0_CAUSE_EXCCODE_IBE : CP0_CAUSE_EXCCODE_RI);
 +}
 +
 +/* Told between frames, before a state can be made: the client keeps the crashed game out of the automatic saves
@@ -87,7 +103,7 @@
 +{
 +   if (fault != FAULT) return;
 +   fault = FAULT_REPORTED;
-+   if (fast_mem_access(fault_pc) == &no_memory_opcode)
++   if (fault_no_memory)
 +      DebugMessage(M64MSG_ERROR, "no memory at the program counter: %" PRIX32, fault_pc);
 +   else
 +      DebugMessage(M64MSG_ERROR, "the game crashed at: %08" PRIX32 " (%08" PRIX32 ")", fault_pc, fault_op);
@@ -106,25 +122,38 @@
 +   DebugMessage(M64MSG_INFO, "the game started again");
 +}
 +
-+/* The handler returns to the instruction after the one that failed: the game goes on. A return to anywhere else is
-+ * most likely another thread, with the crashed one stopped. */
++/* Whether an ERET takes the crashed thread on: to the instruction after the one that failed, or to the same one with
++ * another in its place. The address alone does not say it: another thread may be interrupted there in the same code
++ * (the instruction after a division's BREAK is where every good division goes on). So every register must be the
++ * crashed thread's (k0 and k1 are the handler's own); in doubt the game stays crashed. fault_pc is only read where no
++ * TLB is involved: the page may be gone, and a miss here would be an exception the game never had. */
++static __attribute__((noinline, cold)) int fault_repaired(void)
++{
++   const uint32_t epc = g_cp0_regs[CP0_EPC_REG];
++   int i;
++
++   if (fault_no_memory) return 0;
++   if (epc != fault_pc + 4
++    && !(epc == fault_epc && (fault_pc & UINT32_C(0xC0000000)) == UINT32_C(0x80000000) && *fast_mem_access(fault_pc) != fault_op))
++      return 0;
++   for (i = 1; i < 32; i++)
++      if (i != 26 && i != 27 && reg[i] != fault_reg[i]) return 0;
++   return 1;
++}
++
 +static __attribute__((noinline)) void return_from_exception(uint32_t op)
 +{
-+   if (fault && g_cp0_regs[CP0_EPC_REG] == fault_pc + 4 && fast_mem_access(fault_pc) != &no_memory_opcode)
++   if (fault && fault_repaired())
     {
--      no_memory_reported = 1;
--      DebugMessage(M64MSG_ERROR, "no memory at the program counter: %" PRIX32, PC->addr);
+-      RESERVED(op);
+-      return;
 +      if (fault == FAULT_REPORTED) DebugMessage(M64MSG_INFO, "the game goes on");
 +      fault = NO_FAULT;
     }
--   g_cp0_regs[CP0_CAUSE_REG] = CP0_CAUSE_EXCCODE_IBE;
--   exception_general();
--   g_cp0_regs[CP0_COUNT_REG] += count_per_op;
--   /* in a delay slot, the jump that owns it does this */
--   if (!delay_slot && next_interupt <= g_cp0_regs[CP0_COUNT_REG]) gen_interupt();
+-   if (!no_memory_reported)
 +   ERET(op);
- }
- 
++}
++
 +static __attribute__((noinline, cold)) void break_instruction(uint32_t op)
 +{
 +   cpu_fault(op, CP0_CAUSE_EXCCODE_BP);
@@ -135,6 +164,34 @@
 +   cpu_fault(op, CP0_CAUSE_EXCCODE_RI);
 +}
 +
++/* TGE, TGEU, TLT, TLTU, TNE and the immediate ones: the CPU's trap exception when the condition holds, else nothing */
++static __attribute__((noinline, cold)) void trap_instruction(uint32_t op)
++{
++   const int immediate = (op >> 26) != 0;
++   const int64_t a = reg[RS_OF(op)];
++   const int64_t b = immediate ? (int64_t) IMM16S_OF(op) : reg[RT_OF(op)];
++   int trap;
++
++   switch ((immediate ? RT_OF(op) : op) & 7)
+    {
+-      no_memory_reported = 1;
+-      DebugMessage(M64MSG_ERROR, "no memory at the program counter: %" PRIX32, PC->addr);
++      case 0: trap = a >= b; break;
++      case 1: trap = (uint64_t) a >= (uint64_t) b; break;
++      case 2: trap = a < b; break;
++      case 3: trap = (uint64_t) a < (uint64_t) b; break;
++      case 4: trap = a == b; break;
++      default: trap = a != b; break;
+    }
+-   g_cp0_regs[CP0_CAUSE_REG] = CP0_CAUSE_EXCCODE_IBE;
+-   exception_general();
+-   g_cp0_regs[CP0_COUNT_REG] += count_per_op;
+-   /* in a delay slot, the jump that owns it does this */
+-   if (!delay_slot && next_interupt <= g_cp0_regs[CP0_COUNT_REG]) gen_interupt();
++   if (trap) cpu_fault(op, CP0_CAUSE_EXCCODE_TR);
++   else ADD_TO_PC(1);
+ }
+ 
 +/* what interpreter.def does for these only stops the CPU */
 +#define NI reserved_instruction
 +#define RESERVED reserved_instruction
@@ -142,7 +199,7 @@
  void InterpretOpcode()
  {
  	uint32_t op = *fast_mem_access(PC->addr);
-@@ -240,8 +295,8 @@
+@@ -240,8 +346,8 @@
  			JALR(op);
  			break;
  		case 12: SYSCALL(op); break;
@@ -153,7 +210,51 @@
  			break;
  		case 15: SYNC(op); break;
  		case 16: /* SPECIAL opcode 16: MFHI */
-@@ -487,7 +542,7 @@
+@@ -330,15 +436,15 @@
+ 			if (RD_OF(op) != 0) DSUBU(op);
+ 			else                NOP(0);
+ 			break;
+-		case 48: /* SPECIAL opcode 48: TGE (Not implemented) */
+-		case 49: /* SPECIAL opcode 49: TGEU (Not implemented) */
+-		case 50: /* SPECIAL opcode 50: TLT (Not implemented) */
+-		case 51: /* SPECIAL opcode 51: TLTU (Not implemented) */
+-			NI(op);
++		case 48: /* SPECIAL opcode 48: TGE */
++		case 49: /* SPECIAL opcode 49: TGEU */
++		case 50: /* SPECIAL opcode 50: TLT */
++		case 51: /* SPECIAL opcode 51: TLTU */
++			trap_instruction(op);
+ 			break;
+ 		case 52: TEQ(op); break;
+-		case 54: /* SPECIAL opcode 54: TNE (Not implemented) */
+-			NI(op);
++		case 54: /* SPECIAL opcode 54: TNE */
++			trap_instruction(op);
+ 			break;
+ 		case 56: /* SPECIAL opcode 56: DSLL */
+ 			if (RD_OF(op) != 0) DSLL(op);
+@@ -388,13 +494,13 @@
+ 			if (IS_RELATIVE_IDLE_LOOP(op, PC->addr)) BGEZL_IDLE(op);
+ 			else                                     BGEZL(op);
+ 			break;
+-		case 8: /* REGIMM opcode 8: TGEI (Not implemented) */
+-		case 9: /* REGIMM opcode 9: TGEIU (Not implemented) */
+-		case 10: /* REGIMM opcode 10: TLTI (Not implemented) */
+-		case 11: /* REGIMM opcode 11: TLTIU (Not implemented) */
+-		case 12: /* REGIMM opcode 12: TEQI (Not implemented) */
+-		case 14: /* REGIMM opcode 14: TNEI (Not implemented) */
+-			NI(op);
++		case 8: /* REGIMM opcode 8: TGEI */
++		case 9: /* REGIMM opcode 9: TGEIU */
++		case 10: /* REGIMM opcode 10: TLTI */
++		case 11: /* REGIMM opcode 11: TLTIU */
++		case 12: /* REGIMM opcode 12: TEQI */
++		case 14: /* REGIMM opcode 14: TNEI */
++			trap_instruction(op);
+ 			break;
+ 		case 16: /* REGIMM opcode 16: BLTZAL */
+ 			if (IS_RELATIVE_IDLE_LOOP(op, PC->addr)) BLTZAL_IDLE(op);
+@@ -487,7 +593,7 @@
  			case 2: TLBWI(op); break;
  			case 6: TLBWR(op); break;
  			case 8: TLBP(op); break;
@@ -162,7 +263,7 @@
  			default: /* TLB sub-opcodes 0, 3..5, 7, 9..23, 25..63:
  			            Reserved Instructions */
  				RESERVED(op);
-@@ -756,12 +811,41 @@
+@@ -756,12 +862,41 @@
     stop = 0;
     PC = &interp_PC;
     PC->addr = last_addr = 0xa4000040;
@@ -204,7 +305,7 @@
     stop = 0;
  
     while (!stop)
-@@ -774,4 +858,6 @@
+@@ -774,4 +909,6 @@
  #endif
       InterpretOpcode();
     }

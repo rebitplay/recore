@@ -18,7 +18,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
-import { AUDIO, DONE, JR_RA, LOOP, n64AudioRom, n64FetchRom, NOP, WORDS } from '../fixtures/n64-test-rom.mjs';
+import { AUDIO, CODE, DONE, JR_RA, LOOP, n64AudioRom, n64FetchRom, NOP, WORDS } from '../fixtures/n64-test-rom.mjs';
+import { n64ThreadsRom, THREADS } from '../fixtures/n64-threads-rom.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const next = path.resolve(process.argv[2] ?? path.join(root, 'build/out/mupen64plus_recore_8.js'));
@@ -116,6 +117,20 @@ async function boot(which, bytes) {
                     call('recore_event_pop');
                 }
                 return count;
+            },
+            /** Runs up to `frames`, stops after the one the game crashes in: how many ran, and whether it crashed. */
+            untilCrash(frames, from = 0, press = false) {
+                const t0 = performance.now();
+                for (let i = 0; i < frames; i += 1) {
+                    window.n64.run(1, from + i, press);
+                    if (window.n64.faults()) return { ran: i + 1, crashed: true, ms: (performance.now() - t0) / (i + 1) };
+                }
+                return { ran: frames, crashed: false, ms: (performance.now() - t0) / frames };
+            },
+            /** The cartridge's own save, as text to compare. */
+            ingameSave() {
+                const at = call('recore_memory_data', 0);
+                return M.HEAPU8.slice(at, at + call('recore_memory_size', 0)).reduce((hash, byte) => (Math.imul(hash, 31) + byte) | 0, 0);
             },
             word: (offset) => view().getUint32(call('recore_memory_data', 2) + offset, true),
             /** Runs and returns the sound: how many stereo frames, a hash, and the loudest left and right sample. */
@@ -282,6 +297,39 @@ for (const [name, word, code] of [['BREAK', 0x0000000d, 9], ['a reserved SPECIAL
             await page.close();
         }
     });
+await check('a handler that repairs the instruction and runs it again: not a crash', async () => {
+    const page = await boot('next', n64FetchRom({ target: CODE, code: [0x0000000d, JR_RA, NOP], handler: 'patch' }));
+    try {
+        await page.evaluate(() => window.n64.run(60));
+        assert.deepEqual([(await read(page)).returns, await page.evaluate(() => window.n64.faults())], [1, 0]);
+    } finally {
+        await page.close();
+    }
+});
+for (const [label, options] of [['', {}], [', with the same stack', { sameStack: true }], [', in its own copy of it (control)', { ownCode: true }]])
+    await check(`a crashed thread stays a crash while another runs the same code${label}`, async () => {
+        const page = await boot('next', n64ThreadsRom(options));
+        try {
+            await page.evaluate(() => window.n64.run(400));
+            const told = await page.evaluate(() => [window.n64.faults(), window.n64.again]);
+            const [on, b] = await page.evaluate((w) => [window.n64.word(w.aWentOn), window.n64.word(w.b)], THREADS);
+            assert.ok(b > 1000 && on === 0, 'the other thread runs, the crashed one does not');
+            assert.deepEqual(told, [1, 0]);
+        } finally {
+            await page.close();
+        }
+    });
+// a trap instruction is nothing at all when its condition does not hold (0 != 0, 0 < 0, 0 >= 5)
+await check('traps whose condition does not hold do nothing', async () => {
+    const page = await boot('next', n64FetchRom({ target: CODE, code: [0x00000036, 0x00000032, 0x00000033, 0x040e0000, 0x04080005, 0x040c0005, JR_RA, 0x00000036] }));
+    try {
+        await page.evaluate(() => window.n64.run(60));
+        const state = await read(page);
+        assert.deepEqual([state.returns, state.exceptions, await page.evaluate(() => window.n64.faults())], [1, 0, 0]);
+    } finally {
+        await page.close();
+    }
+});
 const playAudio = async (which) => {
     const page = await boot(which, n64AudioRom());
     try {
@@ -343,21 +391,56 @@ if (previous && roms && existsSync(roms)) {
         if (!existsSync(file)) continue;
         const bytes = readFileSync(file);
         const pages = {};
-        await check(`${name}: same frames, Reset, states both ways`, async () => {
-            for (const which of ['previous', 'next']) pages[which] = await boot(which, bytes);
-            const both = async (fn, arg) => [await pages.previous.evaluate(fn, arg), await pages.next.evaluate(fn, arg)];
-            const same = async (at) => {
-                const [a, b] = await both(() => window.n64.hash());
-                assert.equal(b, a, `state hash ${at}`);
-            };
-            const times = [];
-            for (let from = 0; from < FRAMES; from += FRAMES / 3) {
-                times.push(await both(([n, f]) => window.n64.run(n, f, true).ms, [FRAMES / 3, from]));
-                await same(`after ${from + FRAMES / 3} frames`);
+        const both = async (fn, arg) => [await pages.previous.evaluate(fn, arg), await pages.next.evaluate(fn, arg)];
+        const same = async (at) => {
+            const [a, b] = await both(() => window.n64.hash());
+            assert.equal(b, a, `state hash ${at}`);
+            const [saveA, saveB] = await both(() => window.n64.ingameSave());
+            assert.equal(saveB, saveA, `in-game save ${at}`);
+        };
+        // `press`: Start and A too. A test cartridge may crash on purpose then: both builds must tell it in the same
+        // frame with the same frames before it; after it only what a player keeps must be the same (the save, a Reset
+        // that boots, good states), as a crashed game's interrupts may come at another instruction.
+        for (const press of [false, true]) await check(`${name}, ${press ? 'Start and A' : 'no buttons'}: same frames, Reset, states both ways`, async () => {
+            for (const which of ['previous', 'next']) {
+                await pages[which]?.close();
+                pages[which] = await boot(which, bytes);
             }
+            const times = [];
+            let crash = null;
+            await both(() => window.n64.run(1).ms); // mupen64plus takes a state only after its first frame
+            const play = async (frames, from, buttons, at) => {
+                await both(() => ((window.start = window.n64.save()), 0));
+                const [a, b] = await both(([n, f, p]) => window.n64.untilCrash(n, f, p), [frames, from, buttons]);
+                times.push([a.ms, b.ms]);
+                assert.deepEqual([b.ran, b.crashed], [a.ran, a.crashed], `the crash ${at}`);
+                if (!a.crashed) return same(at);
+                crash = `crashes on purpose in frame ${from + a.ran}`;
+                assert.ok(buttons, `a crash without buttons ${at}`);
+                assert.deepEqual(await both(() => window.n64.load(window.start)), [0, 0]);
+                await both(([n, f]) => window.n64.untilCrash(n, f, true), [a.ran - 1, from]);
+                await same(`in the frame before the crash ${at}`);
+                await both(([n, f]) => window.n64.untilCrash(n, f, true), [1, from + a.ran - 1]);
+                const saves = await both(() => window.n64.ingameSave());
+                assert.equal(saves[1], saves[0], 'in-game save after the crash');
+                for (const [i, page] of [pages.previous, pages.next].entries()) {
+                    const after = await page.evaluate(() => {
+                        window.n64.reset();
+                        const { crashed } = window.n64.untilCrash(150, 0, false);
+                        const one = window.n64.hash();
+                        window.n64.run(5);
+                        return { crashed, runs: one !== window.n64.hash(), save: window.n64.ingameSave() };
+                    });
+                    assert.deepEqual(after, { crashed: false, runs: true, save: saves[0] }, `Reset after the crash, ${i ? 'next' : 'previous'}`);
+                }
+                // on from before the crash, without the button that causes it
+                assert.deepEqual(await both(() => window.n64.load(window.start)), [0, 0]);
+                await both((n) => window.n64.run(n, 0, false).ms, frames);
+                return same(`from the state before the crash ${at}`);
+            };
+            for (let from = 0; from < FRAMES; from += FRAMES / 3) await play(FRAMES / 3, from, press, `after ${from + FRAMES / 3} frames`);
             await both(() => window.n64.reset());
-            times.push(await both((n) => window.n64.run(n, 0, true).ms, FRAMES / 3));
-            await same('after Reset');
+            await play(FRAMES / 3, 0, press && !crash, 'after Reset');
             for (const [from, to] of [['previous', 'next'], ['next', 'previous']]) {
                 const state = Buffer.from(await pages[from].evaluate(() => {
                     const bytes = window.n64.save();
@@ -368,19 +451,17 @@ if (previous && roms && existsSync(roms)) {
                 rom = state;
                 for (const page of [pages.previous, pages.next])
                     assert.equal(await page.evaluate(async () => window.n64.load(await window.n64.fetchBytes())), 0, `${from} state in ${to}`);
-                await both(() => window.n64.run(120, 0, true).ms);
-                await same(`120 frames after a ${from} state`);
+                await play(120, 0, press && !crash, `120 frames after a ${from} state`);
             }
             const stored = readdirSync(path.join(roms, name)).filter((f) => f.startsWith('state-'));
             for (const f of stored) {
                 rom = coreState(readFileSync(path.join(roms, name, f)));
                 for (const page of [pages.previous, pages.next])
                     assert.equal(await page.evaluate(async () => window.n64.load(await window.n64.fetchBytes())), 0, f);
-                times.push(await both(() => window.n64.run(180, 0, true).ms));
-                await same(`after ${f}`);
+                await play(180, 0, press && !crash, `after ${f}`);
             }
             const median = (i) => times.map((t) => t[i]).sort((a, b) => a - b)[times.length >> 1].toFixed(2);
-            return `${median(0)} -> ${median(1)} ms/frame, ${stored.length} stored states`;
+            return `${median(0)} -> ${median(1)} ms/frame, ${stored.length} stored states${crash ? `, ${crash}` : ''}`;
         });
         for (const page of Object.values(pages)) await page.close();
     }
