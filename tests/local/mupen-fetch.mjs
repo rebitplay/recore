@@ -400,7 +400,7 @@ if (previous && roms && existsSync(roms)) {
         };
         // `press`: Start and A too. A test cartridge may crash on purpose then: both builds must tell it in the same
         // frame with the same frames before it; after it only what a player keeps must be the same (the save, a Reset
-        // that boots, good states), as a crashed game's interrupts may come at another instruction.
+        // that starts the game, good states), as a crashed game's interrupts may come at another instruction.
         for (const press of [false, true]) await check(`${name}, ${press ? 'Start and A' : 'no buttons'}: same frames, Reset, states both ways`, async () => {
             for (const which of ['previous', 'next']) {
                 await pages[which]?.close();
@@ -423,16 +423,18 @@ if (previous && roms && existsSync(roms)) {
                 await both(([n, f]) => window.n64.untilCrash(n, f, true), [1, from + a.ran - 1]);
                 const saves = await both(() => window.n64.ingameSave());
                 assert.equal(saves[1], saves[0], 'in-game save after the crash');
-                for (const [i, page] of [pages.previous, pages.next].entries()) {
-                    const after = await page.evaluate(() => {
-                        window.n64.reset();
-                        const { crashed } = window.n64.untilCrash(150, 0, false);
-                        const one = window.n64.hash();
-                        window.n64.run(5);
-                        return { crashed, runs: one !== window.n64.hash(), save: window.n64.ingameSave() };
-                    });
-                    assert.deepEqual(after, { crashed: false, runs: true, save: saves[0] }, `Reset after the crash, ${i ? 'next' : 'previous'}`);
-                }
+                // Both start again, with the save as it was. The cartridge may crash again by itself (n64SaveRom reads the
+                // button it left in RDRAM): on both, then. That Reset leads to a clean start is tested with BREAK above.
+                const resets = await both(() => {
+                    window.n64.reset();
+                    window.n64.run(1);
+                    const before = window.n64.hash();
+                    const { crashed } = window.n64.untilCrash(150, 0, false);
+                    return { crashed, runs: before !== window.n64.hash(), save: window.n64.ingameSave() };
+                });
+                assert.deepEqual(resets[1], resets[0], 'Reset after the crash');
+                assert.deepEqual([resets[1].runs, resets[1].save], [true, saves[0]]);
+                assert.equal(await pages.next.evaluate(() => (window.n64.reset(), window.n64.run(150), window.n64.faults(), window.n64.again)), 1, 'Reset is told');
                 // on from before the crash, without the button that causes it
                 assert.deepEqual(await both(() => window.n64.load(window.start)), [0, 0]);
                 await both((n) => window.n64.run(n, 0, false).ms, frames);

@@ -10,7 +10,7 @@ export const WORDS = { boots: 0x400, heartbeat: 0x404, exceptions: 0x408, cause:
 export const DONE = 0xa0000300;
 export const CODE = 0xa0000500;
 
-const [T0, T1, T2, T3, T5, RA] = [8, 9, 10, 11, 13, 31];
+const [T0, T1, T2, T3, T5, K1, RA] = [8, 9, 10, 11, 13, 27, 31];
 const lui = (rt, v) => (0x3c000000 | (rt << 16) | (v & 0xffff)) >>> 0;
 const ori = (rt, rs, v) => (0x34000000 | (rs << 21) | (rt << 16) | (v & 0xffff)) >>> 0;
 const lw = (rt, o, rs) => (0x8c000000 | (rs << 21) | (rt << 16) | o) >>> 0;
@@ -42,8 +42,10 @@ export function n64FetchRom({ target, size = 1 << 20, tail = [], code = [], hand
     ];
     // the soft reset's own interrupt also comes here: only the jump's exception is recorded
     const interruptFirst = [mfc0(T5, 13), (0x31ad0000 | 0x7c) >>> 0, 0x15a00003, NOP, ERET, NOP];
-    const repair = [...interruptFirst, mfc0(T3, 14), addiu(T3, T3, 4), mtc0(T3, 14), NOP, ERET, NOP];
-    const patch = [...interruptFirst, mfc0(T3, 14), sw(0, 0, T3), ERET, NOP];
+    // a handler that takes the program on leaves its registers as they were: k1 is the system's own
+    const interruptFirstK1 = [mfc0(K1, 13), (0x337b0000 | 0x7c) >>> 0, 0x17600003, NOP, ERET, NOP];
+    const repair = [...interruptFirstK1, mfc0(K1, 14), addiu(K1, K1, 4), mtc0(K1, 14), NOP, ERET, NOP];
+    const patch = [...interruptFirstK1, mfc0(K1, 14), sw(0, 0, K1), ERET, NOP];
     const copy = (words, address) => words.flatMap((word, i) => [...li(T2, word), sw(T2, address + i * 4, T0)]);
     const program = [
         lui(T0, BASE >>> 16),
