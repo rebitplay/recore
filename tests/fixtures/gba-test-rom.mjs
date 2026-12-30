@@ -23,7 +23,7 @@ function rotatedImmediate(value) {
     return null;
 }
 
-function assemble(build) {
+export function assemble(build) {
     const words = [];
     const labels = {};
     const fixups = [];
@@ -49,6 +49,18 @@ function assemble(build) {
             literals.push({ index: words.length, value: value >>> 0 });
             emit((COND_AL << 28) | (1 << 26) | (1 << 24) | (1 << 23) | (1 << 20) | (15 << 16) | (rd << 12));
         },
+        tst: (rn, value) => dp(COND_AL, 0x8, 1, rn, 0, imm(value)),
+        orr: (rd, rn, value) => dp(COND_AL, 0xc, 0, rn, rd, imm(value)),
+        /** ADD/ORR/CMP with a register operand, ORR and ADD with an optional left shift of rm */
+        addReg: (rd, rn, rm, shift = 0) => emit((COND_AL << 28) | (0x4 << 21) | (rn << 16) | (rd << 12) | (shift << 7) | rm),
+        orrReg: (rd, rn, rm, shift = 0) => emit((COND_AL << 28) | (0xc << 21) | (rn << 16) | (rd << 12) | (shift << 7) | rm),
+        cmpReg: (rn, rm) => emit((COND_AL << 28) | (0xa << 21) | (1 << 20) | (rn << 16) | rm),
+        /** MOV rd, rm, LSR #shift */
+        lsr: (rd, rm, shift) => emit((COND_AL << 28) | (0xd << 21) | (rd << 12) | (shift << 7) | (1 << 5) | rm),
+        str: (rd, rn, offset) => emit((COND_AL << 28) | (1 << 26) | (1 << 24) | (1 << 23) | (rn << 16) | (rd << 12) | offset),
+        ldr: (rd, rn, offset) => emit((COND_AL << 28) | (1 << 26) | (1 << 24) | (1 << 23) | (1 << 20) | (rn << 16) | (rd << 12) | offset),
+        /** STMIA/LDMIA rn, {registers} (no writeback) */
+        stm: (rn, registers) => emit((COND_AL << 28) | (0b100 << 25) | (1 << 23) | (rn << 16) | registers.reduce((mask, r) => mask | (1 << r), 0)),
         /** STR rd, [rn], #4 */
         strPost4: (rd, rn) => emit((COND_AL << 28) | (1 << 26) | (1 << 23) | (rn << 16) | (rd << 12) | 4),
         /** STRB/LDRB rd, [rn, #offset] */
@@ -141,20 +153,24 @@ function program() {
     });
 }
 
-export function gbaTestRom() {
+/** A 256 KiB cartridge image with a valid header around an assembled program (entered at 0x08000100). */
+export function cartridge(words, title = 'RECORE TEST') {
     const rom = new Uint8Array(256 * 1024);
     const view = new DataView(rom.buffer);
     // entry: branch over the 192-byte header to 0x08000100
     view.setUint32(0, ((COND_AL << 28) | (0b101 << 25) | ((0x100 - 8) >> 2)) >>> 0, true);
-    const title = 'RECORE TEST';
     for (let i = 0; i < title.length; i += 1) rom[0xa0 + i] = title.charCodeAt(i);
     for (const [i, c] of [...'RCTE01'].entries()) rom[0xac + i] = c.charCodeAt(0);
     rom[0xb2] = 0x96; // fixed value
     let check = 0;
     for (let i = 0xa0; i <= 0xbc; i += 1) check = (check - rom[i]) & 0xff;
     rom[0xbd] = (check - 0x19) & 0xff; // header complement
-    program().forEach((word, index) => view.setUint32(0x100 + index * 4, word, true));
+    words.forEach((word, index) => view.setUint32(0x100 + index * 4, word, true));
     const tag = 'SRAM_V113';
     for (let i = 0; i < tag.length; i += 1) rom[0x1000 + i] = tag.charCodeAt(i);
     return rom;
+}
+
+export function gbaTestRom() {
+    return cartridge(program());
 }
