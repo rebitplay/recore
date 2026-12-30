@@ -25,9 +25,10 @@ const MULTI = 0x2000;
  *        (`holdFirst` for seat 1, so that seats can storm at different rates);
  *        'stm' two mode changes in one instruction (SIOCNT, then RCNT);
  *        'dma' DMA3 copies 64 alternating SIOCNT values while the CPU is stopped.
+ * save: also keeps the exchange count's low byte in battery SRAM byte 0, and this seat's id in byte 1.
  * soundDma: also feeds direct sound from DMA1, as games do, for rollback tests.
  */
-export function gbaLinkRom({ baud = 3, storm = 'cpu', hold = 1, holdFirst = hold, gap = 0x100, soundDma = false } = {}) {
+export function gbaLinkRom({ baud = 3, storm = 'cpu', hold = 1, holdFirst = hold, gap = 0x100, soundDma = false, save = false } = {}) {
     const words = assemble((a) => {
         const count = (offset) => {
             a.ldr(2, 4, offset);
@@ -132,6 +133,12 @@ export function gbaLinkRom({ baud = 3, storm = 'cpu', hold = 1, holdFirst = hold
 
         a.label('record');
         count(0x00);
+        if (save) {
+            a.mov(11, 0x0e000000);
+            a.strb(2, 11, 0);
+            a.lsr(2, 8, 12);
+            a.strb(2, 11, 1);
+        }
         a.ldr(3, 4, 0x04);
         for (let seat = 0; seat < 4; seat += 1) {
             a.ldrh(1, 0, seat * 2);
